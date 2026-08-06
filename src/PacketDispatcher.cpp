@@ -1,0 +1,79 @@
+#include "pch.h"
+#include "hook.h"
+#include "wvs/packet.h"
+#include "uiDamageRank.h"
+
+namespace beauty { void HandleResponse(CInPacket* p); }
+static constexpr unsigned short kBeautyShopOpcode = 0x174;    // BEAUTY_ACTION / BEAUTY_RESULT
+
+// World-map "Players" tooltip reply (LP 0x178), decoded in worldmapinfo.cpp. We route it through
+// THIS central inbound dispatcher rather than a separate Detours hook on the heavily-chained
+// 0x004965F1 (7+ detours deep), where worldmap's own hook was not reliably firing - the request
+// (CP 0x115) reached the server and it replied, but the client never decoded the response.
+namespace players { void HandleResponse(CInPacket* p); }
+static constexpr unsigned short kWorldMapPlayersReply = 0x178; // LP_WORLD_MAP_PLAYERS
+static constexpr unsigned short kDptTrackerOpcode = 0x3714;    // DAMAGE_RANK_TRACKER
+// void __thiscall CClientSocket::ProcessPacket(CClientSocket* this, CInPacket* iPacket)
+static auto oriCClientSocketProcessPacket =
+    reinterpret_cast<void(__thiscall*)(void*, CInPacket*)>(0x004965F1);
+
+static void __fastcall CClientSocketProcessPacket_hook(
+    void* pThis,
+    void* /*edx*/,
+    CInPacket* iPacket)
+{
+    if (!iPacket)
+    {
+        oriCClientSocketProcessPacket(pThis, iPacket);
+        return;
+    }
+
+    // The opcode sits at the packet's CURRENT offset (m_uOffset), which is NOT guaranteed
+    // to be 0 at this detour's entry ?? confirmed by worldmapinfo.cpp's HandleResponse (called
+    // from this hook with the offset untouched, it had to switch from SetOffset(2) to
+    // SetOffset(entryOff + 2) after decoding garbage) and by every sibling hook on 0x004965F1
+    // reading the opcode relative to the saved offset. Peek2Public/Decode all work off m_uOffset,
+    // so skipping the opcode means entryOff + 2, never absolute 2. Capture it once for the body-
+    // parsing branches below.
+    const size_t entryOff = iPacket->GetOffset();
+    const unsigned short nType = iPacket->Peek2Public();
+
+    if (nType == kWorldMapPlayersReply)
+    {
+        players::HandleResponse(iPacket);   // worldmapinfo.cpp resets offset + decodes
+        return;                              // ours ?? consume
+    }
+    if (nType == kDptTrackerOpcode) {
+        CUIDamageRank::GetInstance().HandleTrackerPacket(iPacket);
+        return; // ours ?? consume
+    }
+    if (nType == kBeautyShopOpcode) {
+        beauty::HandleResponse(iPacket);
+        return; // ours - consume
+    }
+    if (nType >= 0x170 && nType <= 0x173) {
+        DamageSkin_HandleInbound(iPacket);   // damage skin (Damage Skin)
+        return; // ours - consume
+    }
+    if (nType == 0x175 || nType == 0x176 || nType == 0x179) {
+        SetItem_HandleInbound(iPacket);      // set item bonus (final damage skin + skill bonus)
+        return; // ours - consume
+    }
+    if (nType == 0x3716) {
+        UserInfoEx_HandleInbound(iPacket);   // 其他玩家装备真实属性 (USERINFOEX_RESULT)
+        return; // ours - consume
+    }
+    if (nType == 0x3718) {
+        iPacket->SetOffset(entryOff + 2);    // skip 2-byte opcode
+        SetAllowViewEquip(iPacket->Decode<unsigned char>() != 0); // 服务端下发"是否允许他人查看装备属性"
+        LOG_INFO("[EquipView] inbound state = %d", (int)IsAllowViewEquip());
+        return; // ours - consume
+    }
+
+    oriCClientSocketProcessPacket(pThis, iPacket); // ours ?? consume
+}
+
+void AttachClientSocketProcessMod()
+{
+    ATTACH_HOOK(oriCClientSocketProcessPacket, CClientSocketProcessPacket_hook);
+}

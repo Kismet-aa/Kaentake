@@ -1,0 +1,20 @@
+# Preserve CRLF line endings and GBK encoding exactly as on disk.
+# Do NOT let git normalize/convert these files, otherwise patch byte
+# patterns (GetAddressByPattern) would shift and break the client plugin.
+* -text
+
+# Explicitly mark text sources as binary so git never touches line endings
+# or encoding. The plugin source is GBK(ANSI) and must stay byte-identical.
+*.cpp binary
+*.h binary
+*.hpp binary
+*.c binary
+*.rc binary
+*.idl binary
+*.txt binary
+*.md binary
+*.wz binary
+*.ico binary
+*.manifest binary
+CMakeLists.txt binary
+CMakePresets.json binary

@@ -1,0 +1,442 @@
+{
+  "addr": "0x95571f",
+  "code": "signed int __thiscall CUserLocal::TryDoingMagicAttack(IWzGr2DLayer **this, __int64 a2, int a3, int a4)\n{\n  int v4; // esi\n  IWzGr2DLayer **v5; // edi\n  _DWORD *Instance; // eax\n  _DWORD *String; // eax\n  int v8; // eax\n  const struct SKILLENTRY *v9; // ebx\n  int update_time; // eax\n  IWzGr2DLayer *v11; // esi\n  _DWORD *v12; // eax\n  _DWORD *v13; // eax\n  _DWORD *v14; // eax\n  _DWORD *v15; // eax\n  int *v16; // ecx\n  _DWORD *v17; // eax\n  _DWORD *v18; // eax\n  _DWORD *VecCtrl; // eax\n  _DWORD *v20; // esi\n  int v21; // edx\n  int LevelData; // eax\n  int v23; // esi\n  int *v24; // eax\n  _DWORD *v25; // eax\n  _DWORD *v26; // eax\n  bool v27; // zf\n  signed int v29; // eax\n  signed int v30; // eax\n  signed int v31; // eax\n  IWzGr2DLayer *v32; // eax\n  int *v33; // eax\n  int v34; // esi\n  signed int OneTimeAction; // eax\n  int v36; // esi\n  int v37; // eax\n  int v38; // ecx\n  int *v39; // esi\n  int v40; // edx\n  int v41; // esi\n  IWzGr2DLayer *v42; // eax\n  int v43; // esi\n  int v44; // ebx\n  int v45; // eax\n  unsigned int v46; // ecx\n  int *v47; // eax\n  int v48; // eax\n  int v49; // esi\n  int *v50; // ebx\n  int v51; // ecx\n  int v52; // eax\n  int v53; // ecx\n  int v54; // eax\n  int *v55; // eax\n  int v56; // ecx\n  int v57; // eax\n  int v58; // esi\n  IWzGr2DLayer *v59; // eax\n  int v60; // edi\n  int v61; // eax\n  unsigned int v62; // ecx\n  int v63; // eax\n  char *v64; // eax\n  int v65; // edx\n  int v66; // edi\n  int v67; // eax\n  CWvsPhysicalSpace2D *v68; // esi\n  int v69; // eax\n  __int64 v70; // rax\n  int v71; // ecx\n  int *p_i; // eax\n  int *v73; // eax\n  void *v74; // eax\n  int *v75; // ecx\n  int v76; // esi\n  int *v77; // eax\n  int left; // ecx\n  int v79; // eax\n  int v80; // ecx\n  unsigned int v81; // edi\n  void *v82; // eax\n  int *v83; // ecx\n  IWzGr2DLayer *v84; // esi\n  int v85; // edi\n  int v86; // esi\n  bool v87; // zf\n  int *v88; // esi\n  IWzGr2DLayer *v89; // ebx\n  int HitMobInRect; // esi\n  int *v91; // ebx\n  unsigned int v92; // eax\n  int *v93; // ebx\n  int v94; // ecx\n  int CurrentAction; // eax\n  int v96; // ecx\n  int v97; // eax\n  int *HitPoint; // eax\n  __int64 v99; // rax\n  _DWORD *v100; // esi\n  _DWORD *v101; // eax\n  int v102; // ecx\n  int v103; // eax\n  IWzGr2DLayer *v104; // esi\n  char v105; // al\n  int v106; // edi\n  SKILLENTRY *v107; // esi\n  int v108; // edx\n  int v109; // eax\n  char *v110; // eax\n  signed int *v111; // esi\n  _DWORD *v112; // edi\n  IWzGr2DLayer *v113; // ebx\n  int v114; // ecx\n  signed int *v115; // edi\n  signed int v116; // eax\n  signed int v117; // edx\n  int v118; // eax\n  int v119; // edx\n  LONG v120; // ecx\n  int Data; // eax\n  int v122; // eax\n  int v123; // edi\n  int v124; // edi\n  int v125; // eax\n  IWzGr2DLayer **v126; // esi\n  int v127; // eax\n  _DWORD *v128; // eax\n  wchar_t **v129; // eax\n  wchar_t *v130; // eax\n  int *v131; // ecx\n  int v132; // eax\n  IWzGr2DLayer *v133; // ebx\n  IWzGr2DLayer **v134; // esi\n  int v135; // edi\n  int v136; // esi\n  wchar_t **v137; // eax\n  wchar_t *v138; // eax\n  IWzGr2DLayer *v139; // eax\n  IWzGr2DLayer **v140; // ecx\n  wchar_t **v141; // eax\n  wchar_t *v142; // eax\n  int v143; // ebx\n  int v144; // edx\n  SKILLENTRY *v145; // esi\n  int v146; // edi\n  int *v147; // eax\n  int *v148; // eax\n  int v149; // esi\n  char *v150; // esi\n  int v151; // eax\n  char v152; // al\n  _DWORD *v153; // eax\n  int v154; // ecx\n  char v155; // cl\n  __int16 *v156; // eax\n  int v157; // eax\n  __int16 *v158; // eax\n  int v159; // eax\n  int v160; // ebx\n  int *v161; // edi\n  int v162; // eax\n  IWzGr2DLayer **v163; // edi\n  IWzGr2DLayer **v164; // esi\n  __int16 *v165; // eax\n  int v166; // eax\n  IWzGr2DLayer *v167; // eax\n  __int16 *v168; // eax\n  __int16 *v169; // eax\n  int v170; // [esp-38h] [ebp-C7Ch]\n  char *v171; // [esp-34h] [ebp-C78h]\n  int v172; // [esp-30h] [ebp-C74h]\n  int *v173; // [esp-2Ch] [ebp-C70h]\n  int v174; // [esp-28h] [ebp-C6Ch]\n  signed int v175; // [esp-24h] [ebp-C68h]\n  char *v176; // [esp-20h] [ebp-C64h]\n  char *v177; // [esp-20h] [ebp-C64h]\n  _DWORD *v178; // [esp-20h] [ebp-C64h]\n  char *v179; // [esp-1Ch] [ebp-C60h]\n  char *v180; // [esp-1Ch] [ebp-C60h]\n  int v181; // [esp-1Ch] [ebp-C60h]\n  signed int v182; // [esp-1Ch] [ebp-C60h]\n  char *v183; // [esp-18h] [ebp-C5Ch]\n  signed int v184; // [esp-18h] [ebp-C5Ch]\n  LONG v185; // [esp-14h] [ebp-C58h] BYREF\n  LONG top; // [esp-10h] [ebp-C54h]\n  LONG right; // [esp-Ch] [ebp-C50h]\n  int *v188; // [esp-8h] [ebp-C4Ch] BYREF\n  int v189; // [esp-4h] [ebp-C48h] BYREF\n  unsigned __int64 v190; // [esp+0h] [ebp-C44h] BYREF\n  struct tagPOINT *v191; // [esp+8h] [ebp-C3Ch]\n  _DWORD v192[6]; // [esp+14h] [ebp-C30h] BYREF\n  _DWORD v193[564]; // [esp+2Ch] [ebp-C18h] BYREF\n  int v194[91]; // [esp+8FCh] [ebp-348h] BYREF\n  char v195[120]; // [esp+A68h] [ebp-1DCh] BYREF\n  void **v196; // [esp+AE0h] [ebp-164h]\n  _BYTE v197[60]; // [esp+AECh] [ebp-158h] BYREF\n  int v198[15]; // [esp+B28h] [ebp-11Ch] BYREF\n  _DWORD v199[4]; // [esp+B64h] [ebp-E0h] BYREF\n  IWzGr2DLayer *v200; // [esp+B74h] [ebp-D0h]\n  struct tagRECT rc; // [esp+B78h] [ebp-CCh] BYREF\n  _DWORD v202[2]; // [esp+B88h] [ebp-BCh] BYREF\n  _DWORD v203[2]; // [esp+B90h] [ebp-B4h] BYREF\n  int v204; // [esp+B98h] [ebp-ACh] BYREF\n  int v205; // [esp+B9Ch] [ebp-A8h]\n  _DWORD *v206; // [esp+BA0h] [ebp-A4h]\n  char v207[4]; // [esp+BA4h] [ebp-A0h] BYREF\n  int *v208; // [esp+BA8h] [ebp-9Ch] BYREF\n  int v209; // [esp+BACh] [ebp-98h]\n  int v210; // [esp+BB4h] [ebp-90h]\n  int v211; // [esp+BB8h] [ebp-8Ch] BYREF\n  char v212[12]; // [esp+BBCh] [ebp-88h] BYREF\n  signed int v213; // [esp+BC8h] [ebp-7Ch] BYREF\n  IWzGr2DLayer *v214; // [esp+BCCh] [ebp-78h]\n  int v215; // [esp+BD0h] [ebp-74h]\n  int *v216; // [esp+BD4h] [ebp-70h] BYREF\n  LONG v217; // [esp+BD8h] [ebp-6Ch] BYREF\n  LONG v218; // [esp+BDCh] [ebp-68h] BYREF\n  int v219; // [esp+BE0h] [ebp-64h]\n  _DWORD *v220; // [esp+BE4h] [ebp-60h] BYREF\n  int *v221; // [esp+BE8h] [ebp-5Ch]\n  struct tagRECT v222; // [esp+BECh] [ebp-58h] BYREF\n  unsigned int v223; // [esp+BFCh] [ebp-48h]\n  int v224; // [esp+C00h] [ebp-44h] BYREF\n  int v225; // [esp+C04h] [ebp-40h] BYREF\n  int v226; // [esp+C08h] [ebp-3Ch]\n  _DWORD *v227; // [esp+C0Ch] [ebp-38h] BYREF\n  int v228; // [esp+C10h] [ebp-34h]\n  unsigned int v229; // [esp+C14h] [ebp-30h] BYREF\n  int v230; // [esp+C18h] [ebp-2Ch]\n  int random_magic_attack_action; // [esp+C1Ch] [ebp-28h]\n  int v232; // [esp+C20h] [ebp-24h] BYREF\n  _DWORD *weapon_type; // [esp+C24h] [ebp-20h]\n  IWzGr2DLayer **v234; // [esp+C28h] [ebp-1Ch]\n  int i; // [esp+C2Ch] [ebp-18h] BYREF\n  int v236; // [esp+C30h] [ebp-14h]\n  int v237; // [esp+C34h] [ebp-10h]\n  int v238; // [esp+C40h] [ebp-4h]\n\n  v4 = *dword_BE7918; /*0x955731*/\n  v5 = this; /*0x955738*/\n  v234 = this; /*0x955745*/\n  v228 = 0; /*0x955748*/\n  v206 = *dword_BE7918; /*0x95574b*/\n  v213 = *(CWvsContext::GetCharacterData(this: *dword_BE7918, a2: &v204) + 4); /*0x95575f*/\n  if ( v205 != 0 ) /*0x955762*/\n  {\n    sub_428C44(this: &v204, a2: 0); /*0x95576b*/\n    v205 = 0; /*0x955770*/\n  }\n  if ( TSecType<unsigned char>::GetData(this: (v4 + 8252)) < 0 ) /*0x955783*/\n  {\n    Instance = StringPool::GetInstance(); /*0x95578e*/\n    String = StringPool::GetString(this: Instance, result: &a2, nIdx: SP_149_NOT_AVAILABLE_WITH_AN_MWLB_ACCOUNT); /*0x955795*/\n    v238 = 0; /*0x95579d*/\n    CHATLOG_ADD(sString: String, nType: 0xCu); /*0x9557a0*/\n    v238 = -1; /*0x9557a5*/\n    ZXString<char>::_Release(a1: &a2); /*0x9557ae*/\n    return 0; /*0x955aff*/\n  }\n  v216 = (v4 + 8500); /*0x9557c0*/\n  v225 = 1; /*0x9557ca*/\n  v226 = v4 + 13620; /*0x9557cd*/\n  v238 = 1; /*0x9557d0*/\n  v8 = CRand32::Random(a1: v4 + 13620); /*0x9557d3*/\n  v9 = a2; /*0x9557d8*/\n  HIDWORD(v190) = v5[315]; /*0x9557db*/\n  i = v8; /*0x9557e1*/\n  v236 = *a2; /*0x9557e6*/\n  weapon_type = get_weapon_type(nItemID: SHIDWORD(v190)); /*0x9557ef*/\n  update_time = get_update_time(); /*0x9557f2*/\n  v11 = v5[318]; /*0x9557f7*/\n  v214 = update_time; /*0x9557fd*/\n  v200 = v11; /*0x955808*/\n  switch ( v236 ) /*0x95580e*/\n  {\n    case 2121006: /*0x95580e*/\n      random_magic_attack_action = 67; /*0x95598d*/\n      goto LABEL_31; /*0x95598d*/\n    case 2121007: /*0x95580e*/\n      goto LABEL_29; /*0x955815*/\n    case 2221006: /*0x95580e*/\n      random_magic_attack_action = 75; /*0x95597b*/\n      goto LABEL_31; /*0x955982*/\n    case 2221007: /*0x95580e*/\n      random_magic_attack_action = 68; /*0x955972*/\n      goto LABEL_31; /*0x955979*/\n    default:\n      break; /*0x955832*/\n  }\n  if ( v236 != 2301002 ) /*0x955832*/\n  {\n    if ( v236 == 2321008 ) /*0x95583d*/\n    {\n      random_magic_attack_action = 69; /*0x955911*/\n      goto LABEL_31; /*0x955918*/\n    }\n    if ( v236 - 2321008 != &loc_95622A + 1 ) /*0x955843*/\n    {\n      if ( CMorphTemplate::IsSuperMan() != 0 && v9 == 0 && weapon_type != 39 && weapon_type != 48 ) /*0x95586b*/\n      {\n        v12 = StringPool::GetInstance(); /*0x955876*/\n        v13 = StringPool::GetString( /*0x95587d*/\n                this: v12,\n                result: &v232,\n                nIdx: SP_4374_THIS_SKILL_CANNOT_BE_USED_WITH_THE_EQUIPPED_ITEM);\n        LOBYTE(v238) = 3; /*0x955885*/\n        CHATLOG_ADD(sString: v13, nType: 0xCu); /*0x955889*/\n        LOBYTE(v238) = 1; /*0x955893*/\n        ZXString<char>::_Release(a1: &v232); /*0x955897*/\n        random_magic_attack_action = -1; /*0x95589c*/\n        goto LABEL_31; /*0x9558a0*/\n      }\n      random_magic_attack_action = get_random_magic_attack_action( /*0x9558ba*/\n                                     a1: v11,\n                                     a2: weapon_type,\n                                     a3: v9,\n                                     a4: HIDWORD(a2),\n                                     a5: i);\n      if ( random_magic_attack_action < 0 /*0x9558d7*/\n        && v9 != 0\n        && SKILLENTRY::IsCorrectWeaponType(this: v9, a2: weapon_type, a3: v191) == 0 )\n      {\n        v14 = StringPool::GetInstance(); /*0x9558e6*/\n        v15 = StringPool::GetString( /*0x9558ed*/\n                this: v14,\n                result: &v229,\n                nIdx: SP_4374_THIS_SKILL_CANNOT_BE_USED_WITH_THE_EQUIPPED_ITEM);\n        LOBYTE(v238) = 4; /*0x9558f5*/\n        CHATLOG_ADD(sString: v15, nType: 0xCu); /*0x9558f9*/\n        LOBYTE(v238) = 1; /*0x955900*/\n        v16 = &v229; /*0x955904*/\nLABEL_21:\n        ZXString<char>::_Release(a1: v16); /*0x955907*/\n        goto LABEL_31; /*0x95590c*/\n      }\n      goto LABEL_31; /*0x9558d7*/\n    }\nLABEL_29:\n    random_magic_attack_action = 66; /*0x955984*/\n    goto LABEL_31; /*0x95598b*/\n  }\n  random_magic_attack_action = get_random_magic_attack_action(a1: v11, a2: weapon_type, a3: v9, a4: HIDWORD(a2), a5: i); /*0x95592f*/\n  if ( random_magic_attack_action < 0 /*0x955944*/\n    && v9 != 0\n    && SKILLENTRY::IsCorrectWeaponType(this: v9, a2: weapon_type, a3: v191) == 0 )\n  {\n    v17 = StringPool::GetInstance(); /*0x95594f*/\n    v18 = StringPool::GetString( /*0x955956*/\n            this: v17,\n            result: &v224,\n            nIdx: SP_4374_THIS_SKILL_CANNOT_BE_USED_WITH_THE_EQUIPPED_ITEM);\n    LOBYTE(v238) = 2; /*0x95595e*/\n    CHATLOG_ADD(sString: v18, nType: 0xCu); /*0x955962*/\n    LOBYTE(v238) = 1; /*0x955969*/\n    v16 = &v224; /*0x95596d*/\n    goto LABEL_21; /*0x955970*/\n  }\nLABEL_31:\n  VecCtrl = CUser::GetVecCtrl(this: v5, a2: &i); /*0x955994*/\n  v20 = *VecCtrl != 0 ? (*VecCtrl - 12) : 0;\n  if ( i != 0 ) /*0x9559af*/\n    (*(*i + 8))(a1: i); /*0x9559b4*/\n  if ( (v5[348] & 0xFFFFFFFE) == 0x12 /*0x955a40*/\n    || CAvatar::GetOneTimeAction(this: (v5 + 34)) > -1\n    || v20[68] == 0\n    && v236 != 2301002\n    && v236 != 2111002\n    && v236 != 22151001\n    && v236 != 22121000\n    && CVecCtrl::IsSwimming(a1: v20) == 0\n    || CVecCtrl::IsSwimming(a1: v20) != 0 && _ZtlSecureFuse<CLadderOrRope *>(a1: v20 + 73, a2: v20[75]) != 0\n    || random_magic_attack_action < 0 )\n  {\n    goto LABEL_47; /*0x955a40*/\n  }\n  LevelData = SKILLENTRY::GetLevelData(this: v9, a2: v21, a3: SHIDWORD(a2)); /*0x955a4b*/\n  v23 = LevelData; /*0x955a57*/\n  if ( v236 == (&stru_B8CC98.action + 1) ) /*0x955a59*/\n  {\n    sub_4144D4(a1: &rc, a2: LevelData + 364); /*0x955a6d*/\n    HIDWORD(v190) = *((*(v5[1] + 4))(a1: v5 + 1) + 4); /*0x955a7f*/\n    v24 = (*(v5[1] + 4))(a1: v5 + 1); /*0x955a86*/\n    OffsetRect(lprc: &rc, dx: *v24, dy: SHIDWORD(v190)); /*0x955a92*/\n    if ( sub_432B2A(a1: &rc) == 0 ) /*0x955aac*/\n    {\n      v25 = StringPool::GetInstance(); /*0x955ab7*/\n      v26 = StringPool::GetString(this: v25, result: &a2, nIdx: SP_4375_IT_CANNOT_BE_USED_HERE); /*0x955abe*/\n      LOBYTE(v238) = 5; /*0x955ac6*/\n      CHATLOG_ADD(sString: v26, nType: 0xCu); /*0x955aca*/\n      LOBYTE(v238) = 1; /*0x955ad4*/\n      ZXString<char>::_Release(a1: &a2); /*0x955ad8*/\nLABEL_47:\n      v238 = -1; /*0x955add*/\n      v27 = v225 == 0; /*0x955ae1*/\nLABEL_48:\n      if ( !v27 ) /*0x955ae5*/\n        sub_95369A(a1: v226); /*0x955aea*/\n      return 0; /*0x955aea*/\n    }\n  }\n  v221 = (v5[348] & 1); /*0x955b0d*/\n  v29 = _ZtlSecureFuse<long>(a1: (v216 + 129), a2: v216[131]) + 6; /*0x955b24*/\n  if ( v29 <= 0 ) /*0x955b2b*/\n    v29 = 0; /*0x955b2d*/\n  v209 = v29; /*0x955b34*/\n  if ( v29 >= 12 ) /*0x955b3a*/\n    v209 = 12; /*0x955b3c*/\n  v30 = _ZtlSecureFuse<long>(a1: v23 + 304, a2: *(v23 + 312)); /*0x955b4f*/\n  if ( v30 <= 1 ) /*0x955b58*/\n    v30 = 1; /*0x955b5a*/\n  if ( v30 >= 15 ) /*0x955b5f*/\n    v30 = 15; /*0x955b63*/\n  HIDWORD(v190) = *(v23 + 264); /*0x955b64*/\n  v210 = v30 - a3; /*0x955b74*/\n  v31 = _ZtlSecureFuse<long>(a1: v23 + 256, a2: SHIDWORD(v190)); /*0x955b7a*/\n  if ( v31 <= 1 ) /*0x955b83*/\n    v31 = 1; /*0x955b85*/\n  v219 = v31; /*0x955b8c*/\n  if ( v31 >= 15 ) /*0x955b8f*/\n    v219 = 15; /*0x955b91*/\n  if ( v236 != 22171002 ) /*0x955b9b*/\n  {\n    if ( CUser::SetAttackAction(this: v5, a2: random_magic_attack_action, a3: v209, a4: a2, a5: HIDWORD(a2)) == 0 ) /*0x955bb5*/\n      goto LABEL_47; /*0x955bb5*/\n    CUser::ShowSkillEffect(this: v5, a2, a3: SHIDWORD(a2), a4: v209, a5: 0, a6: 0x7FFFFFFF, a7: v191); /*0x955bd0*/\n  }\n  v32 = v5[1]; /*0x955bd5*/\n  v216 = (v5 + 1); /*0x955bdd*/\n  HIDWORD(v190) = *((*(v32 + 4))(a1: v5 + 1) + 4); /*0x955be3*/\n  v33 = (*(v5[1] + 4))(a1: v5 + 1); /*0x955bea*/\n  if ( CAntiRepeat::TryRepeat(this: (v5 + 2784), a2: *v33, a3: SHIDWORD(v190)) == 0 ) /*0x955bfc*/\n    goto LABEL_47; /*0x955bfc*/\n  v34 = 24 * random_magic_attack_action + 12502560; /*0x955c10*/\n  OneTimeAction = CAvatar::GetOneTimeAction(this: (v5 + 34)); /*0x955c17*/\n  HIDWORD(v190) = HIDWORD(a2); /*0x955c24*/\n  v36 = *(v34 + 16) * v5[375 * (OneTimeAction > -1) + 352] / *(v34 + 12); /*0x955c3f*/\n  weapon_type = v36; /*0x955c45*/\n  sub_9556AB(a1: &v227, a2: HIDWORD(a2)); /*0x955c48*/\n  LOBYTE(v238) = 6; /*0x955c54*/\n  sub_9370FB(a1: &v220); /*0x955c58*/\n  LOBYTE(v238) = 7; /*0x955c62*/\n  if ( v220 != 0 && *v220 != 0 ) /*0x955c6c*/\n    v37 = *(*v220 - 4) >> 1; /*0x955c71*/\n  else\n    v37 = 0; /*0x955c75*/\n  if ( v37 != 0 ) /*0x955c79*/\n  {\n    LODWORD(v190) = sub_95355D(a1: v5 + 34, a2: 0); /*0x955c84*/\n    v189 = v38; /*0x955c85*/\n    v208 = &v189; /*0x955c8b*/\n    sub_405210(a1: &v220); /*0x955c92*/\n    CUser::RegisterAfterimage( /*0x955ca5*/\n      a1: v5,\n      a2: v214 + v36,\n      a3: v221,\n      a4: random_magic_attack_action,\n      a5: v189,\n      a6: v190,\n      a7: HIDWORD(v190));\n  }\n  v39 = v216; /*0x955caa*/\n  v223 = *(*(*v216 + 16))(a1: v216); /*0x955cb6*/\n  v41 = *((*(*v39 + 16))(a1: v39) + 4); /*0x955cc0*/\n  v42 = v5[1996]; /*0x955cc3*/\n  v43 = v41 - 28; /*0x955cc9*/\n  v224 = v43; /*0x955cce*/\n  if ( v42 != 0 ) /*0x955cd1*/\n  {\n    v223 = *(*(*(v42 + 1) + 16))(a1: v42 + 4); /*0x955cdd*/\n    v43 = *((*(*(v5[1996] + 1) + 16))(a1: v5[1996] + 4) + 4) - 28; /*0x955cf1*/\n    v224 = v43; /*0x955cf4*/\n  }\n  v230 = 0; /*0x955d01*/\n  v44 = v223 + (v221 != 0 ? -50 : 50);\n  if ( v236 == 2201005\n    || v236 == 2301002\n    || v236 == 2111002\n    || v236 == 2211002\n    || v236 == 2311004\n    || v236 == 2121001\n    || v236 == 2221001\n    || v236 == 2321001\n    || v236 == 4121004\n    || v236 == &loc_40684C\n    || v236 == 2121007\n    || v236 == 2221007\n    || v236 == 2321008\n    || v236 == 2121003\n    || v236 == 2221003\n    || v236 == (&stru_B8CC98.toState + 3)\n    || v236 == (&stru_B8A588.action + 2)\n    || v236 == (&stru_B8CC98.action + 2)\n    || v236 == 22101000\n    || v236 == 22121000\n    || v236 == 22141001\n    || v236 == 22151001\n    || v236 == 22161001\n    || v236 == 22181002\n    || v236 == 22171002\n    || v236 == 22181001 )\n  {\n    v77 = SKILLENTRY::GetLevelData(this: a2, a2: v40, a3: SHIDWORD(a2)); /*0x956378*/\n    sub_94BEBB(this: v194, a2: v77); /*0x956384*/\n    LOBYTE(v238) = 8; /*0x956394*/\n    sub_4144D4(a1: &v222, a2: v195); /*0x956398*/\n    if ( v236 == 2301002 )\n    {\n      v222.top = (v222.top * dbl_AF82C8); /*0x9563bb*/\n      v222.left = (v222.left * dbl_AF82C8); /*0x9563c8*/\n      v222.right = (v222.right * dbl_AF82C8); /*0x9563d5*/\n      v222.bottom = (v222.bottom * dbl_AF82C8); /*0x9563e1*/\n    }\n    else\n    {\n      if ( v236 == 2121001 || v236 == 2221001 || v236 == 2321001 ) /*0x956402*/\n      {\n        v222.top = -75 - 3 * a4 / 200; /*0x95641c*/\n        v222.bottom = 3 * a4 / 200 + 75; /*0x956421*/\n        left = -100 - a4 / 50; /*0x95642b*/\n        v222.left = left; /*0x956431*/\n        v222.right = a4 / 50 + 100; /*0x956434*/\n      }\n      else\n      {\n        left = v222.left; /*0x956439*/\n      }\n      if ( v236 == 2121003 || v236 == 2221003 || v236 == (&stru_B8CC98.action + 2) )\n      {\n        v79 = v227 != 0 && *v227 != 0 ? *(*v227 - 4) >> 1 : 0;\n        if ( v79 != 0 ) /*0x956473*/\n        {\n          v80 = -left; /*0x956479*/\n          v232 = v80; /*0x95647f*/\n          if ( v221 != 0 ) /*0x956482*/\n            v80 = -v80; /*0x956484*/\n          v190 = v223; /*0x95648d*/\n          v81 = v80 + v223; /*0x95648e*/\n          v208 = &v190; /*0x956496*/\n          sub_405210(a1: &v227); /*0x95649d*/\n          LOBYTE(v238) = 9; /*0x9564ab*/\n          v82 = sub_4281FB(a1: v234 + 1108); /*0x9564af*/\n          v189 = IWzGr2DLayer::GetZ(this: v82); /*0x9564bb*/\n          v188 = v83; /*0x9564bc*/\n          v229 = &v188; /*0x9564bf*/\n          sub_432BDD(a1: 0); /*0x9564c4*/\n          i = weapon_type + v214; /*0x9564da*/\n          LOBYTE(v238) = 8; /*0x9564e3*/\n          v181 = (v232 * dbl_AFE808 + (weapon_type + v214)); /*0x9564ed*/\n          v177 = weapon_type + v214; /*0x9564ee*/\n          sub_432CBC(a1: v214, a2: (v232 * dbl_AFE808 + (weapon_type + v214)) >> 32); /*0x9564f1*/\n          sub_435F47( /*0x9564f8*/\n            a1: v177,\n            a2: v181,\n            a3: v44,\n            a4: v43,\n            a5: v81,\n            a6: v43,\n            a7: v188,\n            a8: v189,\n            a9: v190,\n            a10: HIDWORD(v190));\n          v5 = v234; /*0x9564fd*/\n        }\n      }\n    }\n    v84 = v5[1996]; /*0x956500*/\n    if ( v84 != 0 ) /*0x956508*/\n    {\n      v85 = *((*(*(v84 + 1) + 16))(a1: v84 + 4) + 4); /*0x956513*/\n      v86 = *(*(*(v84 + 1) + 16))(a1: v84 + 4); /*0x95651f*/\n      v87 = v221 == 0; /*0x956521*/\n    }\n    else\n    {\n      v88 = v216; /*0x956527*/\n      v89 = v5[348]; /*0x95652c*/\n      v85 = *((*(*v216 + 16))(a1: v216) + 4); /*0x956537*/\n      v86 = *(*(*v88 + 16))(a1: v88); /*0x956541*/\n      v87 = (v89 & 1) == 0; /*0x956543*/\n    }\n    if ( v87 ) /*0x956546*/\n    {\n      v222.right = -v222.right; /*0x95654d*/\n      v222.left = -v222.left; /*0x956555*/\n      sub_45730D(a1: &v222, a2: &v222.right); /*0x956560*/\n    }\n    dword_BF0454(a1: &v222, a2: v86, a3: v85); /*0x95656d*/\n    if ( v236 == 2301002 ) /*0x95657a*/\n      HitMobInRect = sub_678760(a1: &v222, a2: v198, a3: v210); /*0x956598*/\n    else\n      HitMobInRect = CMobPool::FindHitMobInRect( /*0x9565c4*/\n                       this: dword_BEBFA4,\n                       a2: &v222,\n                       a3: v198,\n                       a4: v210,\n                       a5: 0,\n                       a6: 0,\n                       a7: 0,\n                       a8: 0,\n                       a9: 0,\n                       a10: v189);\n    v230 = HitMobInRect; /*0x95659a*/\n    if ( HitMobInRect > 0 ) /*0x9565cb*/\n    {\n      v91 = v198; /*0x9565cd*/\n      for ( i = HitMobInRect; i != 0; --i ) /*0x9565d3*/\n      {\n        v92 = CRand32::Random(a1: dword_BEDD38) % HitMobInRect; /*0x9565ea*/\n        sub_961F49(a1: v91++, a2: &v198[v92]); /*0x9565fc*/\n      }\n    }\n    if ( HitMobInRect > 0 ) /*0x95660d*/\n    {\n      v237 = weapon_type; /*0x956616*/\n      v210 = v198; /*0x95661f*/\n      v93 = v192; /*0x956625*/\n      for ( i = HitMobInRect; i != 0; --i ) /*0x95662b*/\n      {\n        memset(a1: v93, a2: 0, a3: 0x98u); /*0x956636*/\n        v94 = *v210; /*0x956641*/\n        v188 = 0; /*0x956646*/\n        *v93 = v94; /*0x956648*/\n        CurrentAction = CMob::GetCurrentAction(a1: v188); /*0x95664a*/\n        v96 = *v93; /*0x95664f*/\n        v93[2] = CurrentAction; /*0x956651*/\n        v97 = sub_7A5A58(a1: v96); /*0x956654*/\n        v185 = v222.left; /*0x956663*/\n        top = v222.top; /*0x956664*/\n        right = v222.right; /*0x956665*/\n        v93[3] = v97; /*0x956666*/\n        HitPoint = CMob::GetHitPoint(a1: v203, a2: v185, a3: top, a4: right, a5: v222.bottom); /*0x956671*/\n        v93[36] = *HitPoint; /*0x956678*/\n        v93[37] = HitPoint[1]; /*0x956681*/\n        if ( v236 == 2121007 || v236 == 2221007 || v236 == 2321008 || v236 == (&stru_B8CC98.toState + 3) ) /*0x9566a4*/\n        {\n          LODWORD(v99) = weapon_type; /*0x9566f8*/\n        }\n        else if ( v236 == 2121003 || v236 == (&stru_B8CC98.action + 2) || v236 == 22101000 ) /*0x9566b9*/\n        {\n          v100 = (*(*(*v93 + 4) + 16))(a1: *v93 + 4); /*0x9566ca*/\n          v101 = (*(v234[1] + 4))(a1: v234 + 1); /*0x9566d4*/\n          v232 = abs(a1: *v101 - *v100); /*0x9566e1*/\n          v99 = (v232 * dbl_AFE808 + weapon_type); /*0x9566f1*/\n        }\n        else\n        {\n          LODWORD(v99) = v237; /*0x9566bb*/\n        }\n        v102 = *v93; /*0x9566fb*/\n        v93[4] = v99; /*0x9566fd*/\n        v103 = sub_668AAD(a1: v102); /*0x956700*/\n        v210 += 4; /*0x956705*/\n        v237 += 50; /*0x95670c*/\n        v93[1] = v103; /*0x956710*/\n        v93 += 38; /*0x956713*/\n      }\n    }\n    LOBYTE(v238) = 7; /*0x956728*/\n    sub_76B101(a1: v194); /*0x95672c*/\nLABEL_196:\n    if ( v230 == 0 ) /*0x956735*/\n      goto LABEL_197; /*0x956735*/\n    goto LABEL_146; /*0x956735*/\n  }\n  v45 = v223 + (v221 != 0 ? -300 : 300);\n  v218 = v43; /*0x955e40*/\n  v217 = v45; /*0x955e45*/\n  v46 = v223 + (v221 != 0 ? -50 : 50);\n  if ( v45 >= v44 )\n    v46 = v223 + (v221 != 0 ? -300 : 300);\n  if ( v44 < v45 )\n    v45 = v223 + (v221 != 0 ? -50 : 50);\n  dword_BF040C(a1: &v222, a2: v45, a3: v43, a4: v46, a5: v43 + 1); /*0x955e5f*/\n  v237 = sub_6789ED(a1: v223, a2: v44, a3: v217, a4: v43, a5: 4, a6: 1); /*0x955e7e*/\n  if ( v237 != 0 || (v237 = sub_6789ED(a1: v223, a2: v44, a3: v217, a4: v43, a5: 4, a6: 0)) != 0 )\n  {\n    v47 = CMob::GetHitPoint(a1: v207, a2: v222.left, a3: v222.top, a4: v222.right, a5: v222.bottom); /*0x955eba*/\n    v217 = *v47; /*0x955ec5*/\n    v218 = v47[1]; /*0x955ecb*/\n    if ( v237 != 0 && (v236 == 2221006 || v236 == 22171003) )\n    {\n      v48 = sub_67886D(a1: v237, a2: v198, a3: v210, a4: v221, a5: 150); /*0x955f08*/\n      v237 = 0; /*0x955f0d*/\n      v230 = v48; /*0x955f13*/\n      if ( v48 > 0 )\n      {\n        v229 = v236 == 22171003; /*0x955f28*/\n        do\n        {\n          v49 = v237; /*0x955f2b*/\n          v50 = &v192[38 * v237]; /*0x955f3b*/\n          memset(a1: v50, a2: 0, a3: 0x98u); /*0x955f45*/\n          v51 = v198[v49]; /*0x955f4a*/\n          HIDWORD(v190) = 0; /*0x955f54*/\n          *v50 = v51; /*0x955f56*/\n          v52 = CMob::GetCurrentAction(a1: HIDWORD(v190)); /*0x955f58*/\n          v53 = *v50; /*0x955f5d*/\n          v50[2] = v52; /*0x955f5f*/\n          v54 = sub_7A5A58(a1: v53); /*0x955f62*/\n          v188 = v222.left; /*0x955f71*/\n          v189 = v222.top; /*0x955f72*/\n          LODWORD(v190) = v222.right; /*0x955f73*/\n          v50[3] = v54; /*0x955f74*/\n          v55 = CMob::GetHitPoint(a1: v203, a2: v188, a3: v189, a4: v190, a5: v222.bottom); /*0x955f7f*/\n          v50[36] = *v55; /*0x955f86*/\n          v56 = *v50; /*0x955f8f*/\n          v50[37] = v55[1]; /*0x955f91*/\n          v50[4] = &weapon_type[25 * v237]; /*0x955fa0*/\n          v57 = sub_668AAD(a1: v56); /*0x955fa3*/\n          v27 = v237 == 0; /*0x955fa8*/\n          v50[1] = v57; /*0x955fac*/\n          if ( v27 )\n          {\n            v58 = v224; /*0x955fbb*/\n            v215 = v223; /*0x955fc1*/\n            if ( v236 == 22171003 )\n            {\n              v59 = v234[1996]; /*0x955fcc*/\n              v215 = v223 + ((v234[348] & 1) != 0 ? -184 : 184);\n              v58 = *((*(*(v59 + 1) + 16))(a1: v59 + 4) + 4) - 50; /*0x955ff5*/\n            }\n            else\n            {\n              v215 = v223 + ((v234[348] & 1) != 0 ? -25 : 25);\n            }\n          }\n          else\n          {\n            sub_664559(this: *&v197[4 * v237 + 56], a2: v199, a3: 1); /*0x956026*/\n            v215 = (v199[0] + v199[2]) / 2; /*0x956044*/\n            v58 = (v199[3] + v199[1]) / 2; /*0x956054*/\n          }\n          sub_664559(this: v198[v237], a2: &rc, a3: 1); /*0x956069*/\n          v210 = (rc.bottom + rc.top) / 2; /*0x956094*/\n          v60 = (rc.left + rc.right) / 2; /*0x9560a3*/\n          if ( v234[1996] != 0 ) /*0x9560a7*/\n          {\n            v61 = sub_957178() - 1; /*0x9560ae*/\n          }\n          else\n          {\n            v27 = v234[1108] == 0; /*0x9560b9*/\n            v232 = (v234 + 1108); /*0x9560bc*/\n            if ( v27 ) /*0x9560bf*/\n              _com_issue_error(a1: -2147467261); /*0x9560c6*/\n            v61 = IWzGr2DLayer::GetZ(this: *v232); /*0x9560d0*/\n          }\n          i = v61; /*0x9560d8*/\n          v190 = __PAIR64__(v229, v62); /*0x9560db*/\n          v208 = &v190; /*0x9560e1*/\n          sub_405210(a1: &v227); /*0x9560e8*/\n          v189 = i; /*0x9560ed*/\n          v63 = v50[4]; /*0x9560f0*/\n          v188 = v210; /*0x9560f3*/\n          v185 = v215; /*0x9560fe*/\n          v64 = v214 + v63; /*0x956101*/\n          v183 = v64 + 270; /*0x956109*/\n          v179 = v64; /*0x95610a*/\n          LOBYTE(v238) = 7; /*0x95610b*/\n          sub_432CBC(a1: v64 + 270, a2: v65); /*0x95610f*/\n          sub_443E60(a1: v179, a2: v183, a3: v185, a4: v58, a5: v60, a6: v188, a7: v189, a8: v190, a9: HIDWORD(v190)); /*0x956116*/\n          ++v237; /*0x95611b*/\n        }\n        while ( v237 < v230 );\n      }\n      goto LABEL_196; /*0x956124*/\n    }\n  }\n  v66 = 0; /*0x956132*/\n  if ( v227 != 0 && *v227 != 0 ) /*0x95613c*/\n    v67 = *(*v227 - 4) >> 1; /*0x956141*/\n  else\n    v67 = 0; /*0x956145*/\n  if ( v67 != 0 ) /*0x956149*/\n  {\n    v68 = dword_BEBFA0; /*0x956152*/\n    v69 = (*(v234[1] + 6))(a1: v234 + 1); /*0x95615d*/\n    if ( CWvsPhysicalSpace2D::CanGoThrough(this: v68, xm1: v223, ym1: v224, xm2: &v217, ym2: &v218, nZMass: v69) == 0 ) /*0x956178*/\n      v237 = 0; /*0x95617a*/\n    v232 = (v217 - v44) * (v217 - v44) + (v218 - v224) * (v218 - v224); /*0x956194*/\n    v70 = (sqrt(a1: v232) * dbl_AFE808); /*0x9561ac*/\n    v71 = v237; /*0x9561b1*/\n    v66 = v70; /*0x9561b6*/\n    if ( v237 != 0 ) /*0x9561b8*/\n    {\n      p_i = sub_66A4F2(this: v237, a2: &v232); /*0x9561be*/\n      v228 = 1; /*0x9561c3*/\n      LOBYTE(v238) = 12; /*0x9561ca*/\n    }\n    else\n    {\n      i = 0; /*0x9561d0*/\n      v228 = 2; /*0x9561d4*/\n      p_i = &i; /*0x9561db*/\n      v238 = 13; /*0x9561de*/\n    }\n    v73 = *p_i; /*0x9561e5*/\n    v216 = v73; /*0x9561e9*/\n    if ( v73 != 0 ) /*0x9561ec*/\n      (*(*v73 + 4))(a1: v73); /*0x9561f1*/\n    v238 = 16; /*0x9561f8*/\n    if ( (v228 & 2) != 0 ) /*0x9561ff*/\n    {\n      v228 &= ~2u; /*0x956204*/\n      if ( i != 0 ) /*0x95620a*/\n        (*(*i + 8))(a1: i); /*0x95620f*/\n    }\n    v238 = 15; /*0x956216*/\n    if ( (v228 & 1) != 0 ) /*0x95621d*/\n    {\n      v228 &= ~1u; /*0x956222*/\n      if ( v232 != 0 ) /*0x956228*/\n        (*(*v232 + 8))(a1: v232); /*0x95622d*/\n    }\n    v190 = v71; /*0x956232*/\n    v208 = &v190; /*0x956238*/\n    sub_405210(a1: &v227); /*0x95623f*/\n    LOBYTE(v238) = 17; /*0x95624d*/\n    v74 = sub_4281FB(a1: v234 + 1108); /*0x956251*/\n    v189 = IWzGr2DLayer::GetZ(this: v74); /*0x95625d*/\n    v188 = v75; /*0x95625e*/\n    v229 = &v188; /*0x956264*/\n    CAnimationDisplayer::LoadLayer(a1: &v216); /*0x956268*/\n    right = v218; /*0x95626d*/\n    top = v217; /*0x956273*/\n    v185 = v224; /*0x956279*/\n    v180 = weapon_type + v66 + v214; /*0x956282*/\n    v176 = weapon_type + v214; /*0x956285*/\n    LOBYTE(v238) = 15; /*0x956286*/\n    sub_432CBC(a1: v214, a2: v180); /*0x95628a*/\n    sub_435F47( /*0x956291*/\n      a1: v176,\n      a2: v180,\n      a3: v44,\n      a4: v185,\n      a5: top,\n      a6: right,\n      a7: v188,\n      a8: v189,\n      a9: v190,\n      a10: HIDWORD(v190));\n    LOBYTE(v238) = 7; /*0x95629b*/\n    if ( v216 != 0 ) /*0x95629f*/\n      (*(*v216 + 8))(a1: v216); /*0x9562a4*/\n  }\n  if ( v237 == 0 ) /*0x9562ab*/\n  {\nLABEL_197:\n    if ( v236 == 22171002 ) /*0x956742*/\n      goto LABEL_148; /*0x956742*/\n    goto LABEL_200; /*0x956742*/\n  }\n  v76 = v237; /*0x9562b4*/\n  v193[30] = v217; /*0x9562b7*/\n  v193[31] = v218; /*0x9562c0*/\n  v192[0] = v237; /*0x9562cf*/\n  v192[4] = weapon_type + v66; /*0x9562d5*/\n  v192[2] = CMob::GetCurrentAction(a1: 0); /*0x9562e2*/\n  v192[3] = sub_7A5A58(a1: v76); /*0x9562ef*/\n  v192[1] = sub_668AAD(a1: v76); /*0x9562fc*/\n  memset(a1: &v193[15], a2: 0, a3: 0x3Cu); /*0x95630b*/\n  v230 = 1; /*0x956313*/\nLABEL_146:\n  if ( v236 == 22171002 ) /*0x956321*/\n  {\n    if ( CUser::SetAttackAction(this: v234, a2: random_magic_attack_action, a3: v209, a4: a2, a5: HIDWORD(a2)) == 0 ) /*0x956340*/\n    {\nLABEL_148:\n      if ( v220 != 0 ) /*0x95634d*/\n      {\n        _bstr_t::Data_t::Release(a1: v220); /*0x95634f*/\n        v220 = 0; /*0x956354*/\n      }\n      if ( v227 != 0 ) /*0x95635c*/\n      {\n        _bstr_t::Data_t::Release(a1: v227); /*0x95635e*/\n        v227 = 0; /*0x956363*/\n      }\n      v238 = -1; /*0x956366*/\n      v27 = v225 == 0; /*0x95636a*/\n      goto LABEL_48; /*0x95636d*/\n    }\n    CUser::ShowSkillEffect(this: v234, a2, a3: SHIDWORD(a2), a4: v209, a5: 0, a6: 0x7FFFFFFF, a7: v191); /*0x95675f*/\n  }\nLABEL_200:\n  v104 = v234[315]; /*0x956764*/\n  v105 = _ZtlSecureFuse<unsigned char>(a1: v213 + 51, a2: *(v213 + 53)); /*0x956777*/\n  v106 = v230; /*0x95677c*/\n  LOBYTE(v213) = v105; /*0x956781*/\n  right = v104; /*0x956798*/\n  v107 = a2; /*0x95679c*/\n  sub_75A4D3(a1: a2, a2: v213, a3: HIDWORD(a2), a4: right, a5: random_magic_attack_action, a6: v230, a7: v192, a8: 0); /*0x9567a3*/\n  LOBYTE(v238) = 19; /*0x9567ad*/\n  v109 = SKILLENTRY::GetLevelData(this: v107, a2: v108, a3: SHIDWORD(a2)); /*0x9567b1*/\n  v224 = _ZtlSecureFuse<long>(a1: v109 + 244, a2: *(v109 + 252)); /*0x9567cb*/\n  v216 = (v107 == 0 || (v110 = *v107, *v107 != 4001002) && v110 != &loc_4FAA8F + 2 && v110 != &byte_D5A36A); /*0x9567e7*/\n  i = get_update_time(); /*0x9567fa*/\n  v237 = 0; /*0x9567fd*/\n  if ( v106 > 0 ) /*0x956800*/\n  {\n    v213 = a3 + v106; /*0x95680b*/\n    v111 = v193; /*0x95680e*/\n    while ( 1 ) /*0x95681a*/\n    {\n      v112 = v206[3532]; /*0x95681a*/\n      v113 = v234[315]; /*0x956823*/\n      v232 = _ZtlSecureFuse<unsigned long>(a1: *(v111 - 6) + 380, a2: *(*(v111 - 6) + 388)); /*0x956845*/\n      v114 = *(CWvsContext::GetCharacterData(this: v206, a2: &v204) + 4); /*0x956854*/\n      LOBYTE(v238) = 20; /*0x956861*/\n      CalcDamage::MDamage( /*0x95689b*/\n        this: v206 + 3340,\n        a2: v114,\n        a3: v206 + 2095,\n        a4: v206 + 2125,\n        a5: v232,\n        a6: (*(v111 - 6) + 416),\n        a7: v219,\n        nWeaponItemID: v113,\n        a9: random_magic_attack_action,\n        a10: a2,\n        a11: SHIDWORD(a2),\n        a12: v111,\n        a13: (v111 + 15),\n        a14: v213,\n        a15: a4,\n        nDragonFury: v112);\n      LOBYTE(v238) = 19; /*0x9568a7*/\n      if ( v205 != 0 ) /*0x9568ab*/\n      {\n        sub_428C44(this: &v204, a2: 0); /*0x9568b6*/\n        v205 = 0; /*0x9568bb*/\n      }\n      if ( a2 != 0 && sub_75BF50(a1: HIDWORD(a2), a2: v237, a3: v111, a4: 0) != 0 ) /*0x9568db*/\n        break; /*0x9568db*/\n      v210 = v221; /*0x9568ed*/\n      if ( (v236 == 2201005 || v236 == 2301002) && v237 < v230 / 2 ) /*0x956908*/\n      {\n        v210 = v221 == 0; /*0x956911*/\n      }\n      else if ( v236 == 2121007 || v236 == 2221007 || v236 == 2321008 || v236 == (&stru_B8CC98.toState + 3) ) /*0x956937*/\n      {\n        v210 = 1; /*0x956939*/\n      }\n      weapon_type = 0; /*0x956946*/\n      if ( v219 > 0 ) /*0x956949*/\n      {\n        v115 = v111; /*0x95694f*/\n        do /*0x956acc*/\n        {\n          v116 = _ZtlSecureFuse<long>(a1: *(*(v111 - 6) + 392) + 432, a2: *(*(*(v111 - 6) + 392) + 440)); /*0x956966*/\n          if ( v116 > 0 && *v115 > 0 ) /*0x956973*/\n            *v115 = v116; /*0x956975*/\n          if ( sub_68146C(this: *(*(v111 - 6) + 392), a2: v236) == 0 ) /*0x95698a*/\n            *v115 = 0; /*0x95698c*/\n          v232 = 1; /*0x956995*/\n          if ( v236 == 22141001 ) /*0x95699c*/\n          {\n            v117 = CRand32::Random(a1: dword_BEDD38) % 0x64u; /*0x9569ad*/\n            if ( v224 >= 100 ) /*0x9569b2*/\n              v118 = 100; /*0x9569bb*/\n            else\n              v118 = v224; /*0x9569b4*/\n            if ( v118 <= 0 ) /*0x9569be*/\n              v118 = 0; /*0x9569c0*/\n            v229 = v117 < v118; /*0x9569c9*/\n            if ( *v115 >= sub_671210(a1: *(v111 - 6)) && v229 != 0 && sub_66918F(a1: *(v111 - 6), a2: v119) == 0 ) /*0x9569e7*/\n              v232 = 2; /*0x9569e9*/\n          }\n          v229 = _ZtlSecureFuse<long>(a1: *(*(v111 - 6) + 392) + 444, a2: *(*(*(v111 - 6) + 392) + 452)); /*0x956a12*/\n          v208 = *(CWvsContext::GetCharacterData(this: *dword_BE7918, a2: &v217) + 4); /*0x956a24*/\n          if ( v218 != 0 ) /*0x956a2a*/\n          {\n            sub_428C44(this: &v217, a2: 0); /*0x956a30*/\n            v218 = 0; /*0x956a35*/\n          }\n          if ( v229 == 0 || (Data = TSecType<long>::GetData(a1: (*(v208 + 323) + 12), a2: 0), v229 == Data) ) /*0x956a54*/\n          {\n            v190 = 0; /*0x956a6d*/\n            v189 = 0; /*0x956a6e*/\n            v188 = 0; /*0x956a6f*/\n            right = v232; /*0x956a70*/\n            top = v216; /*0x956a73*/\n            v185 = v120; /*0x956a76*/\n            v208 = &v185; /*0x956a79*/\n          }\n          else\n          {\n            v190 = 0; /*0x956a57*/\n            v189 = 0; /*0x956a58*/\n            v188 = 0; /*0x956a59*/\n            right = 1; /*0x956a5a*/\n            top = v216; /*0x956a5c*/\n            *v115 = 0; /*0x956a5f*/\n            v185 = v120; /*0x956a61*/\n            v208 = &v185; /*0x956a64*/\n          }\n          sub_7A5A27(a1: &v185, a2: v237); /*0x956a89*/\n          v184 = v111[31]; /*0x956a8e*/\n          v182 = v111[30]; /*0x956a94*/\n          v178 = weapon_type; /*0x956a9a*/\n          v175 = v115[15]; /*0x956aa0*/\n          v174 = *v115; /*0x956aa3*/\n          v173 = v210; /*0x956aa5*/\n          v172 = *(v111 - 5); /*0x956aab*/\n          v171 = v214 + *(v111 - 2); /*0x956aae*/\n          v170 = v236; /*0x956aaf*/\n          v122 = sub_7A6E53(a1: v234); /*0x956ab2*/\n          sub_66B05E( /*0x956abb*/\n            a1: v122,\n            a2: v170,\n            a3: v171,\n            a4: v172,\n            a5: v173,\n            a6: v174,\n            a7: v175,\n            a8: v178,\n            a9: v182,\n            a10: v184,\n            a11: v185,\n            a12: top,\n            a13: right,\n            a14: v188,\n            a15: v189,\n            a16: v190,\n            a17: HIDWORD(v190));\n          weapon_type = (weapon_type + 1); /*0x956ac0*/\n          ++v115; /*0x956ac6*/\n        }\n        while ( weapon_type < v219 ); /*0x956acc*/\n      }\n      v123 = sub_7937E3( /*0x956af1*/\n               a1: 2,\n               a2: *(v111 - 6) + 416,\n               a3: i,\n               a4: v230,\n               a5: v219,\n               a6: v236,\n               a7: random_magic_attack_action);\n      if ( v123 != 0 && (TSecType<unsigned char>::GetData(this: v206 + 2060) & 1) == 0 ) /*0x956b0d*/\n        sub_953595(a1: v123); /*0x956b13*/\n      HIDWORD(v190) = random_magic_attack_action; /*0x956b18*/\n      v124 = v230; /*0x956b1b*/\n      sub_94E88C(a1: *(v111 - 6), a2: i, a3: v230, a4: v219, a5: v236, a6: random_magic_attack_action); /*0x956b2e*/\n      ++v237; /*0x956b33*/\n      v111 += 38; /*0x956b36*/\n      if ( v237 >= v124 ) /*0x956b3f*/\n        goto LABEL_251; /*0x956b3f*/\n    }\n    v230 = v237 + 1; /*0x956b4b*/\n  }\nLABEL_251:\n  if ( v236 <= 2221007 ) /*0x956b58*/\n  {\n    if ( v236 == 2221007 ) /*0x956b5e*/\n      goto LABEL_265; /*0x956b5e*/\n    if ( v236 == 2111002 ) /*0x956b6b*/\n    {\n      v125 = SKILLENTRY::GetLevelData(this: a2, a2: 2221007, a3: SHIDWORD(a2)); /*0x956b97*/\n      sub_4144D4(a1: &rc, a2: v125 + 364); /*0x956ba9*/\n      v126 = v234 + 1; /*0x956bb1*/\n      v127 = (*(v234[1] + 4))(a1: v234 + 1); /*0x956bba*/\n      v128 = (*(*v126 + 4))(a1: v126, a2: *(v127 + 4) - 40); /*0x956bc8*/\n      dword_BF0454(a1: &rc, a2: *v128, a3: v191); /*0x956bd4*/\n      v129 = *SKILLENTRY::GetSpecialUOL(a1: a2, a2: &v208); /*0x956be9*/\n      LOBYTE(v238) = 21; /*0x956bed*/\n      if ( v129 != 0 ) /*0x956bf1*/\n        v130 = *v129; /*0x956bf3*/\n      else\n        v130 = 0; /*0x956bf7*/\n      sub_4365DB(a1: v130, a2: &rc); /*0x956c07*/\n      v131 = v208; /*0x956c0c*/\n      LOBYTE(v238) = 19; /*0x956c12*/\nLABEL_284:\n      if ( v131 != 0 ) /*0x956d93*/\n        _bstr_t::Data_t::Release(a1: v131); /*0x956d95*/\n      goto LABEL_286; /*0x956d95*/\n    }\n    if ( v236 != 2121001 ) /*0x956b72*/\n    {\n      if ( v236 != 2121007 ) /*0x956b7b*/\n      {\n        if ( v236 != 2221001 ) /*0x956b86*/\n          goto LABEL_286; /*0x956b86*/\n        goto LABEL_280; /*0x956b86*/\n      }\nLABEL_265:\n      if ( v236 != 2121007 ) /*0x956c3e*/\n      {\n        if ( v236 == 2221007 || v236 == 2321008 ) /*0x956c4a*/\n        {\n          v232 = 2760; /*0x956c56*/\nLABEL_272:\n          v132 = SKILLENTRY::GetLevelData(this: a2, a2: 2221007, a3: SHIDWORD(a2)); /*0x956c66*/\n          sub_4144D4(a1: v202, a2: v132 + 364); /*0x956c7e*/\n          v133 = v234[348]; /*0x956c86*/\n          v134 = v234 + 1; /*0x956c90*/\n          v135 = *((*(v234[1] + 4))(a1: v234 + 1) + 4); /*0x956c99*/\n          v136 = *(*(*v134 + 4))(a1: v134); /*0x956ca6*/\n          if ( (v133 & 1) == 0 ) /*0x956ca8*/\n          {\n            v203[0] = -v203[0]; /*0x956cb2*/\n            v202[0] = -v202[0]; /*0x956cc0*/\n            sub_45730D(a1: v202, a2: v203); /*0x956cd4*/\n          }\n          dword_BF0454(a1: v202, a2: v136, a3: v135); /*0x956ce4*/\n          v137 = *sub_43229E(a1: &v213); /*0x956cf6*/\n          LOBYTE(v238) = 23; /*0x956cfa*/\n          if ( v137 != 0 ) /*0x956cfe*/\n            v138 = *v137; /*0x956d00*/\n          else\n            v138 = 0; /*0x956d04*/\n          CAnimationDisplayer::RegisterFootHoldAnimation(a1: v138, a2: v202, a3: 180, a4: v232, a5: 128, a6: 255, a7: 0); /*0x956d28*/\n          LOBYTE(v238) = 19; /*0x956d32*/\n          if ( v213 != 0 ) /*0x956d36*/\n            _bstr_t::Data_t::Release(a1: v213); /*0x956d38*/\n          v139 = v214; /*0x956d3d*/\n          v140 = v234; /*0x956d40*/\n          v234[2762] = v214; /*0x956d43*/\n          v140[2763] = (v139 + 3000); /*0x956d4e*/\n          goto LABEL_286; /*0x956d54*/\n        }\n        if ( v236 != (&stru_B8CC98.toState + 3) ) /*0x956c52*/\n          goto LABEL_272; /*0x956c52*/\n      }\n      v232 = 3000; /*0x956c5f*/\n      goto LABEL_272; /*0x956c5f*/\n    }\nLABEL_280:\n    v222.top -= 40; /*0x956d56*/\n    v222.bottom -= 40; /*0x956d5d*/\n    v141 = *SKILLENTRY::GetSpecialUOL(a1: a2, a2: &v229); /*0x956d6a*/\n    LOBYTE(v238) = 22; /*0x956d6e*/\n    if ( v141 != 0 ) /*0x956d72*/\n      v142 = *v141; /*0x956d74*/\n    else\n      v142 = 0; /*0x956d78*/\n    sub_4365DB(a1: v142, a2: &v222); /*0x956d85*/\n    v131 = v229; /*0x956d8a*/\n    LOBYTE(v238) = 19; /*0x956d8d*/\n    goto LABEL_284; /*0x956d8d*/\n  }\n  if ( v236 == 2321001 ) /*0x956c22*/\n    goto LABEL_280; /*0x956c22*/\n  if ( v236 == 2321008 || v236 == 12111003 ) /*0x956c32*/\n    goto LABEL_265; /*0x956c32*/\nLABEL_286:\n  COutPacket::COutPacket(a1: 46); /*0x956d9a*/\n  LOBYTE(v238) = 24; /*0x956da7*/\n  LOBYTE(v208) = *(get_field() + 308); /*0x956db6*/\n  COutPacket::Encode1(this: &v211, a2: v208); /*0x956dc8*/\n  COutPacket::Encode1(this: &v211, a2: v219 | (16 * v230)); /*0x956ddf*/\n  v143 = v236; /*0x956de4*/\n  COutPacket::Encode4(this: &v211, a2: v236); /*0x956dee*/\n  v145 = a2; /*0x956df3*/\n  if ( a2 != 0 ) /*0x956df8*/\n    v146 = sub_75C017(a1: a2); /*0x956e01*/\n  else\n    v146 = 0; /*0x956e05*/\n  if ( v145 != 0 ) /*0x956e09*/\n  {\n    v147 = SKILLENTRY::GetLevelData(this: v145, a2: v144, a3: SHIDWORD(a2)); /*0x956e10*/\n    v148 = sub_94BEBB(this: v194, a2: v147); /*0x956e1c*/\n    v228 |= 4u; /*0x956e21*/\n    LOBYTE(v238) = 25; /*0x956e27*/\n    v149 = sub_7608E6(a1: v148); /*0x956e30*/\n  }\n  else\n  {\n    v149 = 0; /*0x956e34*/\n  }\n  v238 = 24; /*0x956e3a*/\n  if ( (v228 & 4) != 0 ) /*0x956e41*/\n    sub_76B101(a1: v194); /*0x956e49*/\n  COutPacket::Encode4(this: &v211, a2: v146); /*0x956e55*/\n  COutPacket::Encode4(this: &v211, a2: v149); /*0x956e61*/\n  if ( v143 == 2121001 || v143 == 2221001 || v143 == 2321001 || v143 == 22121000 || v143 == 22151001 ) /*0x956e8c*/\n    COutPacket::Encode4(this: &v211, a2: a4); /*0x956e97*/\n  COutPacket::Encode1(this: &v211, a2: 0); /*0x956ea4*/\n  COutPacket::Encode2(a1: random_magic_attack_action & 0x7FFF | (v221 << 15)); /*0x956ec1*/\n  COutPacket::Encode1(this: &v211, a2: v200); /*0x956ed2*/\n  COutPacket::Encode1(this: &v211, a2: v209 | (16 * a3)); /*0x956eea*/\n  COutPacket::Encode4(this: &v211, a2: i); /*0x956ef8*/\n  if ( v230 > 0 ) /*0x956f02*/\n  {\n    v150 = v192; /*0x956f08*/\n    LODWORD(a2) = v230; /*0x956f0e*/\n    do /*0x957085*/\n    {\n      v151 = _ZtlSecureFuse<unsigned long>(a1: *v150 + 380, a2: *(*v150 + 388)); /*0x956f1f*/\n      COutPacket::Encode4(this: &v211, a2: v151); /*0x956f2d*/\n      COutPacket::Encode1(this: &v211, a2: v150[4]); /*0x956f3e*/\n      v152 = sub_663FE2(a1: *v150); /*0x956f45*/\n      COutPacket::Encode1(this: &v211, a2: v150[8] & 0x7F | (v152 << 7)); /*0x956f5c*/\n      COutPacket::Encode1(this: &v211, a2: v150[12]); /*0x956f6d*/\n      v153 = *v150; /*0x956f72*/\n      if ( (*(*v150 + 676) == 0 || v153[99] == 0) && v153[98] == 0 ) /*0x956f8f*/\n        goto LABEL_310; /*0x956f8f*/\n      if ( v153[169] == 0 || (v154 = v153[99]) == 0 ) /*0x956fa8*/\n        v154 = v153[98]; /*0x956faa*/\n      if ( v153[98] != v154 ) /*0x956fb2*/\n        v155 = 1; /*0x956fb6*/\n      else\nLABEL_310:\n        v155 = 0; /*0x956fb9*/\n      COutPacket::Encode1(this: &v211, a2: v153[305] & 0x7F | (v155 << 7)); /*0x956fcf*/\n      v156 = (*(*(*v150 + 4) + 16))(a1: *v150 + 4); /*0x956fdb*/\n      COutPacket::Encode2(a1: *v156); /*0x956fe8*/\n      v157 = (*(*(*v150 + 4) + 16))(a1: *v150 + 4); /*0x956ff4*/\n      COutPacket::Encode2(a1: *(v157 + 4)); /*0x957002*/\n      v158 = (*(*(*v150 + 4) + 20))(a1: *v150 + 4); /*0x95700e*/\n      COutPacket::Encode2(a1: *v158); /*0x95701b*/\n      v159 = (*(*(*v150 + 4) + 20))(a1: *v150 + 4); /*0x957027*/\n      COutPacket::Encode2(a1: *(v159 + 4)); /*0x957035*/\n      COutPacket::Encode2(a1: *(v150 + 8)); /*0x957047*/\n      v160 = v219; /*0x95704c*/\n      if ( v219 > 0 ) /*0x957051*/\n      {\n        v161 = (v150 + 24); /*0x957053*/\n        do /*0x957067*/\n        {\n          COutPacket::Encode4(this: &v211, a2: *v161++); /*0x95705e*/\n          --v160; /*0x957066*/\n        }\n        while ( v160 != 0 ); /*0x957067*/\n      }\n      v162 = sub_6711AC(a1: *v150); /*0x95706b*/\n      COutPacket::Encode4(this: &v211, a2: v162); /*0x957077*/\n      v150 += 152; /*0x95707c*/\n      LODWORD(a2) = a2 - 1; /*0x957082*/\n    }\n    while ( a2 != 0 ); /*0x957085*/\n  }\n  v163 = v234; /*0x95708b*/\n  v164 = v234 + 1; /*0x957091*/\n  v165 = (*(v234[1] + 4))(a1: v234 + 1); /*0x957096*/\n  COutPacket::Encode2(a1: *v165); /*0x9570a3*/\n  v166 = (*(*v164 + 4))(a1: v164); /*0x9570ac*/\n  COutPacket::Encode2(a1: *(v166 + 4)); /*0x9570ba*/\n  v167 = v163[1996]; /*0x9570bf*/\n  if ( v167 != 0 ) /*0x9570c7*/\n  {\n    v168 = (*(*(v167 + 1) + 16))(a1: v167 + 4); /*0x9570ce*/\n    COutPacket::Encode2(a1: *v168); /*0x9570db*/\n    v169 = (*(*(v163[1996] + 1) + 16))(a1: v163[1996] + 4); /*0x9570eb*/\n    COutPacket::Encode2(a1: *v169); /*0x9570f8*/\n  }\n  CClientSocket::SendPacket(this: dword_BE7914, a2: &v211); /*0x95710a*/\n  sub_960027(a1: v163); /*0x957111*/\n  v225 = 0; /*0x957116*/\n  LOBYTE(v238) = 19; /*0x957120*/\n  ZArray<unsigned char>::RemoveAll(a1: v212); /*0x957124*/\n  LOBYTE(v238) = 26; /*0x957139*/\n  `eh vector destructor iterator'(a1: v197, a2: 4u, a3: 15, a4: sub_403394); /*0x95713d*/\n  v196 = &off_AF0440; /*0x957147*/\n  if ( v220 != 0 ) /*0x957151*/\n  {\n    _bstr_t::Data_t::Release(a1: v220); /*0x957153*/\n    v220 = 0; /*0x957158*/\n  }\n  sub_403394(a1: &v227); /*0x95715f*/\n  v238 = -1; /*0x957164*/\n  sub_953583(a1: &v225); /*0x95716b*/\n  return 1; /*0x955af1*/\n}",
+  "refs": [
+    {
+      "addr": "0xbe7918",
+      "name": "dword_BE7918"
+    },
+    {
+      "addr": "0x425d0b",
+      "name": "?GetCharacterData@CWvsContext@@QAE?AV?$ZRef@VCharacterData@@@@XZ"
+    },
+    {
+      "addr": "0x428c44",
+      "name": "sub_428C44"
+    },
+    {
+      "addr": "0x79e805",
+      "name": "?GetInstance@StringPool@@SAAAV1@XZ"
+    },
+    {
+      "addr": "0x406455",
+      "name": "?GetString@StringPool@@QAE?AV?$ZXString@D@@I@Z"
+    },
+    {
+      "addr": "0x4906b5",
+      "name": "?CHATLOG_ADD@@YAXAAV?$ZXString@D@@G@Z"
+    },
+    {
+      "addr": "0x4062df",
+      "name": "?_Release@?$ZXString@D@@KAXPAU_ZXStringData@1@@Z"
+    },
+    {
+      "addr": "0x473cde",
+      "name": "?GetData@?$TSecType@E@@QBEEXZ"
+    },
+    {
+      "addr": "0x4165ec",
+      "name": "?Random@CRand32@@QAEIXZ"
+    },
+    {
+      "addr": "0x460aa0",
+      "name": "?get_weapon_type@@YAJJ@Z"
+    },
+    {
+      "addr": "0x987257",
+      "name": "?get_update_time@@YAJXZ"
+    },
+    {
+      "addr": "0x451cda",
+      "name": "?IsSuperMan@CMorphTemplate@@SAHK@Z"
+    },
+    {
+      "addr": "0x7662f5",
+      "name": "?get_random_magic_attack_action@@YAJJJPBUSKILLENTRY@@JI@Z"
+    },
+    {
+      "addr": "0x766157",
+      "name": "?IsCorrectWeaponType@SKILLENTRY@@QBEHJJ@Z"
+    },
+    {
+      "addr": "0x95622a",
+      "name": "loc_95622A"
+    },
+    {
+      "addr": "0x4ad42b",
+      "name": "?GetVecCtrl@CUser@@QAE?AV?$_com_ptr_t@V?$_com_IIID@UIWzVector2D@@$1?_GUID_f28bd1ed_3deb_4f92_9eec_10ef5a1c3fb4@@3U__s_GUID@@B@@@@XZ"
+    },
+    {
+      "addr": "0x451b6a",
+      "name": "?GetOneTimeAction@CAvatar@@QBEJXZ"
+    },
+    {
+      "addr": "0x7046ac",
+      "name": "?IsSwimming@CVecCtrl@@QBEHXZ"
+    },
+    {
+      "addr": "0x4b1fe1",
+      "name": "??$_ZtlSecureFuse@PAVCLadderOrRope@@@@YAPAVCLadderOrRope@@QBQAV0@I@Z"
+    },
+    {
+      "addr": "0x760f23",
+      "name": "?GetLevelData@SKILLENTRY@@QBEABUSKILLLEVELDATA@@J@Z"
+    },
+    {
+      "addr": "0x4144d4",
+      "name": "sub_4144D4"
+    },
+    {
+      "addr": "0xaf02f8",
+      "name": "OffsetRect"
+    },
+    {
+      "addr": "0x95369a",
+      "name": "sub_95369A"
+    },
+    {
+      "addr": "0x432b2a",
+      "name": "sub_432B2A"
+    },
+    {
+      "addr": "0xb8cc98",
+      "name": "stru_B8CC98"
+    },
+    {
+      "addr": "0x416563",
+      "name": "??$_ZtlSecureFuse@J@@YAJQBJI@Z"
+    },
+    {
+      "addr": "0x92edb2",
+      "name": "?SetAttackAction@CUser@@QAEHJJPBUSKILLENTRY@@J@Z"
+    },
+    {
+      "addr": "0x933990",
+      "name": "?ShowSkillEffect@CUser@@QAEXPBUSKILLENTRY@@JJHJPAUtagPOINT@@@Z"
+    },
+    {
+      "addr": "0x9536d0",
+      "name": "?TryRepeat@CAntiRepeat@@QAEHJJ@Z"
+    },
+    {
+      "addr": "0x9556ab",
+      "name": "sub_9556AB"
+    },
+    {
+      "addr": "0x9370fb",
+      "name": "sub_9370FB"
+    },
+    {
+      "addr": "0x95355d",
+      "name": "sub_95355D"
+    },
+    {
+      "addr": "0x405210",
+      "name": "sub_405210"
+    },
+    {
+      "addr": "0x92fb41",
+      "name": "?RegisterAfterimage@CUser@@QAEXJHJVZtl_bstr_t@@JJJ@Z"
+    },
+    {
+      "addr": "0x94bebb",
+      "name": "sub_94BEBB"
+    },
+    {
+      "addr": "0xaf82c8",
+      "name": "dbl_AF82C8"
+    },
+    {
+      "addr": "0x4281fb",
+      "name": "sub_4281FB"
+    },
+    {
+      "addr": "0x44337d",
+      "name": "?GetZ@IWzGr2DLayer@@QAEJXZ"
+    },
+    {
+      "addr": "0x432bdd",
+      "name": "sub_432BDD"
+    },
+    {
+      "addr": "0xafe808",
+      "name": "dbl_AFE808"
+    },
+    {
+      "addr": "0x432cbc",
+      "name": "sub_432CBC"
+    },
+    {
+      "addr": "0x435f47",
+      "name": "sub_435F47"
+    },
+    {
+      "addr": "0x45730d",
+      "name": "sub_45730D"
+    },
+    {
+      "addr": "0xbf0454",
+      "name": "dword_BF0454"
+    },
+    {
+      "addr": "0x678760",
+      "name": "sub_678760"
+    },
+    {
+      "addr": "0x678476",
+      "name": "?FindHitMobInRect@CMobPool@@QAEJABUtagRECT@@QAPAVCMob@@JPAV3@JJKHH@Z"
+    },
+    {
+      "addr": "0xbebfa4",
+      "name": "dword_BEBFA4"
+    },
+    {
+      "addr": "0xbedd38",
+      "name": "dword_BEDD38"
+    },
+    {
+      "addr": "0x961f49",
+      "name": "sub_961F49"
+    },
+    {
+      "addr": "0xa61040",
+      "name": "_memset"
+    },
+    {
+      "addr": "0x664ce0",
+      "name": "?GetCurrentAction@CMob@@QBEJPAJ@Z"
+    },
+    {
+      "addr": "0x7a5a58",
+      "name": "sub_7A5A58"
+    },
+    {
+      "addr": "0x664603",
+      "name": "?GetHitPoint@CMob@@QBE?AUtagPOINT@@UtagRECT@@@Z"
+    },
+    {
+      "addr": "0xa61a33",
+      "name": "_abs"
+    },
+    {
+      "addr": "0x668aad",
+      "name": "sub_668AAD"
+    },
+    {
+      "addr": "0x76b101",
+      "name": "sub_76B101"
+    },
+    {
+      "addr": "0x40684c",
+      "name": "loc_40684C"
+    },
+    {
+      "addr": "0xb8a588",
+      "name": "stru_B8A588"
+    },
+    {
+      "addr": "0xbf040c",
+      "name": "dword_BF040C"
+    },
+    {
+      "addr": "0x6789ed",
+      "name": "sub_6789ED"
+    },
+    {
+      "addr": "0x67886d",
+      "name": "sub_67886D"
+    },
+    {
+      "addr": "0x664559",
+      "name": "sub_664559"
+    },
+    {
+      "addr": "0x957178",
+      "name": "sub_957178"
+    },
+    {
+      "addr": "0xa5fde4",
+      "name": "?_com_issue_error@@YGXJ@Z"
+    },
+    {
+      "addr": "0x443e60",
+      "name": "sub_443E60"
+    },
+    {
+      "addr": "0xbebfa0",
+      "name": "dword_BEBFA0"
+    },
+    {
+      "addr": "0xa457d0",
+      "name": "?CanGoThrough@CWvsPhysicalSpace2D@@QAEHJJAAJ0J@Z"
+    },
+    {
+      "addr": "0xa622d4",
+      "name": "_sqrt"
+    },
+    {
+      "addr": "0x66a4f2",
+      "name": "sub_66A4F2"
+    },
+    {
+      "addr": "0x444efa",
+      "name": "?LoadLayer@CAnimationDisplayer@@SA?AV?$_com_ptr_t@V?$_com_IIID@UIWzGr2DLayer@@$1?_GUID_6dc8c7ce_8e81_4420_b4f6_4b60b7d5fcdf@@3U__s_GUID@@B@@@@V?$_com_ptr_t@V?$_com_IIID@UIWzProperty@@$1?_GUID_986515d9_0a0b_4929_8b4f_718682177b92@@3U__s_GUID@@B@@@@HV?$_com_ptr_t@V?$_com_IIID@UIWzVector2D@@$1?_GUID_f28bd1ed_3deb_4f92_9eec_10ef5a1c3fb4@@3U__s_GUID@@B@@@@JJV2@JJJ@Z"
+    },
+    {
+      "addr": "0x402ea5",
+      "name": "?Release@Data_t@_bstr_t@@QAEKXZ"
+    },
+    {
+      "addr": "0x47465d",
+      "name": "??$_ZtlSecureFuse@E@@YAEQBEI@Z"
+    },
+    {
+      "addr": "0x75a4d3",
+      "name": "sub_75A4D3"
+    },
+    {
+      "addr": "0x4faa8f",
+      "name": "loc_4FAA8F"
+    },
+    {
+      "addr": "0xd5a36a",
+      "name": "byte_D5A36A"
+    },
+    {
+      "addr": "0x4e8152",
+      "name": "??$_ZtlSecureFuse@K@@YAKQBKI@Z"
+    },
+    {
+      "addr": "0x791617",
+      "name": "?MDamage@CalcDamage@@QAEXABVCharacterData@@ABUBasicStat@@ABUSecondaryStat@@KABUMobStat@@PBVCMobTemplate@@V?$ZRef@UPassiveSkillData@@@@AAHJJJPBUSKILLENTRY@@JQAJQAHJJJJJJJJJ@Z"
+    },
+    {
+      "addr": "0x75bf50",
+      "name": "sub_75BF50"
+    },
+    {
+      "addr": "0x68146c",
+      "name": "sub_68146C"
+    },
+    {
+      "addr": "0x671210",
+      "name": "sub_671210"
+    },
+    {
+      "addr": "0x66918f",
+      "name": "sub_66918F"
+    },
+    {
+      "addr": "0x42873d",
+      "name": "?GetData@?$TSecType@J@@QBEJXZ"
+    },
+    {
+      "addr": "0x7a5a27",
+      "name": "sub_7A5A27"
+    },
+    {
+      "addr": "0x7a6e53",
+      "name": "sub_7A6E53"
+    },
+    {
+      "addr": "0x66b05e",
+      "name": "sub_66B05E"
+    },
+    {
+      "addr": "0x7937e3",
+      "name": "sub_7937E3"
+    },
+    {
+      "addr": "0x953595",
+      "name": "sub_953595"
+    },
+    {
+      "addr": "0x94e88c",
+      "name": "sub_94E88C"
+    },
+    {
+      "addr": "0x411256",
+      "name": "?GetSpecialUOL@SKILLENTRY@@QBE?AVZtl_bstr_t@@J@Z"
+    },
+    {
+      "addr": "0x4365db",
+      "name": "sub_4365DB"
+    },
+    {
+      "addr": "0x43229e",
+      "name": "sub_43229E"
+    },
+    {
+      "addr": "0x436ce9",
+      "name": "?RegisterFootHoldAnimation@CAnimationDisplayer@@QAEXPBGABUtagRECT@@JJJJH@Z"
+    },
+    {
+      "addr": "0x6ec9ce",
+      "name": "??0COutPacket@@QAE@J@Z"
+    },
+    {
+      "addr": "0x437a0c",
+      "name": "?get_field@@YAPAVCField@@XZ"
+    },
+    {
+      "addr": "0x406549",
+      "name": "?Encode1@COutPacket@@QAEXE@Z"
+    },
+    {
+      "addr": "0x4065a6",
+      "name": "?Encode4@COutPacket@@QAEXK@Z"
+    },
+    {
+      "addr": "0x75c017",
+      "name": "sub_75C017"
+    },
+    {
+      "addr": "0x7608e6",
+      "name": "sub_7608E6"
+    },
+    {
+      "addr": "0x427f74",
+      "name": "?Encode2@COutPacket@@QAEXG@Z"
+    },
+    {
+      "addr": "0x663fe2",
+      "name": "sub_663FE2"
+    },
+    {
+      "addr": "0x6711ac",
+      "name": "sub_6711AC"
+    },
+    {
+      "addr": "0x49637b",
+      "name": "?SendPacket@CClientSocket@@QAEXABVCOutPacket@@@Z"
+    },
+    {
+      "addr": "0xbe7914",
+      "name": "dword_BE7914"
+    },
+    {
+      "addr": "0x960027",
+      "name": "sub_960027"
+    },
+    {
+      "addr": "0x428cf1",
+      "name": "?RemoveAll@?$ZArray@E@@QAEXXZ"
+    },
+    {
+      "addr": "0xa61098",
+      "name": "??_M@YGXPAXIHP6EX0@Z@Z"
+    },
+    {
+      "addr": "0x403394",
+      "name": "sub_403394"
+    },
+    {
+      "addr": "0xaf0440",
+      "name": "off_AF0440"
+    },
+    {
+      "addr": "0x953583",
+      "name": "sub_953583"
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+# ---- Build output (cmake / msvc) ----
+/build/
+/out/
+/bin/
+/obj/
+*.obj
+*.tlog
+*.ipch
+*.ipdb
+*.iobj
+*.exp
+*.lib
+*.dll
+*.exe
+*.pdb
+*.idb
+*.ilk
+*.manifest
+*.rc
+*.res
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.sln
+*.sdf
+*.log
+/CMakeSettings.json
+.vs/
+.vscode/
+.idea/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+
+# ---- Local backup / temp files ----
+*.bak
+*.bak_*
+*.tmp
+*~
+
+# ---- External sub-library build artifacts (keep sources) ----
+external/*/build/
+external/*/bin/
+external/*/lib/
+
+# ---- OS ----
+Thumbs.db
+Desktop.ini
+.DS_Store
