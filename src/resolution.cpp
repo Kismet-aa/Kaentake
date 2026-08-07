@@ -1,12 +1,14 @@
+#pragma warning(disable:4819)
 #include "pch.h"
 #include "hook.h"
 
 #include "constants.h"
 #include "wvs/config.h"
 #include "wvs/wnd.h"
-// 装备查看勾选框逻辑（实现见 equipview.cpp，挂在 CUISysOpt 设置窗上）
+// 装备查看勾选框逻辑（实现见 equipview.cpp，挂在真实游戏设置窗 CUIGameOpt 上）
 void EquipView_AddCheckBox(CWnd* pParent);
 void EquipView_OnChildNotify(CWnd* pThis, int a2, int a3, int a4);
+void EquipView_FlushIfDirty();
 #include "wvs/wndman.h"
 #include "wvs/tooltip.h"
 #include "wvs/tempstat.h"
@@ -247,6 +249,9 @@ void CConfig::LoadGlobal_hook() {
 void CConfig::SaveGlobal_hook() {
     CConfig::SaveGlobal(this);
     SetOpt_Int(GLOBAL_OPT, "soScreenResolution", g_nResolution);
+    // 游戏设置窗关闭时会走 SaveGlobal：在此统一 flush "装备查看"开关的延迟上报
+    // （CUIGameOpt 没有"确认"按钮，故不在每次点击时发包，见 equipview.cpp）
+    EquipView_FlushIfDirty();
 }
 void CConfig::ApplySysOpt_hook(void* pSysOpt, int bApplyVideo) {
     CConfig::ApplySysOpt(this, pSysOpt, bApplyVideo);
@@ -307,7 +312,7 @@ void CUIGameOpt::OnCreate_hook(void* pData) {
 void CUIGameOpt::OnChildNotify_hook(int a2, int a3, int a4) {
     // 先调原生 OnChildNotify（会调 CConfig::ApplyGameOpt），保证其它控件通知不丢。
     CUIGameOpt::OnChildNotify(this, a2, a3, a4);
-    // 再交给装备查看逻辑（命中 ID 1013 时仅做 toggle+发包，不重复调原版）
+    // 再交给装备查看逻辑（命中 ID 1013 时仅做 toggle+置脏标记，不重复调原版）
     EquipView_OnChildNotify(this, a2, a3, a4);
 }
 class CInputSystem : public TSingleton<CInputSystem, 0x00BEC33C> {
