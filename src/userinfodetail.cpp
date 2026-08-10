@@ -4,43 +4,79 @@
 #include "wvs/tooltip.h"
 #include "wvs/clientsocket.h"
 #include "wvs/wnd.h"
+#include "wvs/secure.h"
 #include "ztl/ztl.h"
+#include <cstdlib>
+#include <cstring>
+#include <intrin.h>
 
 // ============================================================
 // 角色信息面板（CUIUserInfoDetail）增强：
 //   1. 悬停其他玩家装备时，发自定义包请求服务端真实属性（scrolls/potential）
 //   2. 收包后用真实属性覆盖 WZ 基础属性，显示完整 tooltip
-//   3. 补画戒5/戒6 图标（数据来自服务端 USERINFOEX_RESULT）
 //
-// 对应服务端：
-//   RecvOpcode.USERINFOEX_REQUEST = 0x3716（客户端发请求）
-//   SendOpcode.USERINFOEX_RESULT  = 0x3716（服务端回属性）
-//   RecvOpcode.EQUIP_VIEW_TOGGLE  = 0x3717（开关，可选）
+// 对应服务端（gms-server PacketCreator.userInfoExResult）：
+//   RecvOpcode.USERINFOEX_REQUEST = 0x3716
+//   SendOpcode.USERINFOEX_RESULT  = 0x3716
+//   编码顺序：type(1) / targetCharID(4) / nItemID(4) / nAnvilItemID(4)
+//             / niSTR..niJump(short) / nRUC(byte)
 // ============================================================
 
-// ---- GW_ItemSlotEquip（与 tooltip.cpp 中定义的内存布局一致）----
-class GW_ItemSlotEquip_UI {
-public:
-    MEMBER_AT(int, 0xC, nItemID)
-    MEMBER_AT(unsigned char, 0x28, nRUC)
-    MEMBER_AT(short, 0x34, niSTR)
-    MEMBER_AT(short, 0x3C, niDEX)
-    MEMBER_AT(short, 0x44, niINT)
-    MEMBER_AT(short, 0x4C, niLUK)
-    MEMBER_AT(short, 0x54, niMaxHP)
-    MEMBER_AT(short, 0x5C, niMaxMP)
-    MEMBER_AT(short, 0x64, niPAD)
-    MEMBER_AT(short, 0x6C, niMAD)
-    MEMBER_AT(short, 0x74, niPDD)
-    MEMBER_AT(short, 0x7C, niMDD)
-    MEMBER_AT(short, 0x84, niACC)
-    MEMBER_AT(short, 0x8C, niEVA)
-    MEMBER_AT(short, 0x94, niCraft)
-    MEMBER_AT(short, 0x9C, niSpeed)
-    MEMBER_AT(short, 0xA4, niJump)
-};
+// ---- GW_ItemSlotEquip 加密字段偏移（Angel build，见 tooltip.cpp / iteminfo.h）----
+// nRUC  @0x28 = ZtlSecurePacked<unsigned char>  (pack1: uchar at[2]+uint cs)
+// niXXX @0x34 = ZtlSecure<short>  (short at[2]+uint cs, 每字段 8 字节)
+// 游戏读取时走 ZtlSecureFuse：value = v1 ^ v2（short 时无旋转），并校验 cs。
+// 因此：
+//   1. 不能直接写裸 short/char —— 只覆盖 at[0]，at[1]/cs 仍是垃圾，游戏解出乱码；
+//   2. 不能用 MEMBER_AT(ZtlSecure<short>,...).set(value) —— setter 形参是
+//      const ZtlSecure<short>&，short 无法隐式转换（C2665）；
+//   3. secure.h 里 ZtlSecure::operator= 写的是 ZtlSecureTear(at, t)，t 未定义，
+//      该运算符从未被用过，不能依赖。
+// 这里按 ZtlSecureTear 算法手写加密写入。
+static const unsigned int kOff_nRUC    = 0x28;
+static const unsigned int kOff_niSTR   = 0x34;
+static const unsigned int kOff_niDEX   = 0x3C;
+static const unsigned int kOff_niINT   = 0x44;
+static const unsigned int kOff_niLUK   = 0x4C;
+static const unsigned int kOff_niMaxHP = 0x54;
+static const unsigned int kOff_niMaxMP = 0x5C;
+static const unsigned int kOff_niPAD   = 0x64;
+static const unsigned int kOff_niMAD   = 0x6C;
+static const unsigned int kOff_niPDD   = 0x74;
+static const unsigned int kOff_niMDD   = 0x7C;
+static const unsigned int kOff_niACC   = 0x84;
+static const unsigned int kOff_niEVA   = 0x8C;
+static const unsigned int kOff_niCraft = 0x94;
+static const unsigned int kOff_niSpeed = 0x9C;
+static const unsigned int kOff_niJump  = 0xA4;
 
-// ---- 服务端返回的装备真实属性（与服务端 userInfoExResult 编码一致）----
+// 写 ZtlSecure<short>：at[0]=rand, at[1]=value^rand, cs=校验和
+static void WriteSecShort(void* pItemSlot, unsigned int nOffset, short nValue) {
+    unsigned char* pAt = reinterpret_cast<unsigned char*>(pItemSlot) + nOffset;
+    const unsigned char* pVal = reinterpret_cast<const unsigned char*>(&nValue);
+    unsigned int uChecksum = 0xBAADF00D;
+    for (int i = 0; i < 2; ++i) {
+        unsigned char v1 = static_cast<unsigned char>(rand());
+        unsigned char v2 = static_cast<unsigned char>(pVal[i] ^ v1);
+        pAt[i] = v1;
+        pAt[2 + i] = v2;
+        uChecksum = v2 + _rotr(v1 ^ uChecksum, 5);
+    }
+    memcpy(pAt + 4, &uChecksum, sizeof(uChecksum));
+}
+
+// 写 ZtlSecurePacked<unsigned char>：pack(1)，cs 未对齐用 memcpy
+static void WriteSecByte(void* pItemSlot, unsigned int nOffset, unsigned char nValue) {
+    unsigned char* pAt = reinterpret_cast<unsigned char*>(pItemSlot) + nOffset;
+    unsigned char v1 = static_cast<unsigned char>(rand());
+    unsigned char v2 = static_cast<unsigned char>(nValue ^ v1);
+    pAt[0] = v1;
+    pAt[1] = v2;
+    unsigned int uChecksum = v2 + _rotr(v1 ^ 0xBAADF00Du, 5);
+    memcpy(pAt + 2, &uChecksum, sizeof(uChecksum));
+}
+
+// ---- 服务端返回的装备真实属性（与 userInfoExResult 编码一致）----
 struct GW_ItemEquipUI {
     void clear() {
         targetCharID = -1; nItemID = 0; nAnvilItemID = 0;
@@ -58,7 +94,7 @@ struct GW_ItemEquipUI {
     unsigned char nRUC = 0;
 };
 
-// ---- CClientSocket（含 SendPacket 0x49637B，收包 0x4965F1）----
+// ---- CClientSocket（SendPacket 0x49637B）----
 class CClientSocketUI : public TSingleton<CClientSocketUI, 0x00BE7914> {
 public:
     void SendPacket(const COutPacket& packet) {
@@ -78,8 +114,14 @@ public:
 static bool g_bIfCreate = false;
 static int g_nLastEquipRow = -1;
 static GW_ItemEquipUI g_stItemEquip;
+// 发包去重限流
+static int g_nLastReqCharID = -1;
+static int g_nLastReqItemID = 0;
+static DWORD g_dwLastReqTick = 0;
+// 每次打开面板只打一次诊断日志
+static bool g_bDiagLogged = false;
 
-// tooltip 相关地址（BurgerKing 已验证，Angel.exe 同 build）
+// tooltip 相关（BurgerKing 参考实现已验证，Angel 同 build）
 static auto CItemInfo_GetItemSlot = reinterpret_cast<void* (__thiscall*)(void*, void*, int)>(0x005D5D95);
 static auto ItemToolTipParam_ctor = reinterpret_cast<void(__thiscall*)(void*)>(0x00483EED);
 static auto _TSecTypeGetData = reinterpret_cast<int(__thiscall*)(void*, int)>(0x0042873D);
@@ -115,7 +157,6 @@ void UserInfoEx_HandleInbound(CInPacket* p) {
     if (op != 0x3716) {
         return;
     }
-    // 从 opcode 之后开始解码
     p->SetOffset(off + 2);
     unsigned char type = p->Decode<unsigned char>();
     if (type != 1) {
@@ -141,24 +182,41 @@ void UserInfoEx_HandleInbound(CInPacket* p) {
     g_stItemEquip.niSpeed = p->Decode<short>();
     g_stItemEquip.niJump = p->Decode<short>();
     g_stItemEquip.nRUC = p->Decode<unsigned char>();
+    LOG_INFO("[UserInfoDetail] inbound charID=%d itemID=%d STR=%d DEX=%d PAD=%d RUC=%d",
+             g_stItemEquip.targetCharID, g_stItemEquip.nItemID,
+             g_stItemEquip.niSTR, g_stItemEquip.niDEX, g_stItemEquip.niPAD,
+             (int)g_stItemEquip.nRUC);
 }
 
-// ---- Draw hook：标记面板打开，清空上次状态 ----
+// ---- Draw hook：标记面板打开 ----
+// 关键：Draw 每帧都会被调用，这里绝不能清空 g_stItemEquip！
+// 旧版在此无条件 clear()，服务端回包刚存进来就被下一帧抹掉，
+// OnMouseMove 里 g_stItemEquip.nItemID == itemID 永远不成立 -> 属性覆盖从不执行。
+// 只在面板"由关变开"的那一帧做一次初始化。
 void* CUIUserInfoDetailUI::Draw_hook(int arg0) {
-    g_bIfCreate = true;
-    g_nLastEquipRow = -1;
-    g_stItemEquip.clear();
+    if (!g_bIfCreate) {
+        g_bIfCreate = true;
+        g_bDiagLogged = false;
+        g_nLastEquipRow = -1;
+        g_nLastReqCharID = -1;
+        g_nLastReqItemID = 0;
+        g_dwLastReqTick = 0;
+        g_stItemEquip.clear();
+    }
     return Draw(this, arg0);
 }
 
-// ---- 析构 hook：面板关闭，清理 tooltip ----
+// ---- 析构 hook：面板关闭，清理状态 ----
 void CUIUserInfoDetailUI::DestructorOnCreate_hook() {
     __try {
         if (g_bToolTipInit) {
             _CUIToolTip_Clear(g_tooltipMem);
         }
         g_nLastEquipRow = -1;
-        g_stItemEquip.clear();
+        g_nLastReqCharID = -1;
+        g_nLastReqItemID = 0;
+        g_dwLastReqTick = 0;
+        g_bDiagLogged = false;
         g_bIfCreate = false;
         DestructorOnCreate(this);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -167,35 +225,36 @@ void CUIUserInfoDetailUI::DestructorOnCreate_hook() {
 }
 
 // ---- OnMouseMove hook：检测悬停装备行，请求真实属性并显示 tooltip ----
-// 整段用 SEH 包住：任何写死地址/野指针异常都降级（清 tooltip、返回原版），绝不崩溃。
 int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
     int ret = CWnd_OnMouseMove(this, x, y);
     if (!g_bIfCreate) {
         return ret;
     }
     __try {
-        // 被查看玩家的 CWvsContext 单例 + itemID 数组 + charID
-        // 注意：0x00BEDCCC 是写死的 CWvsContext 指针地址（来自某次 IDA 侦察），
-        // 若与当前客户端 build 不匹配会读到垃圾 -> pEquipArray 非 0 但非法 -> 崩溃。
-        // 加 IsBadReadPtr 边界保护：地址不可读时直接降级（不显示属性，不崩溃）。
-        // TODO: 用特征码定位 CWvsContext 单例，替换写死的 0x00BEDCCC（违反项目"绝不写死RVA"铁律）。
+        // 被查看玩家的 CWvsContext + 装备 itemID 数组 + charID
+        // TODO: 0x00BEDCCC 是写死 RVA（参考实现白名单，仅本 build 验证），违反项目铁律，
+        //       待用特征码定位 CWvsContext 单例替换。
         DWORD dwCtx = *(DWORD*)0x00BEDCCC;
-        // 结构体内存范围整体可读才继续（避免垃圾指针前4字节可读但后续偏移非法）
         if (!dwCtx || IsBadReadPtr((void*)dwCtx, 0x800)) {
+            if (!g_bDiagLogged) {
+                g_bDiagLogged = true;
+                LOG_ERROR("[UserInfoDetail] CWvsContext @0x00BEDCCC invalid (dwCtx=0x%08X) - degraded", dwCtx);
+            }
             goto done;
         }
         BYTE* pEquipArray = *(BYTE**)(dwCtx + 1796);
-        if (!pEquipArray || IsBadReadPtr(pEquipArray - 4, 4) || IsBadReadPtr(pEquipArray, 12 * 256)) {
+        if (!pEquipArray || IsBadReadPtr(pEquipArray - 4, 4)) {
             goto done;
         }
         int equipCount = *(int*)(pEquipArray - 4);
         if (equipCount <= 0 || equipCount > 256) {
             goto done;
         }
-        int targetCharID = *(DWORD*)(dwCtx + 1636);
-        if (IsBadReadPtr((void*)(dwCtx + 1636), 4)) {
+        // 只校验实际用到的元素范围（旧版固定 12*256=3072 字节，数组靠近页边界会整体误判）
+        if (IsBadReadPtr(pEquipArray, 12 * equipCount)) {
             goto done;
         }
+        int targetCharID = *(DWORD*)(dwCtx + 1636);
 
         // 滚动偏移
         void* pDetail = (char*)this - 4;
@@ -204,6 +263,13 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
             goto done;
         }
         int scrollOffset = _sub_64B1A1(pScrollCtrl);
+
+        // 每次打开面板只打一次，用于定位"毫无效果"卡在哪一层
+        if (!g_bDiagLogged) {
+            g_bDiagLogged = true;
+            LOG_INFO("[UserInfoDetail] ctx=0x%08X equipCount=%d targetCharID=%d scroll=%d",
+                     dwCtx, equipCount, targetCharID, scrollOffset);
+        }
 
         for (int k = 0; k < 3; k++) {
             int yTop = 40 * k + 32;
@@ -231,30 +297,41 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
             if (!pItemSlot) {
                 goto done;
             }
-            SendUserInfoExRequest(targetCharID, itemID);
 
-            // 若已收到该装备的真实属性，覆盖到 GW_ItemSlotEquip
-            if (g_stItemEquip.nItemID == itemID) {
-                auto* pEquip = reinterpret_cast<GW_ItemSlotEquip_UI*>(pItemSlot);
-                pEquip->niSTR = g_stItemEquip.niSTR;
-                pEquip->niDEX = g_stItemEquip.niDEX;
-                pEquip->niINT = g_stItemEquip.niINT;
-                pEquip->niLUK = g_stItemEquip.niLUK;
-                pEquip->niMaxHP = g_stItemEquip.niMaxHP;
-                pEquip->niMaxMP = g_stItemEquip.niMaxMP;
-                pEquip->niPAD = g_stItemEquip.niPAD;
-                pEquip->niMAD = g_stItemEquip.niMAD;
-                pEquip->niPDD = g_stItemEquip.niPDD;
-                pEquip->niMDD = g_stItemEquip.niMDD;
-                pEquip->niACC = g_stItemEquip.niACC;
-                pEquip->niEVA = g_stItemEquip.niEVA;
-                pEquip->niCraft = g_stItemEquip.niCraft;
-                pEquip->niSpeed = g_stItemEquip.niSpeed;
-                pEquip->niJump = g_stItemEquip.niJump;
-                pEquip->nRUC = g_stItemEquip.nRUC;
+            // OnMouseMove 每帧触发，必须去重限流，否则同一件装备会被高频刷包
+            DWORD dwNow = GetTickCount();
+            if (targetCharID != g_nLastReqCharID || itemID != g_nLastReqItemID ||
+                dwNow - g_dwLastReqTick > 1000) {
+                g_nLastReqCharID = targetCharID;
+                g_nLastReqItemID = itemID;
+                g_dwLastReqTick = dwNow;
+                SendUserInfoExRequest(targetCharID, itemID);
+                LOG_INFO("[UserInfoDetail] request charID=%d itemID=%d row=%d",
+                         targetCharID, itemID, realRow);
             }
 
-            // 显示 tooltip
+            // 若已收到该装备的真实属性，加密写回 GW_ItemSlotEquip
+            // （nItemID 是 TSecType<int> 含堆指针+反篡改，绝不能写，模板里本来就是对的）
+            if (g_stItemEquip.nItemID == itemID) {
+                WriteSecShort(pItemSlot, kOff_niSTR, g_stItemEquip.niSTR);
+                WriteSecShort(pItemSlot, kOff_niDEX, g_stItemEquip.niDEX);
+                WriteSecShort(pItemSlot, kOff_niINT, g_stItemEquip.niINT);
+                WriteSecShort(pItemSlot, kOff_niLUK, g_stItemEquip.niLUK);
+                WriteSecShort(pItemSlot, kOff_niMaxHP, g_stItemEquip.niMaxHP);
+                WriteSecShort(pItemSlot, kOff_niMaxMP, g_stItemEquip.niMaxMP);
+                WriteSecShort(pItemSlot, kOff_niPAD, g_stItemEquip.niPAD);
+                WriteSecShort(pItemSlot, kOff_niMAD, g_stItemEquip.niMAD);
+                WriteSecShort(pItemSlot, kOff_niPDD, g_stItemEquip.niPDD);
+                WriteSecShort(pItemSlot, kOff_niMDD, g_stItemEquip.niMDD);
+                WriteSecShort(pItemSlot, kOff_niACC, g_stItemEquip.niACC);
+                WriteSecShort(pItemSlot, kOff_niEVA, g_stItemEquip.niEVA);
+                WriteSecShort(pItemSlot, kOff_niCraft, g_stItemEquip.niCraft);
+                WriteSecShort(pItemSlot, kOff_niSpeed, g_stItemEquip.niSpeed);
+                WriteSecShort(pItemSlot, kOff_niJump, g_stItemEquip.niJump);
+                WriteSecByte(pItemSlot, kOff_nRUC, g_stItemEquip.nRUC);
+            }
+
+            // 显示 tooltip（自管对象，不抢 UI 树）
             if (!g_bToolTipInit) {
                 memset(g_tooltipMem, 0, sizeof(g_tooltipMem));
                 _CUIToolTip_ctor(g_tooltipMem);
@@ -262,7 +339,6 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
             }
             _CUIToolTip_Clear(g_tooltipMem);
 
-            // 用当前窗口绝对位置计算 tooltip 坐标
             void** vtable = *(void***)this;
             auto getAbsLeft = (int(__thiscall*)(void*))vtable[11];
             auto getAbsTop = (int(__thiscall*)(void*))vtable[12];
@@ -278,13 +354,14 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
         }
 
     done:
+        // 注意：不要在这里 clear() 缓存的服务端属性。
+        // 鼠标移出槽位就清空的话，回包数据会被立刻丢掉，下次悬停又得等一轮，
+        // 表现同样是"没效果"。只清 tooltip 与行号。
         if (g_bToolTipInit) {
             _CUIToolTip_Clear(g_tooltipMem);
         }
         g_nLastEquipRow = -1;
-        g_stItemEquip.clear();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        // 任何野指针/写死地址异常都降级，不崩溃（日志已在 tooltip.cpp 侧收集）
         DWORD dwCode = GetExceptionCode();
         LOG_ERROR("[UserInfoDetail] OnMouseMove SEH catch: code=0x%08X (degraded, no crash)", dwCode);
         if (g_bToolTipInit) {
