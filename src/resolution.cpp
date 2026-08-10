@@ -1000,6 +1000,7 @@ void AttachResolutionMod() {
     // 装备查看勾选框挂在真实的"游戏设置"窗 CUIGameOpt（OnCreate @ 0x993a30）
     ATTACH_HOOK(CUIGameOpt::OnCreate, CUIGameOpt::OnCreate_hook);
     ATTACH_HOOK(CUIGameOpt::OnChildNotify, CUIGameOpt::OnChildNotify_hook);
+    Patch4(0x00993E48 + 1, 0x116);             // CUIGameOpt OK/Cancel button Y: 262 -> 278
     Patch4(0x009945BC + 1, 372);               // CUISysOpt::OnCreate - shift ok/cancel buttons
     Patch4(0x009F7078 + 1, SCREEN_HEIGHT_MAX); // CWvsApp::CreateWndManager - nHeight
     Patch4(0x009F707D + 1, SCREEN_WIDTH_MAX);  // CWvsApp::CreateWndManager - nWidth
