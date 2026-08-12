@@ -326,6 +326,10 @@ constexpr int LINE_H   = 16;
 constexpr int TITLE_H  = 20;
 constexpr int TOP_PAD  = 10;
 
+// internal divider color + outer outline color (namespace-scope, shared by Draw & RedrawText)
+const unsigned int FRAME   = 0xFF808080;
+const unsigned int OUTLINE = 0xFFFFFF;
+
 enum FontId {
     FONT_TITLE    = 0,  // 绿色 Arial 12 Bold 套装名称
     FONT_ACTIVE   = 1,  // 白色 已激活属性
@@ -520,6 +524,131 @@ int CalculateHeight(const SetItemData* pSet) {
     return height;
 }
 
+void RedrawText(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
+               unsigned int uColor) {
+    EnsureFonts();
+    if (!pSet || !canvas) return;
+    const SetItemRuntimeData& rt = g_runtimeData;
+    const int nEq = rt.nEquippedCount;
+    const auto& eqIds = rt.equippedItemIds;
+
+    int xText = xStart + LEFT_PAD;
+    int y = TOP_PAD;
+
+    // 套装名称（居中，绿色加粗）
+    {
+        const char* pName = pSet->name.c_str();
+        int len = static_cast<int>(strlen(pName));
+        int approxW = len * 8;
+        int x = xStart + PANEL_W / 2 - approxW / 2;
+        canvas->DrawTextA(x, y, pName, g_fonts[FONT_TITLE]);
+    }
+    y += TITLE_H + 5;
+
+    // ---------- 物品列表 ----------
+    for (int itemId : pSet->itemIds) {
+        bool bEquipped = (eqIds.find(itemId) != eqIds.end());
+        bool bHovered  = (itemId == g_nHoveredItemId);
+        IWzFontPtr itemFont = bHovered  ? g_fonts[FONT_SKL_ACT] :
+                              bEquipped ? g_fonts[FONT_ACTIVE]    :
+                                          g_fonts[FONT_INACTIVE];
+
+        std::string sName = GetItemName(itemId);
+        canvas->DrawTextA(xText, y, sName.c_str(), itemFont);
+
+        std::string sSlot = GetItemSlot(itemId);
+        if (!sSlot.empty()) {
+            std::string sSlotText = "(" + sSlot + ")";
+            int nSlotW = static_cast<int>(sSlotText.size()) * 8;
+            int xSlot = xStart + PANEL_W - LEFT_PAD - nSlotW - 2;
+            canvas->DrawTextA(xSlot, y, sSlotText.c_str(), itemFont);
+        }
+        y += LINE_H;
+        if (y >= height - 10) break;
+    }
+
+    // ---------- 分隔线 ----------
+    y += 2;
+    canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
+    y += 8;
+
+    // ---------- 效果层级 ----------
+    for (const auto& [count, tier] : pSet->effects) {
+        bool bActive = (nEq >= count);
+
+        std::string sSuffix = bActive ? "（已激活）"
+            : "（" + std::to_string(nEq) + "/" + std::to_string(count) + "）";
+        std::string sTier = std::to_string(count) + "件效果" + sSuffix;
+        IWzFontPtr tierFont = bActive ? g_fonts[FONT_TIER_ACT] : g_fonts[FONT_TIER_INA];
+        canvas->DrawTextA(xText, y, sTier.c_str(), tierFont);
+        y += LINE_H;
+        y += LINE_H / 2;
+
+        IWzFontPtr statFont  = bActive ? g_fonts[FONT_ACTIVE]  : g_fonts[FONT_INACTIVE];
+        IWzFontPtr skillFont = bActive ? g_fonts[FONT_SKL_ACT] : g_fonts[FONT_SKL_INA];
+
+        auto drawStat = [&](const char* name, int value) {
+            if (value == 0) return;
+            std::string sVal;
+            if (value > 0)
+                sVal = std::string(name) + " : +" + std::to_string(value);
+            else
+                sVal = std::string(name) + " : " + std::to_string(value);
+            canvas->DrawTextA(xText, y, sVal.c_str(), statFont);
+            y += LINE_H;
+        };
+
+        drawStat("力量", tier.incSTR);
+        drawStat("敏捷", tier.incDEX);
+        drawStat("智力", tier.incINT);
+        drawStat("运气", tier.incLUK);
+        drawStat("攻击力", tier.incPAD);
+        drawStat("魔法力", tier.incMAD);
+        drawStat("防御力", tier.incPDD);
+        drawStat("魔法防御力", tier.incMDD);
+        drawStat("最大HP", tier.incMHP);
+        drawStat("最大MP", tier.incMMP);
+        drawStat("命中率", tier.incACC);
+        drawStat("回避率", tier.incEVA);
+        drawStat("速度", tier.incSpeed);
+        drawStat("跳跃力", tier.incJump);
+
+        std::string skillText = ResolveSkillBonusText(tier, pSet->setId);
+        if (!skillText.empty()) {
+            canvas->DrawTextA(xText, y, skillText.c_str(), skillFont);
+            y += LINE_H;
+        }
+        if (tier.incDamage != 0) {
+            std::string sFinalDmg = "最终伤害 : " +
+                (tier.incDamage > 0 ? std::string("+") : std::string("")) +
+                std::to_string(tier.incDamage) + "%";
+            IWzFontPtr finalDmgFont = bActive ? g_fonts[FONT_FINAL_DMG] : g_fonts[FONT_INACTIVE];
+            canvas->DrawTextA(xText, y, sFinalDmg.c_str(), finalDmgFont);
+            y += LINE_H;
+        }
+        y += LINE_H / 2;
+    }
+
+    // ---------- 套装描述 ----------
+    if (!pSet->description.empty()) {
+        y += 8;
+        canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
+        y += 8;
+
+        std::string sDesc = pSet->description;
+        size_t nStart = 0;
+        const size_t nCharsPerLine = 30;
+        while (nStart < sDesc.length()) {
+            size_t nLen = (sDesc.length() - nStart > nCharsPerLine) ? nCharsPerLine : (sDesc.length() - nStart);
+            std::string sLine = sDesc.substr(nStart, nLen);
+            canvas->DrawTextA(xText, y, sLine.c_str(), g_fonts[FONT_INACTIVE]);
+            y += LINE_H;
+            nStart += nLen;
+            if (y >= height - 10) break;
+        }
+    }
+}
+
 void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
           unsigned int uColor) {
     EnsureFonts();
@@ -561,9 +690,6 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
         pDraw->Create(PANEL_W, height);
         const unsigned int bgColor = 0x70000040; // 装备框底色调亮: 0x70(约44%不透明) 替代原生 0xA0, 更透
         // ====== pure-rect frame: match MakeLayer(0x8f3141) native draw ======
-        //   bg fill (uColor) + 4 corner 1x1 white dots + outer white outline (1px inset -> 2x2 rounded corner)
-        const unsigned int FRAME   = 0xFF808080;  // internal divider color (kept)
-        const unsigned int OUTLINE = 0xFFFFFF;    // outer outline/corner color (same as MakeLayer)
         const int OX = 0, OY = 0, OW = PANEL_W, OH = height;
         // 0) background fill (whole panel area)
         pDraw->DrawRectangle(OX, OY, OW, OH, bgColor);
@@ -579,133 +705,8 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
         pDraw->DrawRectangle(OX+2,    OY+OH-2,  OW-4, 1,    OUTLINE); // bottom
 
 
-        int xText = LEFT_PAD;
-        int y = TOP_PAD;
-
-        // 套装名称（居中，绿色加粗）
-        {
-            const char* pName = pSet->name.c_str();
-            int len = static_cast<int>(strlen(pName));
-            int approxW = len * 8;  // 12px Arial Bold 每字约8px
-            int x = PANEL_W / 2 - approxW / 2;
-            pDraw->DrawTextA(x, y, pName, g_fonts[FONT_TITLE]);
-        }
-        y += TITLE_H + 5;
-
-        // ---------- 物品列表 ----------
-        for (int itemId : pSet->itemIds) {
-            bool bEquipped = (eqIds.find(itemId) != eqIds.end());
-            bool bHovered  = (itemId == g_nHoveredItemId);
-            // 悬停物品：橙色高亮；已装备：白色；未装备：灰色
-            IWzFontPtr itemFont = bHovered  ? g_fonts[FONT_SKL_ACT] :
-                                  bEquipped ? g_fonts[FONT_ACTIVE]    :
-                                              g_fonts[FONT_INACTIVE];
-
-            std::string sName = GetItemName(itemId);
-            pDraw->DrawTextA(xText, y, sName.c_str(), itemFont);
-
-            std::string sSlot = GetItemSlot(itemId);
-            if (!sSlot.empty()) {
-                std::string sSlotText = "(" + sSlot + ")";
-                // 混合编码：ASCII约7px/字节，双字节中文约12px；按8px/字节估算并右对齐
-                int nSlotW = static_cast<int>(sSlotText.size()) * 8;
-                int xSlot = PANEL_W - LEFT_PAD - nSlotW - 2;
-                pDraw->DrawTextA(xSlot, y, sSlotText.c_str(), itemFont);
-            }
-            y += LINE_H;
-            if (y >= height - 10) break;
-        }
-
-        // ---------- 分隔线（白色） ----------
-        y += 2;
-        pDraw->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
-        y += 8;
-
-        // ---------- 效果层级 ----------
-        // Whole-panel visibility is gated at MakeLayer_hook (known-disabled sets
-        // never reach Draw, so no frame/box is left behind). Once here, draw the
-        // full bonus block; do NOT re-gate per tier.
-        for (const auto& [count, tier] : pSet->effects) {
-            bool bActive = (nEq >= count);
-
-            std::string sSuffix = bActive ? "（已激活）"
-                : "（" + std::to_string(nEq) + "/" + std::to_string(count) + "）";
-            std::string sTier = std::to_string(count) + "件效果" + sSuffix;
-            IWzFontPtr tierFont = bActive ? g_fonts[FONT_TIER_ACT] : g_fonts[FONT_TIER_INA];
-            pDraw->DrawTextA(xText, y, sTier.c_str(), tierFont);
-            y += LINE_H;  // 标题行
-            y += LINE_H / 2;  // 行间距（半行高，视觉上等同于一个空行）
-
-            IWzFontPtr statFont  = bActive ? g_fonts[FONT_ACTIVE]  : g_fonts[FONT_INACTIVE];
-            IWzFontPtr skillFont = bActive ? g_fonts[FONT_SKL_ACT] : g_fonts[FONT_SKL_INA];
-
-            auto drawStat = [&](const char* name, int value) {
-                if (value == 0) return;
-                std::string sVal;
-                if (value > 0)
-                    sVal = std::string(name) + " : +" + std::to_string(value);
-                else
-                    sVal = std::string(name) + " : " + std::to_string(value);
-                pDraw->DrawTextA(xText, y, sVal.c_str(), statFont);
-                y += LINE_H;
-            };
-
-            drawStat("力量", tier.incSTR);
-            drawStat("敏捷", tier.incDEX);
-            drawStat("智力", tier.incINT);
-            drawStat("运气", tier.incLUK);
-            drawStat("攻击力", tier.incPAD);
-            drawStat("魔法力", tier.incMAD);
-            drawStat("防御力", tier.incPDD);
-            drawStat("魔法防御力", tier.incMDD);
-            drawStat("最大HP", tier.incMHP);
-            drawStat("最大MP", tier.incMMP);
-            drawStat("命中率", tier.incACC);
-            drawStat("回避率", tier.incEVA);
-            drawStat("速度", tier.incSpeed);
-            drawStat("跳跃力", tier.incJump);
-
-            // incSkillLevel：按三条件判定显示内容（见 ResolveSkillBonusText）：
-            // 占位档（节点存在且为空）+ 服务端 0x176 下发文字 -> 显示服务端文字；
-            // WZ 本有真实内容 -> 原样显示；其余绘制逻辑不变。
-            std::string skillText = ResolveSkillBonusText(tier, pSet->setId);
-            if (!skillText.empty()) {
-                pDraw->DrawTextA(xText, y, skillText.c_str(), skillFont);
-                y += LINE_H;
-            }
-            if (tier.incDamage != 0) {
-                std::string sFinalDmg = "最终伤害 : " +
-                    (tier.incDamage > 0 ? std::string("+") : std::string("")) +
-                    std::to_string(tier.incDamage) + "%";
-                // 仅当该档位已激活时显示橙色，未激活与同档其他属性一致用灰色
-                IWzFontPtr finalDmgFont = bActive ? g_fonts[FONT_FINAL_DMG] : g_fonts[FONT_INACTIVE];
-                pDraw->DrawTextA(xText, y, sFinalDmg.c_str(), finalDmgFont);
-                y += LINE_H;
-            }
-
-            // 加成块尾部换行（与下一个套装效果标题之间留空行）
-            y += LINE_H / 2;
-        }
-
-        // ---------- 套装描述 ----------
-        if (!pSet->description.empty()) {
-            y += 8;
-            pDraw->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
-            y += 8;
-
-            std::string sDesc = pSet->description;
-            size_t nStart = 0;
-            const size_t nCharsPerLine = 30;
-            while (nStart < sDesc.length()) {
-                size_t nLen = (sDesc.length() - nStart > nCharsPerLine) ? nCharsPerLine : (sDesc.length() - nStart);
-                std::string sLine = sDesc.substr(nStart, nLen);
-                pDraw->DrawTextA(xText, y, sLine.c_str(), g_fonts[FONT_INACTIVE]);
-                y += LINE_H;
-                nStart += nLen;
-                if (y >= height - 10) break;
-            }
-        }
-    // blit 面板 canvas 回 game canvas: 用 CA_OVERWRITE 原样覆盖(源 RGBA 整体写入, 含 alpha),
+        RedrawText(pDraw, 0, height, pSet, uColor);
+        // blit 面板 canvas 回 game canvas: 用 CA_OVERWRITE 原样覆盖(源 RGBA 整体写入, 含 alpha),
     //   -> 替换掉 g_redrawCanvas 上旧面板内容, 不再 CA_REMOVEALPHA 合成叠加(装备切换/多次0x177时不加深)
     canvas->CopyEx(xStart, 0, pDraw, CANVAS_ALPHATYPE::CA_OVERWRITE, 0, 0, 0, 0, 0, 0);
     } catch (...) {}
@@ -729,5 +730,6 @@ void SetItem_RedrawActivePanel() {
         g_redrawCanvas->DrawRectangle(g_redrawX, 0, setpanel::PANEL_W, g_redrawHeight, bg);
         return;
     }
-    setpanel::Draw(g_redrawCanvas, g_redrawX, g_redrawHeight, g_redrawSet, g_redrawColor);
+    // 0x177 只改文字, 底框不变 -> 只重绘文字到已有 canvas, 不再整块 Draw(避免半透明底框重复叠加变深)
+    setpanel::RedrawText(g_redrawCanvas, g_redrawX, g_redrawHeight, g_redrawSet, g_redrawColor);
 }
