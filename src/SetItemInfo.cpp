@@ -3,6 +3,7 @@
 #include "wvs/util.h"
 #include "debug.h"
 #include "hook.h"
+#include <excpt.h>
 #define PickerLog LOG_INFO   // forward to LOG_INFO (writes kaentake.log)
 #include <unordered_map>
 #include <sstream>
@@ -188,6 +189,11 @@ const SetItemData* GetSetByItemId(int itemId) {
 SetItemRuntimeData g_runtimeData;
 int g_nHoveredItemId = 0;  // 当前悬停物品ID，由 tooltip 设置
 
+// userinfodetail.cpp 提供：查看他人装备窗口打开时的判定与被查看者套装统计
+bool UID_IsViewingOtherUser();
+SetItemRuntimeData UID_GetTargetSetRuntime(const SetItemData* pSet);
+int  UID_GetTargetSetCount(int setId);
+
 static bool IsItemEquipped(int nItemID) {
     void* ctx = *reinterpret_cast<void**>(0x00BE7918);
     if (!ctx) return false;
@@ -209,6 +215,19 @@ SetItemRuntimeData GetSetItemRuntime(int setId) {
     }
     if (!rt.pSet) return rt;
 
+    // 查看他人装备窗口打开时：优先用服务端 0x3716 回包下发的套装件数（权威），
+    // equippedItemIds 仍由 UID_GetTargetSetRuntime 尽力统计（用于物品列表高亮）。
+    if (UID_IsViewingOtherUser()) {
+        SetItemRuntimeData rt2 = UID_GetTargetSetRuntime(rt.pSet);
+        int nServer = UID_GetTargetSetCount(setId);
+        if (nServer >= 0) {
+            rt2.nEquippedCount = nServer;
+            LOG_INFO("[SetItem] GetSetItemRuntime set=%d viewOther serverCount=%d localCount=%d",
+                     setId, nServer, rt2.nEquippedCount);
+        }
+        return rt2;
+    }
+
     for (int itemId : rt.pSet->itemIds) {
         if (IsItemEquipped(itemId)) {
             rt.nEquippedCount++;
@@ -217,6 +236,19 @@ SetItemRuntimeData GetSetItemRuntime(int setId) {
     }
 
     return rt;
+}
+
+// SEH 保护的重算：GetSetItemRuntime 内部访问游戏内存（自己 0x00BE7918 /
+// 被查看者 0x00BEDCCC），在绘制路径上可能 AV。__try 内不能有需要栈展开的
+// C++ 对象，故把重算放到普通函数，__except 吞掉异常、保留旧值不中断绘制。
+static void DoRecalcSetRuntime(int setId) {
+    g_runtimeData = GetSetItemRuntime(setId);
+}
+void SafeRecalcSetRuntime(int setId) {
+    __try {
+        DoRecalcSetRuntime(setId);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 
 // =====================================================
@@ -492,6 +524,9 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
           unsigned int uColor) {
     EnsureFonts();
     if (!pSet || !canvas) return;
+    // 不在此重算：g_runtimeData 由 SetToolTip 路径(SafeRecalcSetRuntime)稳定计算，
+    // 绘制时刻的 UID_GetTargetSetRuntime 会提前 return(空 rt) 导致件数变 0，
+    // 故此处只读 g_runtimeData（查看他人时=被查看者件数，自己时=自己件数）。
     // cache params for in-place redraw (after 0x177 response)
     g_redrawCanvas = canvas;
     g_redrawX = xStart;
@@ -504,19 +539,47 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
         const SetItemRuntimeData& rt = g_runtimeData;
         const int nEq = rt.nEquippedCount;
         const auto& eqIds = rt.equippedItemIds;
+        // 限流日志：确认绘制时刻的件数与查看对象（前 5 次悬停各打一次）
+        static int s_drawDiag = 0;
+        if (s_drawDiag < 5) {
+            s_drawDiag++;
+            LOG_INFO("[SetItem] Draw nEq=%d viewOther=%d set=%d",
+                     nEq, UID_IsViewingOtherUser() ? 1 : 0, pSet->setId);
+        }
 
         // 背景色比工具提示底色略深
-        int r = (uColor >> 16) & 0xFF;
-        int g = (uColor >> 8) & 0xFF;
-        int b = uColor & 0xFF;
-        r = (r > 20) ? r - 20 : 0;
-        g = (g > 20) ? g - 20 : 0;
-        b = (b > 20) ? b - 20 : 0;
-        unsigned int bgColor = (uColor & 0xFF000000) | (r << 16) | (g << 8) | b;
+        // int r = (uColor >> 16) & 0xFF;
+        // int g = (uColor >> 8) & 0xFF;
+        // int b = uColor & 0xFF;
+        // r = (r > 20) ? r - 20 : 0;
+        // g = (g > 20) ? g - 20 : 0;
+        // b = (b > 20) ? b - 20 : 0;
+        // unsigned int bgColor = (uColor & 0xFF000000) | (r << 16) | (g << 8) | b;
+        // 0812 修: 每次 Draw 新建一块透明 canvas 画全部内容, 再 blit 回 game canvas,
+        //   -> 重复 Redraw 不再叠加半透明底(不变重), 也清掉旧内容残影; 保留半透明观感.
+        IWzCanvasPtr pDraw; PcCreateObject<IWzCanvasPtr>(L"Canvas", pDraw, nullptr);
+        pDraw->Create(PANEL_W, height);
+        const unsigned int bgColor = 0x70000040; // 装备框底色调亮: 0x70(约44%不透明) 替代原生 0xA0, 更透
+        // ====== pure-rect frame: match MakeLayer(0x8f3141) native draw ======
+        //   bg fill (uColor) + 4 corner 1x1 white dots + outer white outline (1px inset -> 2x2 rounded corner)
+        const unsigned int FRAME   = 0xFF808080;  // internal divider color (kept)
+        const unsigned int OUTLINE = 0xFFFFFF;    // outer outline/corner color (same as MakeLayer)
+        const int OX = 0, OY = 0, OW = PANEL_W, OH = height;
+        // 0) background fill (whole panel area)
+        pDraw->DrawRectangle(OX, OY, OW, OH, bgColor);
+        // 1) four 1x1 white corner dots
+        pDraw->DrawRectangle(OX,        OY,        1, 1, OUTLINE);
+        pDraw->DrawRectangle(OX+OW-1,   OY,        1, 1, OUTLINE);
+        pDraw->DrawRectangle(OX,        OY+OH-1,   1, 1, OUTLINE);
+        pDraw->DrawRectangle(OX+OW-1,   OY+OH-1,   1, 1, OUTLINE);
+        // 2) outer white outline (a5!=0 branch: vertical lines y from 2, horizontal lines x from 2 -> 2x2 rounded corner)
+        pDraw->DrawRectangle(OX+1,    OY+2,     1,     OH-4, OUTLINE); // left
+        pDraw->DrawRectangle(OX+OW-2, OY+2,     1,     OH-4, OUTLINE); // right
+        pDraw->DrawRectangle(OX+2,    OY+1,     OW-4, 1,    OUTLINE); // top
+        pDraw->DrawRectangle(OX+2,    OY+OH-2,  OW-4, 1,    OUTLINE); // bottom
 
-        canvas->DrawRectangle(xStart, 0, PANEL_W, height, bgColor);
 
-        int xText = xStart + LEFT_PAD;
+        int xText = LEFT_PAD;
         int y = TOP_PAD;
 
         // 套装名称（居中，绿色加粗）
@@ -524,8 +587,8 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
             const char* pName = pSet->name.c_str();
             int len = static_cast<int>(strlen(pName));
             int approxW = len * 8;  // 12px Arial Bold 每字约8px
-            int x = xStart + PANEL_W / 2 - approxW / 2;
-            canvas->DrawTextA(x, y, pName, g_fonts[FONT_TITLE]);
+            int x = PANEL_W / 2 - approxW / 2;
+            pDraw->DrawTextA(x, y, pName, g_fonts[FONT_TITLE]);
         }
         y += TITLE_H + 5;
 
@@ -539,15 +602,15 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
                                               g_fonts[FONT_INACTIVE];
 
             std::string sName = GetItemName(itemId);
-            canvas->DrawTextA(xText, y, sName.c_str(), itemFont);
+            pDraw->DrawTextA(xText, y, sName.c_str(), itemFont);
 
             std::string sSlot = GetItemSlot(itemId);
             if (!sSlot.empty()) {
                 std::string sSlotText = "(" + sSlot + ")";
                 // 混合编码：ASCII约7px/字节，双字节中文约12px；按8px/字节估算并右对齐
                 int nSlotW = static_cast<int>(sSlotText.size()) * 8;
-                int xSlot = xStart + PANEL_W - LEFT_PAD - nSlotW - 2;
-                canvas->DrawTextA(xSlot, y, sSlotText.c_str(), itemFont);
+                int xSlot = PANEL_W - LEFT_PAD - nSlotW - 2;
+                pDraw->DrawTextA(xSlot, y, sSlotText.c_str(), itemFont);
             }
             y += LINE_H;
             if (y >= height - 10) break;
@@ -555,7 +618,7 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
 
         // ---------- 分隔线（白色） ----------
         y += 2;
-        canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, 0xFFFFFFFF);
+        pDraw->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
         y += 8;
 
         // ---------- 效果层级 ----------
@@ -569,7 +632,7 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
                 : "（" + std::to_string(nEq) + "/" + std::to_string(count) + "）";
             std::string sTier = std::to_string(count) + "件效果" + sSuffix;
             IWzFontPtr tierFont = bActive ? g_fonts[FONT_TIER_ACT] : g_fonts[FONT_TIER_INA];
-            canvas->DrawTextA(xText, y, sTier.c_str(), tierFont);
+            pDraw->DrawTextA(xText, y, sTier.c_str(), tierFont);
             y += LINE_H;  // 标题行
             y += LINE_H / 2;  // 行间距（半行高，视觉上等同于一个空行）
 
@@ -583,7 +646,7 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
                     sVal = std::string(name) + " : +" + std::to_string(value);
                 else
                     sVal = std::string(name) + " : " + std::to_string(value);
-                canvas->DrawTextA(xText, y, sVal.c_str(), statFont);
+                pDraw->DrawTextA(xText, y, sVal.c_str(), statFont);
                 y += LINE_H;
             };
 
@@ -607,7 +670,7 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
             // WZ 本有真实内容 -> 原样显示；其余绘制逻辑不变。
             std::string skillText = ResolveSkillBonusText(tier, pSet->setId);
             if (!skillText.empty()) {
-                canvas->DrawTextA(xText, y, skillText.c_str(), skillFont);
+                pDraw->DrawTextA(xText, y, skillText.c_str(), skillFont);
                 y += LINE_H;
             }
             if (tier.incDamage != 0) {
@@ -616,7 +679,7 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
                     std::to_string(tier.incDamage) + "%";
                 // 仅当该档位已激活时显示橙色，未激活与同档其他属性一致用灰色
                 IWzFontPtr finalDmgFont = bActive ? g_fonts[FONT_FINAL_DMG] : g_fonts[FONT_INACTIVE];
-                canvas->DrawTextA(xText, y, sFinalDmg.c_str(), finalDmgFont);
+                pDraw->DrawTextA(xText, y, sFinalDmg.c_str(), finalDmgFont);
                 y += LINE_H;
             }
 
@@ -627,7 +690,7 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
         // ---------- 套装描述 ----------
         if (!pSet->description.empty()) {
             y += 8;
-            canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, 0xFFFFFFFF);
+            pDraw->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
             y += 8;
 
             std::string sDesc = pSet->description;
@@ -636,12 +699,15 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
             while (nStart < sDesc.length()) {
                 size_t nLen = (sDesc.length() - nStart > nCharsPerLine) ? nCharsPerLine : (sDesc.length() - nStart);
                 std::string sLine = sDesc.substr(nStart, nLen);
-                canvas->DrawTextA(xText, y, sLine.c_str(), g_fonts[FONT_INACTIVE]);
+                pDraw->DrawTextA(xText, y, sLine.c_str(), g_fonts[FONT_INACTIVE]);
                 y += LINE_H;
                 nStart += nLen;
                 if (y >= height - 10) break;
             }
         }
+    // blit 面板 canvas 回 game canvas: 用 CA_OVERWRITE 原样覆盖(源 RGBA 整体写入, 含 alpha),
+    //   -> 替换掉 g_redrawCanvas 上旧面板内容, 不再 CA_REMOVEALPHA 合成叠加(装备切换/多次0x177时不加深)
+    canvas->CopyEx(xStart, 0, pDraw, CANVAS_ALPHATYPE::CA_OVERWRITE, 0, 0, 0, 0, 0, 0);
     } catch (...) {}
 }
 
@@ -658,10 +724,8 @@ void SetItem_RedrawActivePanel() {
         int r = (g_redrawColor >> 16) & 0xFF;
         int g = (g_redrawColor >> 8) & 0xFF;
         int b = g_redrawColor & 0xFF;
-        r = (r > 20) ? r - 20 : 0;
-        g = (g > 20) ? g - 20 : 0;
-        b = (b > 20) ? b - 20 : 0;
-        unsigned int bg = (g_redrawColor & 0xFF000000) | (r << 16) | (g << 8) | b;
+        // 半透明同款 uColor 覆盖(单次路径, 不会叠加变重); 禁用面板淡出但仍盖住旧内容
+        unsigned int bg = g_redrawColor;  // 同 Draw 的 uColor, 半透明
         g_redrawCanvas->DrawRectangle(g_redrawX, 0, setpanel::PANEL_W, g_redrawHeight, bg);
         return;
     }

@@ -4,7 +4,7 @@
 #include <type_traits>
 #include <map>
 
-class CInPacket;   // Ç°ÖÃÉùÃ÷£»DamageSkin_HandleInbound ÒÔÖ¸Õë·½Ê½Ê¹ÓÃ£¬ÎŞĞè°üº¬ wvs/packet.h
+class CInPacket;   // å‰ç½®å£°æ˜ï¼›DamageSkin_HandleInbound ä»¥æŒ‡é’ˆæ–¹å¼ä½¿ç”¨ï¼Œæ— éœ€åŒ…å« wvs/packet.h
 
 #define ATTACH_HOOK(TARGET, DETOUR) \
     AttachHook(reinterpret_cast<void**>(&TARGET), CastHook(&DETOUR)) ? (LOG_INFO("ATTACH_HOOK - Successfully attached %s at 0x%08X", #DETOUR, TARGET), true) : (LOG_ERROR("ATTACH_HOOK - Failed to attach detour function \"%s\" at target address : 0x%08X.", #DETOUR, TARGET), false)
@@ -49,11 +49,11 @@ void AttachStringPoolMod();
 void AttachResManMod();
 void AttachAvatarDataMod();
 void AttachItemEffectMod();
-void RebuildLocalAvatar();   // ´¥·¢±¾»úÍæ¼Ò Avatar È«Á¿ÖØ½¨£¨¶¯ÂşÆ¤·ô¼ÓÔØÆÚ img Ìæ»»£©
-void ApplyCachedAnimeOnLogin();  // µÇÂ¼ºóÖ÷¶¯Ó¦ÓÃ±¾µØ»º´æµÄ¶¯ÂşÆ¤·ô¸²¸Ç£¨²»ÒÀÀµ´ò¿ªÃÀÈİÔº£©
+void RebuildLocalAvatar();   // è§¦å‘æœ¬æœºç©å®¶ Avatar å…¨é‡é‡å»ºï¼ˆåŠ¨æ¼«çš®è‚¤åŠ è½½æœŸ img æ›¿æ¢ï¼‰
+void ApplyCachedAnimeOnLogin();  // ç™»å½•åä¸»åŠ¨åº”ç”¨æœ¬åœ°ç¼“å­˜çš„åŠ¨æ¼«çš®è‚¤è¦†ç›–ï¼ˆä¸ä¾èµ–æ‰“å¼€ç¾å®¹é™¢ï¼‰
 void AttachResolutionMod();
 void PatchBossHPBar(int nScreenWidth);
-void AttachMobHpTagMod();          // Boss ÑªÌõÊıÖµÏÔÊ¾
+void AttachMobHpTagMod();          // Boss è¡€æ¡æ•°å€¼æ˜¾ç¤º
 void AttachToolTipMod();
 void AttachIconIconMod();
 void AttachTempStatMod();
@@ -67,17 +67,17 @@ void AttachF12test();
 void AttachBeautyShopMod();
 void AttachDamageSkinMod();          // damage skin (render + picker + net)
 void DamageSkin_HandleInbound(CInPacket* p);  // inbound 0x170..0x173 dispatcher
-void AttachSixRingsMod();          // Áù½ä(½ä5/½ä6)
-void AttachUIUserInfoDetail();      // ÆäËûÍæ¼Ò×°±¸ÊôĞÔÃæ°å
-void SetItem_HandleInbound(CInPacket* p);    // Ì××°¼Ó³É inbound(0x175/0x176/0x179)
-void UserInfoEx_HandleInbound(CInPacket* p); // ÆäËûÍæ¼Ò×°±¸ÕæÊµÊôĞÔ inbound
-void SetAllowViewEquip(bool b);   // ·şÎñ¶ËÏÂ·¢"ÊÇ·ñÔÊĞíËûÈË²é¿´×°±¸ÊôĞÔ"×´Ì¬(0x3718)
-bool IsAllowViewEquip();          // µ±Ç°±¾µØ¿ª¹Ø×´Ì¬£¬¹© UI ³õÊ¼»¯¹´Ñ¡¿ò
+void AttachSixRingsMod();          // å…­æˆ’(æˆ’5/æˆ’6)
+void AttachUIUserInfoDetail();      // å…¶ä»–ç©å®¶è£…å¤‡å±æ€§é¢æ¿
+void SetItem_HandleInbound(CInPacket* p);    // å¥—è£…åŠ æˆ inbound(0x175/0x176/0x179)
+void UserInfoEx_HandleInbound(CInPacket* p); // å…¶ä»–ç©å®¶è£…å¤‡çœŸå®å±æ€§ inbound
+void SetAllowViewEquip(bool b);   // æœåŠ¡ç«¯ä¸‹å‘"æ˜¯å¦å…è®¸ä»–äººæŸ¥çœ‹è£…å¤‡å±æ€§"çŠ¶æ€(0x3718)
+bool IsAllowViewEquip();          // å½“å‰æœ¬åœ°å¼€å…³çŠ¶æ€ï¼Œä¾› UI åˆå§‹åŒ–å‹¾é€‰æ¡†
 
-// Ì××°¼Ó³É×´Ì¬£º¹© tooltip ÓëÌ××°¿ò hook ¶ÁÈ¡£¨ÄÚÈİÀ´×Ô 0x175/0x176£©
-int  GetSetItemFinalDamage();                   // Ì××°×îÖÕÉËº¦%£»0 ±íÊ¾ÎŞ
-int  GetSetBonusDamageSkin();                   // Ì××°¸³ÓèµÄÉËº¦Æ¤·ô id£»0 ±íÊ¾Î´¸²¸Ç
-const std::string& GetSetItemSkillBonusText(int setId); // setId -> Ì××°¼¼ÄÜ¼Ó³ÉÎÄ×Ö
+// å¥—è£…åŠ æˆçŠ¶æ€ï¼šä¾› tooltip ä¸å¥—è£…æ¡† hook è¯»å–ï¼ˆå†…å®¹æ¥è‡ª 0x175/0x176ï¼‰
+int  GetSetItemFinalDamage();                   // å¥—è£…æœ€ç»ˆä¼¤å®³%ï¼›0 è¡¨ç¤ºæ— 
+int  GetSetBonusDamageSkin();                   // å¥—è£…èµ‹äºˆçš„ä¼¤å®³çš®è‚¤ idï¼›0 è¡¨ç¤ºæœªè¦†ç›–
+const std::string& GetSetItemSkillBonusText(int setId); // setId -> å¥—è£…æŠ€èƒ½åŠ æˆæ–‡å­—
 
 // set item bonus on-demand pull (0x177) and enable gating
 void RequestSetItemBonus(int setId);   // ask server for one set's bonus (deduped)
@@ -109,13 +109,13 @@ inline void AttachClientHooks() {
     AttachQuickLoginMod();
     AttachDailyCheckinMod();
     AttachCheckinBtnMod();
-    AttachF12test();//F12 ²âÊÔ¹¦ÄÜ
+    AttachF12test();//F12 æµ‹è¯•åŠŸèƒ½
     AttachBeautyShopMod();
     AttachDamageSkinMod();
     AttachSixRingsMod();
     AttachUIUserInfoDetail();
-    AttachMobHpTagMod();//Boss ÑªÌõÊıÖµÏÔÊ¾
-    //ÉËº¦Æ¤·ô
+    AttachMobHpTagMod();//Boss è¡€æ¡æ•°å€¼æ˜¾ç¤º
+    //ä¼¤å®³çš®è‚¤
 }
 
 
@@ -137,7 +137,7 @@ void* GetAddress(const char* sModuleName, const char* sProcName);
 
 void* GetAddressByPattern(const char* sModuleName, const char* sPattern);
 
-// Óë GetAddressByPattern ÏàÍ¬£¬µ«ÌØÕ÷ÂëÕÒ²»µ½Ê±·µ»Ø NULL ÇÒ²»µ¯Ä£Ì¬´íÎó¿ò£¨ÓÃÓÚ¿ÉÓÅÑÅÌø¹ıµÄ¿ÉÑ¡²¹¶¡£©
+// ä¸ GetAddressByPattern ç›¸åŒï¼Œä½†ç‰¹å¾ç æ‰¾ä¸åˆ°æ—¶è¿”å› NULL ä¸”ä¸å¼¹æ¨¡æ€é”™è¯¯æ¡†ï¼ˆç”¨äºå¯ä¼˜é›…è·³è¿‡çš„å¯é€‰è¡¥ä¸ï¼‰
 void* GetAddressByPatternQuiet(const char* sModuleName, const char* sPattern);
 
 void PatchMemory(void* pAddress, void* pValue, size_t uSize);

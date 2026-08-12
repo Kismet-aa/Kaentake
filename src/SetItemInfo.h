@@ -124,6 +124,10 @@ std::string GetSetItemTooltipText(int itemId);
 
 SetItemRuntimeData GetSetItemRuntime(int setId);
 
+// SEH 保护地重算 g_runtimeData（绘制路径用，AV 不中断绘制）
+
+void SafeRecalcSetRuntime(int setId);
+
 
 
 // 全局运行时数据

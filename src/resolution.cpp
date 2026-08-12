@@ -604,6 +604,8 @@ static void DoMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
         s_cacheCanvas = nullptr;
     }
     if (bNeedSetPanel && result && *result && pThis->m_pLayer) {
+        // 不在此重算：g_runtimeData 由 SetToolTip 路径稳定计算（已验证每次成功）。
+        // 此处重算在绘制时刻 UID_GetTargetSetRuntime 会提前 return(空 rt) -> 件数变 0。
         const int sigSet   = g_pSetData->setId;
         const int sigHover = g_nHoveredItemId;
         const int sigEq    = g_runtimeData.nEquippedCount;

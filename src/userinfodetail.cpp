@@ -6,9 +6,11 @@
 #include "wvs/wnd.h"
 #include "wvs/secure.h"
 #include "ztl/ztl.h"
+#include "SetItemInfo.h"
 #include <cstdlib>
 #include <cstring>
 #include <intrin.h>
+#include <map>
 
 // ============================================================
 // 角色信息面板（CUIUserInfoDetail）增强：
@@ -120,6 +122,9 @@ static int g_nLastReqItemID = 0;
 static DWORD g_dwLastReqTick = 0;
 // 每次打开面板只打一次诊断日志
 static bool g_bDiagLogged = false;
+// 服务端下发的被查看玩家套装件数缓存（0x3716 回包套装块解析，setId->件数）
+static std::map<int, int> g_targetSetCounts;
+static int g_targetSetCharID = -1;
 
 // tooltip 相关（BurgerKing 参考实现已验证，Angel 同 build）
 static auto CItemInfo_GetItemSlot = reinterpret_cast<void* (__thiscall*)(void*, void*, int)>(0x005D5D95);
@@ -186,6 +191,34 @@ void UserInfoEx_HandleInbound(CInPacket* p) {
              g_stItemEquip.targetCharID, g_stItemEquip.nItemID,
              g_stItemEquip.niSTR, g_stItemEquip.niDEX, g_stItemEquip.niPAD,
              (int)g_stItemEquip.nRUC);
+
+    // 解析末尾套装块：setCount(int) + 每条{setId(int), count(int)}
+    // 仅当回包 charID 与目标一致时更新缓存，避免脏覆盖。
+    // CanRead 保护：旧服务端未下发套装块时 setCount 读 0，不越界。
+    if (g_stItemEquip.targetCharID != g_targetSetCharID) {
+        g_targetSetCounts.clear();
+        g_targetSetCharID = g_stItemEquip.targetCharID;
+    }
+    int setCount = 0;
+    if (p->CanRead(4)) {
+        setCount = p->Decode<int>();
+    }
+    for (int i = 0; i < setCount && i < 64; ++i) {
+        if (!p->CanRead(8)) break;
+        int setId = p->Decode<int>();
+        int cnt = p->Decode<int>();
+        if (setId > 0 && cnt >= 0) {
+            g_targetSetCounts[setId] = cnt;
+        }
+    }
+    LOG_INFO("[UserInfoDetail] target setCount=%d (charID=%d)", setCount, g_targetSetCharID);
+}
+
+// 查看他人时查询服务端下发的套装件数（查不到返回 -1）
+int UID_GetTargetSetCount(int setId) {
+    auto it = g_targetSetCounts.find(setId);
+    if (it == g_targetSetCounts.end()) return -1;
+    return it->second;
 }
 
 // ---- Draw hook：标记面板打开 ----
@@ -218,6 +251,8 @@ void CUIUserInfoDetailUI::DestructorOnCreate_hook() {
         g_dwLastReqTick = 0;
         g_bDiagLogged = false;
         g_bIfCreate = false;
+        g_targetSetCounts.clear();
+        g_targetSetCharID = -1;
         DestructorOnCreate(this);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         LOG_ERROR("[UserInfoDetail] DestructorOnCreate SEH catch: code=0x%08X", GetExceptionCode());
@@ -371,6 +406,41 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
         g_stItemEquip.clear();
     }
     return ret;
+}
+
+// ---- 查看他人窗口：套装件数按被查看者统计（SetItemInfo.cpp 调用）----
+// g_bIfCreate 为 true 表示 CUIUserInfoDetail 面板打开（查看他人），此时
+// 套装面板统计的应是"被查看者"身上的件数，而非自己（0x00BE7918）。
+bool UID_IsViewingOtherUser() {
+    return g_bIfCreate;
+}
+
+// 遍历 dword_BEDCCC(CUIUserInfo) 的装备数组(dwCtx+1796)，统计套装 itemIds 命中件数。
+// 与 OnMouseMove_hook 相同的读取方式：TSecType<int> 经 _TSecTypeGetData 解码。
+SetItemRuntimeData UID_GetTargetSetRuntime(const SetItemData* pSet) {
+    SetItemRuntimeData rt;
+    if (!pSet) return rt;
+    rt.pSet = pSet;
+    DWORD dwCtx = *(DWORD*)0x00BEDCCC;
+    if (!dwCtx || IsBadReadPtr((void*)dwCtx, 0x800)) return rt;
+    BYTE* pEquipArray = *(BYTE**)(dwCtx + 1796);
+    if (!pEquipArray || IsBadReadPtr(pEquipArray - 4, 4)) return rt;
+    int equipCount = *(int*)(pEquipArray - 4);
+    if (equipCount <= 0 || equipCount > 256) return rt;
+    if (IsBadReadPtr(pEquipArray, 12 * equipCount)) return rt;
+    for (int i = 0; i < equipCount; ++i) {
+        int itemID = _TSecTypeGetData(pEquipArray + 12 * i, 0);
+        for (int sid : pSet->itemIds) {
+            if (itemID == sid) {
+                rt.nEquippedCount++;
+                rt.equippedItemIds.insert(sid);
+                break;
+            }
+        }
+    }
+    LOG_INFO("[UserInfoDetail] UID target ctx=0x%08X equipCount=%d matched=%d set=%d",
+             dwCtx, equipCount, rt.nEquippedCount, pSet->setId);
+    return rt;
 }
 
 void AttachUIUserInfoDetail() {

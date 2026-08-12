@@ -119,7 +119,10 @@ static void DoSetToolTipEquip(CUIToolTip* pThis, GW_ItemSlotEquip* pe) {
     g_pSetData = GetSetByItemId(nItemID);
     g_nHoveredItemId = nItemID;
     if (g_pSetData) {
-        g_runtimeData = GetSetItemRuntime(g_pSetData->setId);
+        // 用 SEH 保护的安全重算：裸赋值 GetSetItemRuntime() 在 SafeSetToolTipEquip 的
+        // __try 内，若内部 AV（查看他人时访问 0x00BEDCCC）会中断整个 DoSetToolTipEquip，
+        // 导致 g_runtimeData 赋值失败、保持旧值(0) -> 套装面板显示 0 件。
+        SafeRecalcSetRuntime(g_pSetData->setId);
     }
 }
 
@@ -296,7 +299,9 @@ void CUIToolTip::ctClearToolTip_hook() {
     ctClearToolTip(this);
     g_pSetData = nullptr;
     g_nHoveredItemId = 0;
-    g_runtimeData = SetItemRuntimeData();
+    // 注意：不清 g_runtimeData！套装件数由 SetToolTip_Equip_Basic_hook 路径
+    // (SafeRecalcSetRuntime) 计算，绘制路径(MakeLayer/Draw) 直接读取。
+    // 若在此清空，tooltip 反复 Clear/重建会把件数清成 0 -> 面板显示 0 件。
 }
 
 void AttachToolTipMod() {
