@@ -1,5 +1,5 @@
 // ============================================================
-// cashshopwnd.cpp — the standalone Cash Shop window
+// cashshopwnd.cpp - the standalone Cash Shop window
 //
 // Replaces ENTERING the cash shop. In v83 the cash shop is a STAGE, not a window:
 // its backgrounds are 800x600 (UI/CashShop.img/Base/backgrnd), SET_CASH_SHOP (0x7F)
@@ -35,7 +35,7 @@
 // server push must not build a window where it lands).
 //
 // -------------------------------------------------------------------------
-// WARNING — CLIENT-BUILD-SPECIFIC ADDRESSES
+// WARNING - CLIENT-BUILD-SPECIFIC ADDRESSES
 // Every 0x00XXXXXX below is tied to THIS v83 MapleStory.exe (image base 0x400000).
 // All of them are addresses another file in this DLL already uses and byte-verified;
 // the citation is beside each.
@@ -44,6 +44,9 @@
 
 #pragma warning(disable: 4819)
 #include "pch.h"
+#include "anime_skins.h"
+#include "beautyshop_bridge.h"
+extern int g_nCurrentAnimeCapOverlay;
 #include "hook.h"
 #include "debug.h"
 #include "cashshopwnd.h"
@@ -76,7 +79,7 @@ constexpr unsigned char kAction_RequestCatalog  = 0;
 constexpr unsigned char kAction_Buy             = 1;
 constexpr unsigned char kAction_BuyCart         = 2;   // + count, count * itemId
 constexpr unsigned char kAction_RequestCategory = 3;   // + tab, category
-constexpr unsigned char kAction_Open            = 4;   // (no body) — ask server to push full state
+constexpr unsigned char kAction_Open            = 4;   // (no body) - ask server to push full state
 
 constexpr unsigned char kResp_Open    = 0;   // + 3 ints of cash
 constexpr unsigned char kResp_Catalog = 1;   // + flag, tab, cat, count, entries
@@ -84,18 +87,21 @@ constexpr unsigned char kResp_Buy     = 2;   // + code, itemId
 constexpr unsigned char kResp_Cash    = 3;   // + 3 ints of cash
 constexpr unsigned char kResp_BuyCart = 4;   // + code, itemId, delivered, spent
 constexpr unsigned char kResp_Index   = 5;   // + count, count * (tab, cat, int n)
+constexpr unsigned char kResp_Version = 6;   // + int serverCatalogVersion
+constexpr unsigned char kAction_RequestOwned = 5;   // ask server for owned anime skins
+constexpr unsigned char kResp_AnimeOwned  = 7;   // + count, count * (int id)
 
 // Indexed by the server's BUY_* codes. Kept bounds-guarded at every use so a server that
 // grows a new code degrades to "Purchase failed." on an un-updated DLL rather than
 // reading past the end.
 const char* const kBuyMsg[] = {
-    "Purchased.",
-    "Not enough NX.",
-    "Unknown item.",
-    "Your inventory is full.",
-    "That item is not on sale.",
-    "Another purchase is already in progress.",
-    "That cart is not valid.",
+    "购买成功。",
+    "NX 不足。",
+    "未知道具。",
+    "背包已满。",
+    "该道具暂不出售。",
+    "另一笔购买正在进行。",
+    "购物车无效。",
 };
 
 // Sanity ceilings. A truncated or hostile packet must be rejected whole, the way
@@ -111,7 +117,7 @@ constexpr int kMaxPerCategory     = 65536;
 constexpr int kMaxNameLen         = 64;
 
 // =====================================================
-// ADDRESSES — 共享地址现集中在 addr_common.h（cashshop 融合计划引入），
+// ADDRESSES - 共享地址现集中在 addr_common.h（cashshop 融合计划引入），
 // 此处仅保留本文件独有、且 addr_common.h 未覆盖的常量。
 constexpr uintptr_t kAddr_SetFont = 0x0046341A;  // a sibling window
 
@@ -511,7 +517,7 @@ void SettleOverall(LookOverride& lk) {
 }
 
 // =====================================================
-// TAXONOMY — Etc.wz/Category.img, verbatim
+// TAXONOMY - Etc.wz/Category.img, verbatim
 // =====================================================
 // 30 (Category, CategorySub, Name) rows. Tabs 4 and 9 have art in
 // UI/CashShop.img/CSTab/Tab but no categories, so they are not shown.
@@ -520,18 +526,18 @@ const CatDef kCats[] = {
     // Tab 1 ("Special": New / Event) is gone. It was never a home category -- v83 used it
     // as a promotional CROSS-LISTING, so everything in it also sits in its real category,
     // which made it a second copy of the shop rather than a section of it.
-    { 2, 0,  "Hat"        }, { 2, 1,  "Face"       }, { 2, 2,  "Eye"     },
-    { 2, 3,  "Overall"    }, { 2, 4,  "Top"        }, { 2, 5,  "Bottom"  },
-    { 2, 6,  "Shoes"      }, { 2, 7,  "Glove"      }, { 2, 8,  "Weapon"  },
-    { 2, 9,  "Ring"       }, { 2, 11, "Cape"       },
+    { 2, 0,  "帽子"        }, { 2, 1,  "脸饰"       }, { 2, 2,  "眼镜"     },
+    { 2, 3,  "套服"    }, { 2, 4,  "上衣"        }, { 2, 5,  "裤裙"  },
+    { 2, 6,  "鞋子"      }, { 2, 7,  "手套"      }, { 2, 8,  "武器"  },
+    { 2, 9,  "戒指"       }, { 2, 11, "披风"       },
     // (2,10) "Premium" removed: zero rows in v83 AND zero in the modern catalogue -- it has
     // never had merchandise in either source.
-    { 3, 1,  "Messenger"  }, { 3, 2,  "Weather"    },   // (3,0) "Scroll" removed
-    { 5, 0,  "Beauty Parlor" }, { 5, 1, "Store"    }, { 5, 2,  "Game"    },
-    { 5, 3,  "Facial Expression" }, { 5, 4, "Wedding" }, { 5, 5, "Effect" },
-    { 5, 6,  "Character"  },
-    { 6, 0,  "Pet"        }, { 6, 1,  "Pet Equip." }, { 6, 2,  "Pet Use" },
-    { 7, 0,  "Package"    },
+    { 3, 1,  "美发会员卡"  }, { 3, 2,  "天气"    },   // (3,0) "Scroll" removed
+    { 5, 0,  "经验卡" }, { 5, 1, "商店执照"    }, { 5, 2,  "杂项"    },
+    { 5, 3,  "整形会员卡" }, { 5, 4, "婚礼" }, { 5, 5, "效果" },
+    { 5, 6,  "项圈"  },
+    { 6, 0,  "宠物"        }, { 6, 1,  "宠物装备" }, { 6, 2,  "宠物道具" },
+    { 7, 0,  "背包"    },
     // Tab 8 ("Guide": How to Use / How to Gift) is deliberately absent. It sold nothing --
     // in v83 its only members are four 403xxxx manual items -- and a tab of instructions
     // has no place in a window that is already the instructions.
@@ -540,10 +546,14 @@ constexpr int kCatCount = static_cast<int>(_countof(kCats));
 
 // Tab ids in display order, with the labels the stock shop uses for each group.
 struct TabDef { int id; const char* name; };
+// 前 5 个为原生商城分类（服务端目录），后 2 个为本地子页，与 Equip/Use 同级显示于标签条。
 const TabDef kTabs[] = {
-    { 2, "Equip" }, { 3, "Use" }, { 5, "Setup" }, { 6, "Pet" }, { 7, "Package" },
+    { 2, "装备" }, { 3, "消耗" }, { 5, "设置" }, { 6, "宠物" }, { 7, "活动" },
+    { -1, "皮肤幻化" }, { -2, "高级美容" },
 };
 constexpr int kTabCount = static_cast<int>(_countof(kTabs));
+constexpr int kTabAnime  = 5;   // kTabs 下标：动漫皮肤子页
+constexpr int kTabBeauty = 6;   // kTabs 下标：美发沙龙子页
 
 // =====================================================
 // LAYOUT
@@ -619,8 +629,9 @@ constexpr int kRedH     = 3;
 constexpr int kTabY     = kBandY + 1;          // inset from the top so it reads as sunk
 constexpr int kTabH     = kBandH - 1;
 constexpr int kTabX0    = 8;
-constexpr int kTabW     = 132;
-constexpr int kTabPitch = 134;
+// 7 个标签（5 商城分类 + Anime + Beauty）需并排放入 ~746px 标签区；132 太宽会溢出，收窄到 104。
+constexpr int kTabW     = 104;
+constexpr int kTabPitch = 106;
 
 // TIER 2: THE CATEGORY STRIP.
 //
@@ -1020,6 +1031,11 @@ struct Entry {
     int tab = 0;
     int cat = 0;
     std::string name;
+    int priceType = 0;   // 0=NX_PREPAID 1=点券 2=指定道具
+    int payItem = 0;     // priceType=2 时消耗的道具 id
+    int payQty = 0;      // priceType=2 时消耗的道具数量
+    int gender = 2;      // 0=男 1=女 2=通用
+    bool owned = false;   // anime skin: player owns/bought it
 };
 
 // The catalogue, ONE CATEGORY AT A TIME.
@@ -1035,6 +1051,9 @@ std::map<int, int> g_counts;                   // bucket key -> how many the ser
 std::set<int> g_loaded;                        // buckets whose rows have arrived
 std::set<int> g_pending;                       // buckets requested, reply outstanding
 int g_cash[3] = { 0, 0, 0 };            // nxCredit, maplePoint, nxPrepaid
+int g_catalogVersion = -1;
+std::set<int> g_ownedAnimeSkins;            // owned anime skin ids (server-pushed, DB-persisted)
+int g_loadedVersion = -1;             // 本地 buckets 对应的版本号
 
 std::atomic<bool> g_bWantOpen{ false };
 std::atomic<bool> g_bCatalogDirty{ false };
@@ -1069,6 +1088,12 @@ void SendRequestCatalog() {
 void SendOpenRequest() {
     COutPacket p(kCashShopActionOpcode);
     p.Encode1(kAction_Open);
+    Send(p);
+}
+
+void SendRequestOwned() {
+    COutPacket p(kCashShopActionOpcode);
+    p.Encode1(kAction_RequestOwned);
     Send(p);
 }
 
@@ -1446,6 +1471,197 @@ bool GetAbsCursor(POINT& sp) {
 // =====================================================
 // THE WINDOW
 // =====================================================
+// Q1: item name resolution - the server sometimes sends the itemId as the name;
+
+// resolve the real name from String.wz by itemId. cache avoids per-frame WZ lookups.
+
+static std::map<int, std::string> g_nameCache;
+
+static std::string ResolveItemName(int itemId) {
+
+    auto it = g_nameCache.find(itemId);
+
+    if (it != g_nameCache.end()) return it->second;
+
+    std::string out = "#" + std::to_string(itemId);
+
+    std::wstring id = std::to_wstring(itemId);
+
+    // String/Eqp.img/Eqp/<category>/<itemId>/name
+    //   The <category> layer is a STRING (cap, face, coat, ...), NOT itemId/10000, so we
+    //   enumerate the category nodes and match by itemId instead of guessing the folder.
+    const wchar_t* eqpRoots[] = { L"String/Eqp.img/Eqp", L"String/Eqp.img/eqp" };
+
+    for (int r = 0; r < 2 && out[0] == '#'; ++r) {
+
+        try {
+
+            IWzPropertyPtr eqpRoot = get_rm()->GetObjectA(eqpRoots[r]).GetUnknown();
+
+            if (!eqpRoot) continue;
+
+            IEnumVARIANTPtr pEnum = eqpRoot->_NewEnum;
+
+            if (!pEnum) continue;
+
+            while (true) {
+
+                Ztl_variant_t vNext;
+
+                ULONG uFetched = 0;
+
+                if (FAILED(pEnum->Next(1, &vNext, &uFetched)) || uFetched == 0) break;
+                if (vNext.vt != VT_BSTR) continue;
+
+                Ztl_bstr_t sCat = V_BSTR(&vNext);
+
+                try {
+
+                    IWzPropertyPtr catNode = eqpRoot->item[sCat].GetUnknown();
+
+                    if (!catNode) continue;
+
+                    IWzPropertyPtr itemNode = catNode->item[id.c_str()].GetUnknown();
+
+                    if (!itemNode) continue;
+
+                    Ztl_variant_t vName = itemNode->item[L"name"];
+
+                    if (vName.vt == VT_BSTR) { out = (const char*)_bstr_t(vName); break; }
+
+                } catch (...) {}
+
+            }
+
+        } catch (...) {}
+
+    }
+
+    // fallback for non-equip items: String/Item.img/<type>/<itemId>/name
+    if (out[0] == '#') {
+
+        try {
+
+            IWzPropertyPtr itemRoot = get_rm()->GetObjectA(L"String/Item.img").GetUnknown();
+
+            if (itemRoot) {
+
+                IEnumVARIANTPtr pEnum = itemRoot->_NewEnum;
+
+                if (pEnum) {
+
+                    while (true) {
+
+                        Ztl_variant_t vNext;
+
+                        ULONG uFetched = 0;
+
+                        if (FAILED(pEnum->Next(1, &vNext, &uFetched)) || uFetched == 0) break;
+                        if (vNext.vt != VT_BSTR) continue;
+
+                        Ztl_bstr_t sType = V_BSTR(&vNext);
+
+                        try {
+
+                            IWzPropertyPtr typeNode = itemRoot->item[sType].GetUnknown();
+
+                            if (!typeNode) continue;
+
+                            IWzPropertyPtr itemNode = typeNode->item[id.c_str()].GetUnknown();
+
+                            if (!itemNode) continue;
+
+                            Ztl_variant_t vName = itemNode->item[L"name"];
+
+                            if (vName.vt == VT_BSTR) { out = (const char*)_bstr_t(vName); break; }
+
+                        } catch (...) {}
+
+                    }
+
+                }
+
+            }
+
+        } catch (...) {}
+
+    }
+
+    // pets: String/Pet.img/<itemId>/name
+    if (out[0] == '#') {
+        try {
+            IWzPropertyPtr petRoot = get_rm()->GetObjectA(L"String/Pet.img").GetUnknown();
+            if (petRoot) {
+                IWzPropertyPtr itemNode = petRoot->item[id.c_str()].GetUnknown();
+                if (itemNode) {
+                    Ztl_variant_t vName = itemNode->item[L"name"];
+                    if (vName.vt == VT_BSTR) out = (const char*)_bstr_t(vName);
+                }
+            }
+        } catch (...) {}
+    }
+
+    // cash items (chairs / effects / emotes / skins): String/Cash.img/<itemId>/name
+    if (out[0] == '#') {
+        try {
+            IWzPropertyPtr cashRoot = get_rm()->GetObjectA(L"String/Cash.img").GetUnknown();
+            if (cashRoot) {
+                IWzPropertyPtr itemNode = cashRoot->item[id.c_str()].GetUnknown();
+                if (itemNode) {
+                    Ztl_variant_t vName = itemNode->item[L"name"];
+                    if (vName.vt == VT_BSTR) out = (const char*)_bstr_t(vName);
+                }
+            }
+        } catch (...) {}
+    }
+
+    // 兜底：部分道具名直接挂在 String/Eqp.img/<id>/name（非分类子节点）。
+    if (out[0] == '#') {
+        try {
+            IWzPropertyPtr eqp = get_rm()->GetObjectA(L"String/Eqp.img").GetUnknown();
+            if (eqp) {
+                IWzPropertyPtr n = eqp->item[id.c_str()].GetUnknown();
+                Ztl_variant_t v = n->item[L"name"];
+                if (v.vt == VT_BSTR) out = (const char*)_bstr_t(v);
+            }
+        } catch (...) {}
+    }
+
+    g_nameCache[itemId] = out;
+
+    return out;
+}
+
+
+
+// display name: if the server sent a pure number (itemId), override with the WZ real name.
+
+static std::string RealName(const Entry& e) {
+
+    bool numeric = true;
+
+    for (char c : e.name) if (c < '0' || c > '9') { numeric = false; break; }
+
+    if (!e.name.empty() && !numeric) return e.name;
+
+    return ResolveItemName(e.itemId);
+
+}
+
+
+
+// whether the itemId is an anime skin (so a successful purchase registers it as owned).
+
+static bool IsAnimeSkin(int id) {
+
+    for (int i = 0; i < g_nAnimeSkinCount; ++i)
+
+        if (g_anAnimeSkins[i].id == id) return true;
+
+    return false;
+
+}
+
 class CUICashShop : public CWnd {
 public:
     ZALLOC_GLOBAL                                  // MANDATORY: the engine frees us
@@ -1468,6 +1684,8 @@ public:
 
     unsigned int m_avatarRef[2];
     void* m_pAvatar;
+
+    void DrawBeautyTab(IWzCanvasPtr c);
     // A HASH of the look currently baked into the preview, not a single id: the cart can
     // hold several items and the dirty test has to notice any of them changing.
     unsigned int m_hAvatarLook;
@@ -1523,6 +1741,7 @@ public:
     IWzCanvasPtr m_pBtClose[4];     // normal, pressed, disabled, mouseOver
     IWzCanvasPtr m_pBtBuy[4];       // Shop/BtBuy - the vanilla store button, BUY
     IWzCanvasPtr m_pBtCart[4];      // ... and the same art again for BUY CART
+    IWzCanvasPtr m_pBtBuyAnime[4];  // reserved WZ placeholder for the anime BUY button (replaceable art)
     IWzCanvasPtr m_pSbPrev, m_pSbNext, m_pSbBase, m_pSbThumb;
     IWzCanvasPtr m_pPrevBg[kBgCount];   // UI/CashShop.img/Base/Preview/0..2
     IWzCanvasPtr m_pWndBg;              // UI/CashShop.img/Base/WndBg, the painted plate
@@ -1541,7 +1760,7 @@ public:
     virtual void OnMouseButton(unsigned int msg, unsigned int wParam, int rx, int ry) override;
     virtual int  OnMouseMove(int rx, int ry) override;
     virtual int  OnMouseWheel(int, int, int nWheel) override {
-        m_nScroll += (nWheel > 0) ? -1 : 1;      // wheel up -> earlier rows
+        m_nScroll += (nWheel > 0) ? 1 : -1;      // wheel up -> later rows; wheel down -> earlier rows (content slides down)
         ClampScroll();
         InvalidateRect(nullptr);
         return 1;
@@ -1602,16 +1821,11 @@ public:
             case VK_UP:    m_keyU = !bUp; return;
             case VK_DOWN:  m_keyD = !bUp; return;
             case VK_ESCAPE:
-                // Guaranteed escape hatch. Holding focus deliberately freezes the real
-                // character, and it is NOT settled whether clicking empty ground hands
-                // focus back (CWndMan's no-hit path was not traced), so leaving the only
-                // release on "close the window" would risk stranding the player frozen.
-                // Esc hands focus back and leaves the shop open.
+                // ESC 关闭窗口（与右上角关闭按钮同一路径 Destroy）。
+                // 搜索框激活时 ESC 已由 HandleSearchKey 优先处理（清空/退出搜索），不会走到这里。
                 if (!bUp) {
                     m_keyL = m_keyR = m_keyU = m_keyD = false;
-                    m_bFocused = 0;
-                    RestoreFocusToWndMan();
-                    InvalidateRect(nullptr);
+                    Destroy();
                 }
                 return;
             default: break;
@@ -1804,6 +2018,24 @@ public:
     // pointer a draw or a click was still holding after it dropped the lock.
     void CollectLocked(std::vector<Entry>& out) const {
         out.clear();
+        // 动漫皮肤子页：把本地动漫皮肤表当成商品条目注入标准网格（复用渲染/滚动/选择逻辑）。
+        if (m_nTab == kTabAnime) {
+            for (int i = 0; i < g_nAnimeSkinCount; ++i) {
+                const AnimeSkinEntry& a = g_anAnimeSkins[i];
+                Entry e;
+                e.itemId    = a.id;
+                e.name      = ResolveItemName(a.id);   // 动漫皮肤名字也走本地 WZ eqp.img 解析（按 itemId）
+                e.price     = 0;
+                e.count     = 1;
+                e.gender    = 0;
+                e.priceType = 0;
+                e.payItem   = 0;
+                e.payQty    = 0;
+                e.owned     = (g_ownedAnimeSkins.count(a.id) > 0);
+                out.push_back(e);
+            }
+            return;
+        }
         if (m_nCat < 0 || m_nCat >= kCatCount) return;
         const CatDef& c = kCats[m_nCat];
         auto it = g_buckets.find(BucketKey(c.tab, c.sub));
@@ -1814,7 +2046,7 @@ public:
         // on screen.
         if (m_nSearchLen == 0) { out = it->second; return; }
         for (const Entry& e : it->second)
-            if (NameContains(e.name, m_szSearch)) out.push_back(e);
+            if (NameContains(RealName(e), m_szSearch)) out.push_back(e);
     }
 
     // Case-insensitive substring, ASCII. Item names in this catalogue are ASCII by
@@ -2185,6 +2417,12 @@ void CUICashShop::LoadSprites() {
         path[95] = 0;
         m_pBtCart[i] = LoadSprite(path);
     }
+    for (int i = 0; i < 4; ++i) {
+        wchar_t path[96];
+        _snwprintf(path, 96, L"UI/CashShop.img/Base/BtBuyAnime/%s", kBtnStates[i]);
+        path[95] = 0;
+        m_pBtBuyAnime[i] = LoadSprite(path);
+    }
 }
 
 void CUICashShop::MakeFonts() {
@@ -2462,7 +2700,7 @@ void CUICashShop::CartToggle(int itemId, int price) {
     } else {
         if (m_nCartCount >= kCartMax) {
             _snprintf(g_szStatus, sizeof(g_szStatus),
-                      "The cart holds %d items.", kCartMax);
+                      "购物车中包含 %d 个物品", kCartMax);
             g_szStatus[sizeof(g_szStatus) - 1] = 0;
             play_ui_sound(L"BtMouseClick");
             InvalidateRect(nullptr);
@@ -2765,17 +3003,17 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
     // white plate itself, opened by a flat header strip and its red rule.
     const int paneH = kPaneBottom - kPaneTop;
     const CatDef* cd = (m_nCat >= 0 && m_nCat < kCatCount) ? &kCats[m_nCat] : nullptr;
-    DrawSectionHead(c, kGridX, kPaneTop, kGridW, cd ? cd->name : "ITEMS", "");
+    const char* gridHead = (m_nTab == kTabAnime) ? "已还原"
+                         : (cd ? cd->name : "项");
+    DrawSectionHead(c, kGridX, kPaneTop, kGridW, gridHead, "");
 
     // The count sits left of the box, and reports what is ON SCREEN -- so while a filter is
     // typed it counts the matches, which is the number that is actually useful.
     char head[40];
     if (m_nSearchLen) {
-        _snprintf(head, sizeof(head), "%d match%s", static_cast<int>(vis.size()),
-                  (vis.size() == 1) ? "" : "es");
+        _snprintf(head, sizeof(head), "%d 个搜索结果", static_cast<int>(vis.size()));
     } else {
-        _snprintf(head, sizeof(head), "%d item%s", static_cast<int>(vis.size()),
-                  (vis.size() == 1) ? "" : "s");
+        _snprintf(head, sizeof(head), "%d 个道具", static_cast<int>(vis.size()));
     }
     head[sizeof(head) - 1] = 0;
     StrRight(c, kF_HeadR, kSearchX - 8, kPaneTop + (kHeadH - 12) / 2, head);
@@ -2789,7 +3027,7 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
         Str(c, kF_Text, kSearchX + 5, kSearchY + (kSearchH - 12) / 2, shown);
     } else {
         Str(c, kF_Dim, kSearchX + 5, kSearchY + (kSearchH - 12) / 2,
-            m_bSearchActive ? "_" : "Search this category...");
+            m_bSearchActive ? "_" : "在这里搜索你想要的物品...");
     }
 
     const int first = m_nScroll * kCols;
@@ -2845,7 +3083,7 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
             // mid-word ("Abyssal Aris", "Crunchy Fri"); two 86px lines carry 87% of them
             // whole, which is the entire reason the grid gave up a column.
             char nm[64];
-            _snprintf(nm, sizeof(nm), "%s", e.name.c_str());
+            _snprintf(nm, sizeof(nm), "%s", RealName(e).c_str());
             nm[sizeof(nm) - 1] = 0;
             if (TextW(fi, nm) <= maxw) {
                 StrCenter(c, fi, cx, by + kCellBox + 4, nm);
@@ -2878,15 +3116,51 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
                 StrCenter(c, fi, cx, by + kCellBox + 17, l2);
             }
 
-            char pr[24];
-            _snprintf(pr, sizeof(pr), "%d NX", e.price);
-            pr[sizeof(pr) - 1] = 0;
-            StrCenter(c, sel ? kF_Sel : kF_Price, cx, by + kCellBox + 31, pr);
+            // 动漫皮肤为"应用"而非"购买"，不显示价格。
+            if (m_nTab != kTabAnime) {
+                char pr[40];
+                if (e.priceType == 1)       _snprintf(pr, sizeof(pr), "%d 点券", e.price);
+                else if (e.priceType == 2)  _snprintf(pr, sizeof(pr), "%d NX + %d*%d", e.price, e.payQty, e.payItem);
+                else                        _snprintf(pr, sizeof(pr), "%d NX", e.price);
+                pr[sizeof(pr) - 1] = 0;
+                StrCenter(c, sel ? kF_Sel : kF_Price, cx, by + kCellBox + 31, pr);
+            }
         }
     }
+    // hover tooltip: name + price near the hovered cell
+    if (m_nHoverCell >= 0) {
+        const int hidx = first + m_nHoverCell;
+        if (hidx >= 0 && hidx < static_cast<int>(vis.size())) {
+            const Entry& e = vis[hidx];
+            const int hr = m_nHoverCell / kCols;
+            const int hcol = m_nHoverCell % kCols;
+            const int hx = kCellX0 + hcol * kCellW;
+            const int hy = kCellY0 + hr * kCellH;
+            std::string nm = RealName(e);
+            char pr[48];
+            if (e.priceType == 1)       _snprintf(pr, sizeof(pr), "%d 点券", e.price);
+            else if (e.priceType == 2)  _snprintf(pr, sizeof(pr), "%d NX + %d*%d", e.price, e.payQty, e.payItem);
+            else                        _snprintf(pr, sizeof(pr), "%d NX", e.price);
+            pr[sizeof(pr) - 1] = 0;
+            int bw = 60;
+            int w = TextW(kF_Sel, nm.c_str()) + 12; if (w > bw) bw = w;
+            w = TextW(kF_Price, pr) + 12;           if (w > bw) bw = w;
+            int bh = 38;
+            int bx = hx + (kCellW - bw) / 2;
+            int by = hy + kCellH + 2;
+            if (by + bh > kPaneBottom) by = hy - bh - 2;
+            if (bx < kGridX) bx = kGridX;
+            if (bx + bw > kGridX + kGridW) bx = kGridX + kGridW - bw;
+            Fill(c, bx, by, bw, bh, 0xFF0A0A0A);
+            Border(c, bx, by, bw, bh, 0xFF909090);
+            Str(c, kF_Sel, bx + 6, by + 6, nm.c_str());
+            Str(c, kF_Price, bx + 6, by + 22, pr);
+        }
+    }
+
     if (vis.empty()) {
         StrCenter(c, kF_Dim, kGridX + kGridW / 2, kPaneTop + paneH / 2 - 6,
-                  CurrentCategoryLoaded() ? "There are no items in this category."
+                  CurrentCategoryLoaded() ? "暂时没有上架物品"
                                           : "Loading...");
     }
 }
@@ -3051,10 +3325,18 @@ void CUICashShop::DrawBuyBar(IWzCanvasPtr c) {
         Str(c, kF_Sel, kFrameX + 11, kStatusY, st);
     }
 
-    DrawVanillaButton(c, kBuyX, kBtnY, kBtnW, "BUY",
-                      m_nSelItemId != 0, m_nBuyPressed != 0, m_nBuyHover != 0, m_pBtBuy);
-    DrawVanillaButton(c, kCartBuyX, kBtnY, kBtnW, "BUY CART",
-                      m_nCartCount > 0, m_nBuyCartPressed != 0, m_nBuyCartHover != 0, m_pBtCart);
+    const bool anime = (m_nTab == kTabAnime);
+    // Anime skins: not owned -> BUY (purchase), owned -> APPLY (already have it).
+    bool selOwned = false;
+    if (anime && m_nSelItemId) {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        selOwned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0);
+    }
+    IWzCanvasPtr* pBuyArt = anime ? m_pBtBuyAnime : m_pBtBuy;
+    DrawVanillaButton(c, kBuyX, kBtnY, kBtnW, anime ? (selOwned ? "应用皮肤" : "购买皮肤") : "BUY",
+                      m_nSelItemId != 0, m_nBuyPressed != 0, m_nBuyHover != 0, pBuyArt);
+    DrawVanillaButton(c, kCartBuyX, kBtnY, kBtnW, anime ? "还原" : "BUY CART",
+                      anime ? true : (m_nCartCount > 0), m_nBuyCartPressed != 0, m_nBuyCartHover != 0, m_pBtCart);
 }
 
 // Background to foreground, one pass, no dirty regions.
@@ -3073,12 +3355,29 @@ void CUICashShop::Draw(const RECT* pRect) {
     }
 
     DrawFrame(c);
+    if (m_nTab == kTabBeauty) {
+        DrawTabs(c);                 // 标签条仍需绘制，便于切回其它页
+        DrawBeautyTab(c);            // 内容区：打开独立美发窗口的入口，无购买栏
+        return;
+    }
+    // 普通分类与动漫子页共用标准绘制路径；动漫由 CollectLocked 注入皮肤条目。
     DrawTabs(c);
     DrawCategories(c);
     DrawGrid(c, vis);
     DrawScrollbar(c, static_cast<int>(vis.size()));
     DrawPreview(c, vis);
     DrawBuyBar(c);        // buttons and the status line; no selection info
+}
+
+// 动漫皮肤子页已改为复用标准商品网格（由 CollectLocked 注入皮肤条目），不再单独绘制。
+// 美发沙龙子页保留：入口内嵌于商城窗口，点击打开独立美发窗口（逻辑不变）。
+
+// 美发沙龙子页：入口内嵌于商城窗口，点击打开独立美发窗口（逻辑不变）。
+void CUICashShop::DrawBeautyTab(IWzCanvasPtr c) {
+    constexpr int bw = 160, bh = 28;
+    const int bx = (kWndW - bw) / 2, by = (kWndH - bh) / 2;
+    DrawTab(c, bx, by, bw, bh, false, false);
+    StrCenter(c, kF_Text, bx + bw / 2, by + 6, "Open Beauty Shop");
 }
 
 // ---------------------------------------------------------------------------
@@ -3171,6 +3470,16 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
     }
 
     if (msg == WM_LBUTTONDOWN) {
+        if (m_nTab == kTabBeauty) {
+            constexpr int bw = 160, bh = 28;
+            const int bx = (kWndW - bw) / 2, by = (kWndH - bh) / 2;
+            if (In(rx, ry, bx, by, bw, bh)) {
+                OpenBeautyShopWindow();
+                InvalidateRect(nullptr);
+                return;
+            }
+        }
+
         if (In(rx, ry, kCloseX, kCloseY, kCloseSize, kCloseSize)) { m_nClosePressed = 1; return; }
         if (In(rx, ry, kBuyX, kBtnY, kBtnW, kBtnH))               { m_nBuyPressed = 1;   return; }
         if (In(rx, ry, kCartBuyX, kBtnY, kBtnW, kBtnH))           { m_nBuyCartPressed = 1; return; }
@@ -3254,7 +3563,38 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
         if (m_nBuyPressed) {
             m_nBuyPressed = 0;
             if (m_nSelItemId && In(rx, ry, kBuyX, kBtnY, kBtnW, kBtnH)) {
+                if (m_nTab == kTabAnime) {
+                    play_ui_sound(L"BtMouseClick");
+                    bool owned = false;
+                    { std::lock_guard<std::mutex> lk(g_mtx); owned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0); }
+                    if (owned) {
+                        ApplyAnimeSkin(m_nSelItemId);   // owned: apply directly
+                        _snprintf(g_szStatus, sizeof(g_szStatus), "Applied anime skin %d", m_nSelItemId);
+                    } else {
+                        SendBuy(m_nSelItemId);          // not owned: buy (server charges 1x 4300020)
+                        _snprintf(g_szStatus, sizeof(g_szStatus), "Buying anime skin %d ...", m_nSelItemId);
+                    }
+                    g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    InvalidateRect(nullptr);
+                    return;
+                }
                 play_ui_sound(L"BtMouseClick");
+                // 本地预校验：NX_PREPAID 类商品余额不足直接拦截，省一次网络往返。
+                Entry sel;
+                {
+                    std::lock_guard<std::mutex> lk(g_mtx);
+                    for (const auto& kv : g_buckets) {
+                        for (const Entry& e : kv.second) {
+                            if (e.itemId == m_nSelItemId) { sel = e; break; }
+                        }
+                    }
+                }
+                if (sel.priceType == 0 && g_cash[2] < sel.price) {
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（需要 %d NX）", sel.price);
+                    g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    InvalidateRect(nullptr);
+                    return;
+                }
                 _snprintf(g_szStatus, sizeof(g_szStatus), "Buying...");
                 g_szStatus[sizeof(g_szStatus) - 1] = 0;
                 SendBuy(m_nSelItemId);
@@ -3262,8 +3602,36 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
         }
         if (m_nBuyCartPressed) {
             m_nBuyCartPressed = 0;
-            if (m_nCartCount > 0 && In(rx, ry, kCartBuyX, kBtnY, kBtnW, kBtnH)) {
+            if (In(rx, ry, kCartBuyX, kBtnY, kBtnW, kBtnH)) {
+                if (m_nTab == kTabAnime) {
+                    play_ui_sound(L"BtMouseClick");
+                    ApplyAnimeSkin(0);             // 还原：清除动漫皮肤叠加
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "Anime skin reset");
+                    g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    InvalidateRect(nullptr);
+                    return;
+                }
+                if (m_nCartCount > 0) {
                 play_ui_sound(L"BtMouseClick");
+                // 本地预校验：购物车中 NX_PREPAID 类商品总价超过余额则拦截。
+                {
+                    std::lock_guard<std::mutex> lk(g_mtx);
+                    int needNx = 0;
+                    for (const auto& kv : g_buckets) {
+                        for (const Entry& e : kv.second) {
+                            for (int i = 0; i < m_nCartCount; ++i) {
+                                if (m_cart[i].itemId == e.itemId && e.priceType == 0)
+                                    needNx += e.price;
+                            }
+                        }
+                    }
+                    if (needNx > 0 && g_cash[2] < needNx) {
+                        _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（购物车需 %d NX）", needNx);
+                        g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                        InvalidateRect(nullptr);
+                        return;
+                    }
+                }
                 m_nSentCount = m_nCartCount;
                 for (int i = 0; i < m_nSentCount; ++i) m_sentIds[i] = m_cart[i].itemId;
                 _snprintf(g_szStatus, sizeof(g_szStatus),
@@ -3276,6 +3644,7 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
         m_bSbDrag   = 0;
         InvalidateRect(nullptr);
     }
+}
 }
 
 // =====================================================
@@ -3308,14 +3677,14 @@ void OpenWindow() {
     ClampToScreen(x, y);
     LOG_INFO("Cash Shop window: opening at %d,%d (screen %dx%d)",
              x, y, get_screen_width(), get_screen_height());
+    SendRequestOwned();
     new CUICashShop(x, y);
 }
-
-} // namespace CashShopWnd
 
 // =====================================================
 // ROUTED FROM PacketDispatcher.cpp  (RECEIVE THREAD)
 // =====================================================
+} // namespace CashShopWnd
 void CashShopWnd_HandleSync(CInPacket* pPacket) {
     using namespace CashShopWnd;
     if (!pPacket) return;
@@ -3364,6 +3733,10 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
                 e.tab    = r.Decode1();
                 e.cat    = r.Decode1();
                 e.name   = r.DecodeStr();
+                e.priceType = r.Decode1();
+                e.payItem = r.Decode4();
+                e.payQty  = r.Decode4();
+                e.gender  = r.Decode1();
                 if (r.bad) return;                       // whole chunk dropped
                 parsed.push_back(std::move(e));
             }
@@ -3383,6 +3756,11 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
             g_bCatalogDirty.store(true);
             break;
         }
+        case kResp_Version: {
+            const int v = r.Decode4();
+            if (!r.bad) g_catalogVersion = v;
+            break;
+        }
         case kResp_Index: {
             const int n = static_cast<unsigned short>(r.Decode2());
             if (r.bad || n < 0 || n > 4096) return;
@@ -3397,11 +3775,17 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
             {
                 std::lock_guard<std::mutex> lk(g_mtx);
                 g_counts.swap(counts);
-                // A fresh index means the shop was rebuilt, so anything already fetched is
-                // now suspect; drop it and let the categories be re-requested on demand.
-                g_buckets.clear();
-                g_loaded.clear();
-                g_pending.clear();
+                // 版本一致则不清空 buckets：已浏览的分类在本轮不重拉（降压）。
+                // 版本变化才清空重拉，确保本地与服务端数据一致。
+                if (g_catalogVersion != g_loadedVersion) {
+                    g_buckets.clear();
+                    g_loaded.clear();
+                    g_pending.clear();
+                    g_loadedVersion = g_catalogVersion;
+                } else {
+                    // 版本一致：保留已加载分类，仅刷新分类计数元数据。
+                    g_pending.clear();
+                }
             }
             g_bCatalogDirty.store(true);
             break;
@@ -3410,9 +3794,25 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
             const unsigned char code = r.Decode1();
             const int itemId = r.Decode4();
             if (r.bad) return;
-            const char* m = (code < _countof(kBuyMsg)) ? kBuyMsg[code] : "Purchase failed.";
-            _snprintf(g_szStatus, sizeof(g_szStatus), "%s (item %d)", m, itemId);
+            const char* m = (code < _countof(kBuyMsg)) ? kBuyMsg[code] : "购买失败。";
+            std::string sName = ResolveItemName(itemId);
+            _snprintf(g_szStatus, sizeof(g_szStatus), "%s (%s)", m, sName.c_str());
             g_szStatus[sizeof(g_szStatus) - 1] = 0;
+            // 预加载：INDEX 一到就把服务端公布的所有分类一次性请求，
+            // 切分类/分页时直接读缓存，不再出现 Loading...。
+            std::vector<int> preloadTab, preloadCat;
+            {
+                std::lock_guard<std::mutex> lk(g_mtx);
+                for (auto& kv : g_counts) {
+                    const int key = kv.first;
+                    if (g_loaded.count(key) || g_pending.count(key)) continue;
+                    g_pending.insert(key);
+                    preloadTab.push_back(key >> 8);
+                    preloadCat.push_back(key & 0xFF);
+                }
+            }
+            for (size_t i = 0; i < preloadTab.size(); ++i)
+                SendRequestCategory(preloadTab[i], preloadCat[i]);
             g_bCatalogDirty.store(true);
             break;
         }
@@ -3423,11 +3823,12 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
             const int spent = r.Decode4();
             if (r.bad) return;
             if (code == 0) {
-                _snprintf(g_szStatus, sizeof(g_szStatus), "Bought %d item%s for %d NX.",
-                          delivered, (delivered == 1) ? "" : "s", spent);
+                _snprintf(g_szStatus, sizeof(g_szStatus), "已购买 %d 个道具，花费 %d NX。",
+                          delivered, spent);
                 g_bCartBought.store(true);
             } else {
-                const char* m = (code < _countof(kBuyMsg)) ? kBuyMsg[code] : "Purchase failed.";
+                const char* m = (code < _countof(kBuyMsg)) ? kBuyMsg[code] : "购买失败。";
+                std::string sName = ResolveItemName(itemId);
                 // The cart is left intact for the player to fix rather than silently
                 // emptied. `delivered` is normally 0 -- the server validates the whole cart
                 // before it touches anything -- but it is reported rather than asserted
@@ -3436,15 +3837,24 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
                 // has no way to notice.
                 if (delivered) {
                     _snprintf(g_szStatus, sizeof(g_szStatus),
-                              "%s (item %d) %d item(s) arrived free; you were not charged.",
-                              m, itemId, delivered);
+                              "%s (%s) 有 %d 个道具免费送达，未扣费。",
+                              m, sName.c_str(), delivered);
                 } else if (itemId) {
-                    _snprintf(g_szStatus, sizeof(g_szStatus), "%s (item %d) Nothing was bought.", m, itemId);
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "%s (%s) 未购买任何道具。", m, sName.c_str());
                 } else {
-                    _snprintf(g_szStatus, sizeof(g_szStatus), "%s Nothing was bought.", m);
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "%s 未购买任何道具。", m);
                 }
             }
             g_szStatus[sizeof(g_szStatus) - 1] = 0;
+            g_bCatalogDirty.store(true);
+            break;
+        }
+        case kResp_AnimeOwned: {
+            const int n = r.Decode4();
+            if (r.bad || n < 0 || n > 4096) break;
+            std::set<int> tmp;
+            for (int i = 0; i < n; ++i) { const int id = r.Decode4(); if (r.bad) break; tmp.insert(id); }
+            { std::lock_guard<std::mutex> lk(g_mtx); g_ownedAnimeSkins.swap(tmp); }
             g_bCatalogDirty.store(true);
             break;
         }
@@ -3463,4 +3873,3 @@ void CashShopWnd_Tick() {
         OpenWindow();
     }
 }
-

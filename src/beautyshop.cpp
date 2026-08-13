@@ -7,6 +7,7 @@
 #include "wvs/wvsapp.h"
 #include "ztl/ztl.h"
 #include "anime_skins.h"
+#include "beautyshop_bridge.h"
 
 #include <windows.h>
 #include <cstdio>
@@ -29,7 +30,6 @@ static constexpr int kAction_Request = 0;
 static constexpr int kAction_Save    = 1;
 static constexpr int kAction_Apply   = 2;
 static constexpr int kAction_Delete  = 3;
-static constexpr int kAction_Unlock  = 4;
 static constexpr int kAction_ApplyAnime = 5;
 static constexpr int kResp_Open      = 0;
 static constexpr int kResp_Data      = 1;
@@ -1263,18 +1263,11 @@ int CBeautyShop::OnMouseMove(int rx, int ry) {
     return 0;
 }
 
-static void OpenBeautyShop() {
+void OpenBeautyShop() {
     if (CBeautyShop::ms_pInstance) {
         return;
     }
     new CBeautyShop(0, kBeautyShopItemID);
-}
-
-static void SendUnlockSlot(int nPOS) {
-    COutPacket oPacket(kOpcode_SaveBeauty);
-    oPacket.Encode1(kAction_Unlock);
-    oPacket.Encode2(static_cast<unsigned short>(nPOS));
-    SendBeautyPacket(oPacket);
 }
 
 typedef void(__fastcall* SendConsumeCash_t)(void*, void*, int, int, int, ZXString<char>);
@@ -1282,10 +1275,6 @@ static auto CWvsContext_SendConsumeCashItemUseRequest = reinterpret_cast<SendCon
 
 void __fastcall CWvsContext_SendConsumeCashItemUseRequest_beauty_hook(
     void* pThis, void* edx, int nPOS, int nItemID, int a4, ZXString<char> a5) {
-    if (nItemID == kBeautyShopItemID) {
-        SendUnlockSlot(nPOS);
-        return;
-    }
     CWvsContext_SendConsumeCashItemUseRequest(pThis, edx, nPOS, nItemID, a4, a5);
 }
 
@@ -1293,21 +1282,7 @@ typedef void(__fastcall* SendEtcCash_t)(void*, void*, int, int);
 static auto CWvsContext_SendEtcCashItemUseRequest = reinterpret_cast<SendEtcCash_t>(kAddr_SendEtcCash);
 
 void __fastcall CWvsContext_SendEtcCashItemUseRequest_beauty_hook(void* pThis, void* edx, int nPOS, int nItemID) {
-    if (nItemID == kBeautyShopItemID) {
-        SendUnlockSlot(nPOS);
-        return;
-    }
     CWvsContext_SendEtcCashItemUseRequest(pThis, edx, nPOS, nItemID);
-}
-
-static auto get_consume_cash_item_type =
-    reinterpret_cast<int32_t(__cdecl*)(int32_t)>(kAddr_get_consume_cash_item_type);
-
-int32_t __cdecl get_consume_cash_item_type_beauty_hook(int32_t nItemID) {
-    if (nItemID == kBeautyShopItemID) {
-        return 1;
-    }
-    return get_consume_cash_item_type(nItemID);
 }
 
 namespace beauty {
@@ -1335,10 +1310,23 @@ namespace beauty {
     }
 }
 
+// 供 cashshopwnd 商城窗口内嵌子页接入（不改动美发/动漫内部逻辑）。
+// 动漫皮肤：本地预览（ApplyAnimeToPlayerAvatar 设置 g_nCurrentAnimeCapOverlay）+ 上报服务端。
+extern "C" void ApplyAnimeSkin(int id) {
+    ApplyAnimeToPlayerAvatar(id);
+    if (CBeautyShop::ms_pInstance) {
+        CBeautyShop::ms_pInstance->SendApplyAnimePacket(id);
+    }
+}
+
+// 美发沙龙：从商城 Tab 打开独立窗口（入口内嵌，逻辑不变）。
+extern "C" void OpenBeautyShopWindow() {
+    OpenBeautyShop();
+}
+
 void AttachBeautyShopMod() {
     ATTACH_HOOK(CWvsContext_SendConsumeCashItemUseRequest, CWvsContext_SendConsumeCashItemUseRequest_beauty_hook);
     ATTACH_HOOK(CWvsContext_SendEtcCashItemUseRequest, CWvsContext_SendEtcCashItemUseRequest_beauty_hook);
-    ATTACH_HOOK(get_consume_cash_item_type, get_consume_cash_item_type_beauty_hook);
 }
 
 
