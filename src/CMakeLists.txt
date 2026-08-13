@@ -27,6 +27,7 @@ add_library(injector SHARED
     checkinbtn.cpp
     SetItemInfo.cpp
     beautyshop.cpp
+    cashshopwnd.cpp
     damageskin.cpp
     sixrings.cpp
     userinfodetail.cpp

@@ -38,21 +38,12 @@ static constexpr int kResp_AnimeLogin = 2;
 
 static constexpr int kMaxSlots = 6;
 
-static constexpr uintptr_t kAddr_ClientSocket_Instance        = 0x00BE7914;
-static constexpr uintptr_t kAddr_ClientSocket_SendPacket      = 0x0049637B;
-static constexpr uintptr_t kAddr_play_ui_sound                = 0x00989588;
+// 共享地址常量/函数指针集中在 addr_common.h（cashshop 融合计划引入）
+#include "addr_common.h"
+
 static constexpr uintptr_t kAddr_SendConsumeCash              = 0x00A0A63F;
 static constexpr uintptr_t kAddr_SendEtcCash                  = 0x00A1DC5B;
 static constexpr uintptr_t kAddr_get_consume_cash_item_type   = 0x004863D5;
-static constexpr uintptr_t kAddr_ProcessBasicUIKey            = 0x00A07431;
-
-static constexpr uintptr_t kAddr_CWvsContext_Instance = 0x00BE7918;
-static constexpr uintptr_t kAddr_CurrentStage         = 0x00BEDED4;
-static constexpr int        kOff_CharacterDataInCtx   = 2094 * 4;
-static constexpr uintptr_t kAddr_ZRefCAvatar_Alloc    = 0x00428967;
-static constexpr uintptr_t kAddr_ZRef_Release         = 0x00428C15;
-static constexpr uintptr_t kAddr_AvatarLook_ctor      = 0x004283FE;
-static constexpr uintptr_t kAddr_CAvatar_Init         = 0x0045149F;
 static constexpr int kAvatarStandAction = 5;
 
 static constexpr int kAL_Gender  = 0x0C;
@@ -67,7 +58,7 @@ static constexpr int kAL_WeaponUnseen = 0x115;
 
 static constexpr int kAvatarFeetDX = 63;
 static constexpr int kAvatarFeetDY = 90;
-static constexpr int kAvatarScale  = 100;
+// kAvatarScale 现由 addr_common.h 提供
 
 // 当前已应用的动漫皮肤覆盖（0=无）
 // 非 static，供 itemeff.cpp 的 GetCharacterImgEntry hook 读取，在加载期替换帽槽 img
@@ -88,16 +79,8 @@ static void ApplyAnimeToPlayerAvatar(int animeId) {
     RebuildLocalAvatar();
 }
 
-typedef void*(__thiscall* t_ZRefCAvatar_Alloc)(void* zref);
-typedef long (__thiscall* t_ZRef_Release)(void* zref, int);
-typedef void*(__thiscall* t_AvatarLook_ctor)(void* buf, void* charData);
-typedef void (__thiscall* t_CAvatar_Init)(void* avatar, void* look, int ma,
-                                          void* origin, void* overlay,
-                                          int z, int x, int y, int scale, int emotion);
-static auto ZRefCAvatar_Alloc = reinterpret_cast<t_ZRefCAvatar_Alloc>(kAddr_ZRefCAvatar_Alloc);
-static auto ZRef_Release      = reinterpret_cast<t_ZRef_Release>(kAddr_ZRef_Release);
-static auto AvatarLook_ctor   = reinterpret_cast<t_AvatarLook_ctor>(kAddr_AvatarLook_ctor);
-static auto CAvatar_Init      = reinterpret_cast<t_CAvatar_Init>(kAddr_CAvatar_Init);
+// ZRefCAvatar_Alloc / ZRef_Release / AvatarLook_ctor / CAvatar_Init 现在由 addr_common.h 提供
+// （typedef 也来自 addr_common.h，此处不再重复定义）
 
 static unsigned ComputeLookHash(void* charData) {
     if (!charData) return 0;
@@ -213,8 +196,7 @@ static void DrawFittedName(IWzCanvasPtr pCanvas, const wchar_t* text,
     }
 }
 
-static auto play_ui_sound = reinterpret_cast<void(__cdecl*)(const wchar_t*)>(kAddr_play_ui_sound);
-static auto ClientSocket_SendPacket = reinterpret_cast<void(__thiscall*)(void*, const COutPacket&)>(kAddr_ClientSocket_SendPacket);
+// play_ui_sound / ClientSocket_SendPacket 现在由 addr_common.h 提供
 
 typedef int(__cdecl* t_CUtilDlg_YesNo)(ZXString<char>, const wchar_t*, void*, int, int);
 static auto CUtilDlg_YesNo = reinterpret_cast<t_CUtilDlg_YesNo>(0x00992BFD);

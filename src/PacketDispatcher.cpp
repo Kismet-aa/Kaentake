@@ -2,6 +2,7 @@
 #include "hook.h"
 #include "wvs/packet.h"
 #include "uiDamageRank.h"
+#include "cashshopwnd.h"
 
 namespace beauty { void HandleResponse(CInPacket* p); }
 static constexpr unsigned short kBeautyShopOpcode = 0x174;    // BEAUTY_ACTION / BEAUTY_RESULT
@@ -67,6 +68,11 @@ static void __fastcall CClientSocketProcessPacket_hook(
         iPacket->SetOffset(entryOff + 2);    // skip 2-byte opcode
         SetAllowViewEquip(iPacket->Decode<unsigned char>() != 0); // 服务端下发"是否允许他人查看装备属性"
         LOG_INFO("[EquipView] inbound state = %d", (int)IsAllowViewEquip());
+        return; // ours - consume
+    }
+    if (nType == kCashShopSyncOpcode) {
+        iPacket->SetOffset(entryOff + 2);    // skip 2-byte opcode
+        CashShopWnd_HandleSync(iPacket);     // 窗口化商城 (CASHSHOP_WINDOW_SYNC)
         return; // ours - consume
     }
 

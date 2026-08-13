@@ -13,6 +13,7 @@
 #include "wvs/clientsocket.h"
 #include "uiDamageRank.h"
 #include "checkinbtn.h"
+#include "cashshopwnd.h"
 
 #include <windows.h>
 #include <comdef.h>
@@ -228,6 +229,7 @@ void CWvsApp::CallUpdate_hook(int tCurTime) {
     }
     CheckinButton_Update();
     DamageSkinButton_Update();
+    CashShopWnd_Tick();
 }
 
 void CWvsApp::Run_hook(int* pbTerminate) {
