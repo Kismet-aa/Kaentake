@@ -132,7 +132,6 @@ typedef decltype(&CreateMutexA) CreateMutexA_t;
 static CreateMutexA_t CreateMutexA_orig = reinterpret_cast<CreateMutexA_t>(GetAddress("KERNEL32", "CreateMutexA"));
 
 HANDLE WINAPI CreateMutexA_hook(LPSECURITY_ATTRIBUTES lpMutexAttributes, BOOL bInitialOwner, LPCSTR lpName) {
-    LOG_INFO("CreateMutexA : %s", lpName ? lpName : "(null)");
     if (lpName && !strcmp(lpName, "WvsClientMtx")) {
         char sMutex[1024];
         sprintf_s(sMutex, 1024, "%s-%d", lpName, GetCurrentProcessId());
@@ -219,7 +218,6 @@ LRESULT WndProc_hook(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 HWND WINAPI CreateWindowExA_hook(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName, DWORD dwStyle, int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam) {
-    LOG_INFO("CreateWindowExA_hook - Class: %s, Name: %s", lpClassName ? lpClassName : "(null)", lpWindowName ? lpWindowName : "(null)");
     if (!lpClassName || strcmp(lpClassName, "MapleStoryClass") != 0) {
         return CreateWindowExA_orig(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
     }

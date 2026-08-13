@@ -569,7 +569,7 @@ void RedrawText(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* 
 
     // ---------- 分隔线 ----------
     y += 2;
-    canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
+    canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, 0xFFFFFF); // white divider
     y += 8;
 
     // ---------- 效果层级 ----------
@@ -632,7 +632,7 @@ void RedrawText(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* 
     // ---------- 套装描述 ----------
     if (!pSet->description.empty()) {
         y += 8;
-        canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, FRAME);
+        canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, 0xFFFFFF); // white divider
         y += 8;
 
         std::string sDesc = pSet->description;
@@ -688,7 +688,7 @@ void Draw(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* pSet,
         //   -> 重复 Redraw 不再叠加半透明底(不变重), 也清掉旧内容残影; 保留半透明观感.
         IWzCanvasPtr pDraw; PcCreateObject<IWzCanvasPtr>(L"Canvas", pDraw, nullptr);
         pDraw->Create(PANEL_W, height);
-        const unsigned int bgColor = 0x70000040; // 装备框底色调亮: 0x70(约44%不透明) 替代原生 0xA0, 更透
+        const unsigned int bgColor = 0x90000040; // 0x90(约56%不透明) 让灰字可读, 介于原生0xA0与之前0x70之间 // 装备框底色调亮: 0x70(约44%不透明) 替代原生 0xA0, 更透
         // ====== pure-rect frame: match MakeLayer(0x8f3141) native draw ======
         const int OX = 0, OY = 0, OW = PANEL_W, OH = height;
         // 0) background fill (whole panel area)

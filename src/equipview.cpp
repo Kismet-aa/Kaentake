@@ -93,8 +93,6 @@ static void SendEquipViewToggle() {
 // 原版 Draw/消息路由从控件树找到，所以/响应来自字段的 parent 成员也无固定位置依赖。
 void EquipView_AddCheckBox(CWnd* pParent) {
     if (!pParent) return;
-    LOG_INFO("[EquipView] AddCheckBox: enter, parent=%p check=%u y=%d init=%d",
-             (void*)pParent, kCheckEquipView, kCheckEquipView_Y, (int)g_bAllowViewEquip);
 
     // 习惯：局部变量标志，用 __try 包住，防止在调用原版函数展开时的 SEH，
     // 写直标签 CREATEPARAM 用游戏 ctor 取默认可点文本，不写的文本。
@@ -106,17 +104,14 @@ void EquipView_AddCheckBox(CWnd* pParent) {
     //   (*(**(v5+4)+32))(v5+4, this, id, 128, y, &cp);   // vtable+32 = CreateCtrl
     // 关键点：必须用游戏 ZAlloc 分配，不能当 C++ new，否则破坏游戏内存/对象体系。
     CCtrlCheckBox* pCheck = (CCtrlCheckBox*)ZAllocEx<ZAllocAnonSelector>::s_Alloc(0x6C);
-    LOG_INFO("[EquipView] step1: ZAlloc CCtrlCheckBox = %p", (void*)pCheck);
     if (!pCheck) { LOG_WARN("[EquipView] ZAlloc failed"); return; }
     // placement new：在已分配内存上调用游戏原版 ctor（0x46A367）
     new (pCheck) CCtrlCheckBox();
-    LOG_INFO("[EquipView] step1b: ctor done");
 
     // CREATEPARAM 用游戏原版 ctor（ctrlwnd.h 里的 0x46A2CF）初始化全部字段。
     // 注意：CREATEPARAM 实际大小 0x30，在 ctrlwnd.h 里由偏移字段和指针，
     // 但 ctor 越写越结构，栈溢出/越界可能性，所以让 ctor 初始化全部。
     CCtrlCheckBox::CREATEPARAM cp;
-    LOG_INFO("[EquipView] step2: CREATEPARAM ready (%p)", (void*)&cp);
     // 原版 OnCreate(0x993a4e v48[1]=0) 表示 sDefaultRaw(+4) 的 ctor 值 -1(0xFFFFFFFF)，
     // 让 CreateCtrl 后续因为 checkbox+0x3C 的 Draw(0x4C1A83) 用该值选背景色
     // -> 复选框背景渲染成半透明色(0xFFFFFFFF)，即原版背景透明，与原版一致。
@@ -132,7 +127,6 @@ void EquipView_AddCheckBox(CWnd* pParent) {
         s_pSub4739BA = GetAddressByPatternQuiet(NULL,
             "55 8B EC 51 51 8B 45 08 56 8B F1 8D 48 08 F7 D8 1B C0 23 C1 8B C8 83 C0 F8 F7 D9 1B C9 23 C8 89 4D FC 8D 4D F8 E8 24 07");
         s_bScanned = true;
-        LOG_INFO("[EquipView] sub_4739BA scan = %p", s_pSub4739BA);
     }
     if (s_pSub4739BA) {
         // 关键：IDA 字节实现 OnCreate @0x993a89，sub_4739BA 是 thiscall，
@@ -150,7 +144,6 @@ void EquipView_AddCheckBox(CWnd* pParent) {
             call s_pSub4739BA
             ; retn 4 清掉了 push 的 pCheck，不用 add esp
         }
-        LOG_INFO("[EquipView] step3: sub_4739BA OK");
     } else {
         LOG_WARN("[EquipView] sub_4739BA not found, skip");
     }
@@ -159,15 +152,11 @@ void EquipView_AddCheckBox(CWnd* pParent) {
     //   eax = [位移+4] = checkbox;  edx = [eax] = vtable;  call [edx+32](checkbox, parent, id, 128, y, &cp)
     // 不是 C++ 虚函数，游戏用 vtable 位移调原版 vtable[8] 取函数指针。
     // CreateCtrl 内部 sub_4DFBFE 把 checkbox 挂到 CUIGameOpt 控件树，draw/消息路由从控件树找到。
-    LOG_INFO("[EquipView] step4: before CreateCtrl, cp=%p", (void*)&cp);
     void** ppVt = *(void***)pCheck;   // checkbox 虚表
     typedef void(__thiscall* fnCreateCtrl)(void* pThis, CWnd* pParent, unsigned int nId, int l, int t, void* pData);
     fnCreateCtrl pCreateCtrl = (fnCreateCtrl)ppVt[8];   // vtable+32 == index 8
     pCreateCtrl(pCheck, pParent, kCheckEquipView, kCheckEquipView_X, kCheckEquipView_Y, &cp);
-    LOG_INFO("[EquipView] step5: after CreateCtrl");
     pCheck->SetChecked(g_bAllowViewEquip ? 1 : 0);
-    LOG_INFO("[EquipView] AddCheckBox: created check %u at y=%d, init=%d",
-             kCheckEquipView, kCheckEquipView_Y, (int)g_bAllowViewEquip);
 }
 
 // 游戏设置窗 OnChildNotify，响应"装备查看"复选框

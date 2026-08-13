@@ -18,105 +18,6 @@
 // RebuildLocalAvatar 定义在 itemeff.cpp，本文件 ApplyAnimeToPlayerAvatar 会调用它
 void RebuildLocalAvatar();
 
-static void BeautyLog(const char* sFormat, ...) {
-    char msg[1024];
-    va_list args;
-    va_start(args, sFormat);
-    _vsnprintf_s(msg, sizeof(msg), _TRUNCATE, sFormat, args);
-    va_end(args);
-
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    char line[1200];
-    _snprintf_s(line, sizeof(line), _TRUNCATE, "[%02d:%02d:%02d.%03d] %s\r\n",
-                st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, msg);
-
-    char path[MAX_PATH];
-    GetModuleFileNameA(nullptr, path, MAX_PATH);
-    char* slash = strrchr(path, '\\');
-    if (slash) {
-        *(slash + 1) = '\0';
-    }
-    strcat_s(path, MAX_PATH, "beauty_debug.txt");
-
-    HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h != INVALID_HANDLE_VALUE) {
-        SetFilePointer(h, 0, nullptr, FILE_END);
-        DWORD written = 0;
-        WriteFile(h, line, static_cast<DWORD>(strlen(line)), &written, nullptr);
-        CloseHandle(h);
-    }
-}
-
-static PVOID g_vehHandle = nullptr;
-static volatile LONG g_crashCount = 0;
-static volatile LONG g_inHandler = 0;
-static LONG CALLBACK BeautyCrashVeh(EXCEPTION_POINTERS* ep) {
-    DWORD code = ep->ExceptionRecord->ExceptionCode;
-    switch (code) {
-    case EXCEPTION_ACCESS_VIOLATION:
-    case EXCEPTION_ILLEGAL_INSTRUCTION:
-    case EXCEPTION_PRIV_INSTRUCTION:
-    case EXCEPTION_STACK_OVERFLOW:
-    case EXCEPTION_INT_DIVIDE_BY_ZERO:
-        break;
-    default:
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-
-    if (InterlockedCompareExchange(&g_inHandler, 1, 0) != 0) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-
-    if (InterlockedIncrement(&g_crashCount) > 8) {
-        InterlockedExchange(&g_inHandler, 0);
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-    void* addr = ep->ExceptionRecord->ExceptionAddress;
-    char modName[MAX_PATH] = "?";
-    uintptr_t off = 0;
-    HMODULE hMod = nullptr;
-    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCSTR>(addr), &hMod) && hMod) {
-        char full[MAX_PATH];
-        if (GetModuleFileNameA(hMod, full, MAX_PATH)) {
-            char* b = strrchr(full, '\\');
-            _snprintf_s(modName, MAX_PATH, _TRUNCATE, "%s", b ? b + 1 : full);
-        }
-        off = reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(hMod);
-    }
-    const char* acc = "";
-    uintptr_t target = 0;
-    if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
-        acc = ep->ExceptionRecord->ExceptionInformation[0] ? "write" : "read";
-        target = ep->ExceptionRecord->ExceptionInformation[1];
-    }
-    BeautyLog("*** CRASH code=0x%08X at %s+0x%X (abs=0x%08X) %s target=0x%08X",
-              static_cast<unsigned>(code), modName, static_cast<unsigned>(off),
-              static_cast<unsigned>(reinterpret_cast<uintptr_t>(addr)), acc, static_cast<unsigned>(target));
-
-    CONTEXT* ctx = ep->ContextRecord;
-    BeautyLog("    Eip=0x%08X Esp=0x%08X Ebp=0x%08X", ctx->Eip, ctx->Esp, ctx->Ebp);
-    uintptr_t dllBase = reinterpret_cast<uintptr_t>(GetModuleHandleA("Kaentake.dll"));
-    const DWORD* sp = reinterpret_cast<const DWORD*>(ctx->Esp);
-    int logged = 0;
-    for (int i = 0; i < 512 && logged < 24; ++i) {
-        uintptr_t v = sp[i];
-        if (v >= 0x00401000 && v < 0x00A92000) {
-            BeautyLog("    stack+0x%-4X MapleStory.exe+0x%X", i * 4, static_cast<unsigned>(v - 0x00400000));
-            ++logged;
-        } else if (dllBase && v >= dllBase && v < dllBase + 0x100000) {
-            BeautyLog("    stack+0x%-4X Kaentake.dll+0x%X", i * 4, static_cast<unsigned>(v - dllBase));
-            ++logged;
-        }
-    }
-    BeautyLog("    (end of stack scan, %d frames)", logged);
-
-    InterlockedExchange(&g_inHandler, 0);
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-
 static constexpr int32_t kBeautyShopItemID = 5920000;
 static constexpr int     kOpcode_SaveBeauty = 0x174;
 
@@ -183,11 +84,6 @@ int g_nCurrentAnimeCapOverlay = 0;
 // animeId=0 表示移除覆盖。
 static void ApplyAnimeToPlayerAvatar(int animeId) {
     g_nCurrentAnimeCapOverlay = animeId;
-    if (animeId == 0) {
-        BeautyLog("ApplyAnime: animeId=0, overlay removed");
-    } else {
-        BeautyLog("ApplyAnime: animeId=%d BEGIN", animeId);
-    }
     // 触发本地 Avatar 重建（内部已做空指针与异常保护）
     RebuildLocalAvatar();
 }
@@ -256,8 +152,6 @@ static void InitLabelFont() {
         PcCreateObject<IWzFontPtr>(L"GDIFont", g_pLabelFont, nullptr);
         if (g_pLabelFont) {
             g_pLabelFont->Create(Ztl_bstr_t(L"Dotum"), 12, 0xFF000000, Ztl_variant_t());
-            BeautyLog("DrawFittedName: GDIFont created, color=%08X",
-                      static_cast<IWzFont*>(g_pLabelFont)->Getcolor());
             return;
         }
     } catch (...) {}
@@ -270,7 +164,6 @@ static void InitLabelFont() {
             int c = static_cast<IWzFont*>(p)->Getcolor();
             if ((c & 0xFFFFFF) == 0x000000) {
                 g_pLabelFont = p;
-                BeautyLog("DrawFittedName: fallback black basic font idx=%d", i);
                 return;
             }
         } catch (...) {}
@@ -280,13 +173,10 @@ static void InitLabelFont() {
         try {
             get_basic_font(std::addressof(g_pLabelFont), i);
             if (g_pLabelFont) {
-                BeautyLog("DrawFittedName: fallback basic font idx=%d color=%08X", i,
-                          static_cast<IWzFont*>(g_pLabelFont)->Getcolor());
                 return;
             }
         } catch (...) {}
     }
-    BeautyLog("DrawFittedName: FAILED to create any font");
 }
 
 static void DrawFittedName(IWzCanvasPtr pCanvas, const wchar_t* text,
@@ -584,7 +474,6 @@ CBeautyShop::CBeautyShop(int nPOS, int nID)
     // WZ 中没有第 4 个标签资源时，用头发标签作为 fallback，并覆写文字区分
     if (!m_pTabAnimeN) { m_pTabAnimeN = m_pTabHairN; }
     if (!m_pTabAnimeS) { m_pTabAnimeS = m_pTabHairS; }
-    BeautyLog("Anime tab sprites: N=%p S=%p (fallback hair=%p)", static_cast<IWzCanvas*>(m_pTabAnimeN), static_cast<IWzCanvas*>(m_pTabAnimeS), static_cast<IWzCanvas*>(m_pTabHairN));
 
     m_pDisableSlot = LoadSprite(L"UI/UIWindow.img/beautyRoom/Slot/disableSlot");  // 锁定槽位遮罩
 
@@ -741,24 +630,11 @@ CBeautyShop::CBeautyShop(int nPOS, int nID)
     InitSlots(m_skinSlots, pEnableSM);
     InitSlots(m_animeSlots, pEnableSM);
 
-    // 诊断：打印所有精灵加载状态
-    BeautyLog("Constructor sprites: bg=%p bg2=%p disableSlot=%p",
-              static_cast<IWzCanvas*>(m_pBgCanvas), static_cast<IWzCanvas*>(m_pBgCanvas2),
-              static_cast<IWzCanvas*>(m_pDisableSlot));
-    BeautyLog("  tabs: hairN=%p hairS=%p faceN=%p faceS=%p skinN=%p skinS=%p animeN=%p animeS=%p",
-              static_cast<IWzCanvas*>(m_pTabHairN), static_cast<IWzCanvas*>(m_pTabHairS),
-              static_cast<IWzCanvas*>(m_pTabFaceN), static_cast<IWzCanvas*>(m_pTabFaceS),
-              static_cast<IWzCanvas*>(m_pTabSkinN), static_cast<IWzCanvas*>(m_pTabSkinS),
-              static_cast<IWzCanvas*>(m_pTabAnimeN), static_cast<IWzCanvas*>(m_pTabAnimeS));
-    BeautyLog("  close: N=%p M=%p P=%p",
-              static_cast<IWzCanvas*>(m_pBtCloseN), static_cast<IWzCanvas*>(m_pBtCloseM),
-              static_cast<IWzCanvas*>(m_pBtCloseP));
 
     COutPacket oPacket(kOpcode_SaveBeauty);
     oPacket.Encode1(kAction_Request);
     SendBeautyPacket(oPacket);
 
-    BeautyLog("Anime tab ready: g_nAnimeSkinCount=%d", g_nAnimeSkinCount);
 }
 CBeautyShop::~CBeautyShop() {
     ReleaseAvatars();
@@ -1009,7 +885,6 @@ void CBeautyShop::BuildSlotAvatar(int i, void* charData) {
 
         m_pSlotAvatar[i] = pAvatar;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        BeautyLog("BuildSlotAvatar(%d) faulted", i);
         m_pSlotAvatar[i] = nullptr;
     }
 }
@@ -1410,13 +1285,10 @@ static void OpenBeautyShop() {
     if (CBeautyShop::ms_pInstance) {
         return;
     }
-    BeautyLog("OpenBeautyShop: creating window");
     new CBeautyShop(0, kBeautyShopItemID);
-    BeautyLog("OpenBeautyShop: window created");
 }
 
 static void SendUnlockSlot(int nPOS) {
-    BeautyLog("SendUnlockSlot pos=%d", nPOS);
     COutPacket oPacket(kOpcode_SaveBeauty);
     oPacket.Encode1(kAction_Unlock);
     oPacket.Encode2(static_cast<unsigned short>(nPOS));
@@ -1458,17 +1330,11 @@ int32_t __cdecl get_consume_cash_item_type_beauty_hook(int32_t nItemID) {
 
 namespace beauty {
     void HandleResponse(CInPacket* pPacket) {
-        static volatile LONG s_first = 0;
-        if (InterlockedCompareExchange(&s_first, 1, 0) == 0) {
-            BeautyLog("ProcessPacket beauty hook active (first inbound packet)");
-        }
         size_t entryOff = pPacket->GetOffset();
-        BeautyLog("HandleResponse entryOff=%d totalLen=%d", (int)entryOff, (int)(*reinterpret_cast<unsigned short*>(reinterpret_cast<unsigned char*>(pPacket) + 0xC)));
         pPacket->SetOffset(entryOff + 2);
         BeautyPacketReader r(pPacket);
         if (r.CanRead(1)) {
             unsigned char respType = r.Decode1();
-            BeautyLog("recv 0x174 respType=%d", (int)respType);
             if (respType == kResp_Open) {
                 OpenBeautyShop();
             } else if (respType == kResp_Data) {
@@ -1481,22 +1347,16 @@ namespace beauty {
                 if (r.CanRead(4)) {
                     int overlay = r.Decode4();
                     ApplyAnimeToPlayerAvatar(overlay);
-                    BeautyLog("kResp_AnimeLogin: apply overlay=%d", overlay);
                 }
             }
-        } else {
-            BeautyLog("HandleResponse: cannot read respType!");
         }
     }
 }
 
 void AttachBeautyShopMod() {
-    g_vehHandle = AddVectoredExceptionHandler(1, BeautyCrashVeh);
-    BeautyLog("=== AttachBeautyShopMod: logger installed, attaching hooks ===");
     ATTACH_HOOK(CWvsContext_SendConsumeCashItemUseRequest, CWvsContext_SendConsumeCashItemUseRequest_beauty_hook);
     ATTACH_HOOK(CWvsContext_SendEtcCashItemUseRequest, CWvsContext_SendEtcCashItemUseRequest_beauty_hook);
     ATTACH_HOOK(get_consume_cash_item_type, get_consume_cash_item_type_beauty_hook);
-    BeautyLog("=== AttachBeautyShopMod: hooks attached ===");
 }
 
 

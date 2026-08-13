@@ -153,11 +153,6 @@ void CUIToolTip::SetToolTip_Equip_Basic_hook(GW_ItemSlotEquip* pe) {
             return;
         }
         int nItemID = pe->nItemID;
-        // 限制日志刷屏（前 30 次），避免掩盖崩溃前真实日志
-        if (g_nToolTipEquipCallCount <= 30) {
-            LOG_INFO("SetToolTip_Equip_Basic #%d: pe=0x%08X nItemID=0x%X", g_nToolTipEquipCallCount,
-                static_cast<unsigned>(reinterpret_cast<uintptr_t>(pe)), nItemID);
-        }
     } __except (LogToolTipEquipCrash(GetExceptionInformation())) {
         return;  // 吐异常，防产生悬垂崩溃
     }
