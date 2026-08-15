@@ -44,7 +44,6 @@
 
 #pragma warning(disable: 4819)
 #include "pch.h"
-#include "anime_skins.h"
 #include "beautyshop_bridge.h"
 extern int g_nCurrentAnimeCapOverlay;
 #include "hook.h"
@@ -57,9 +56,11 @@ extern int g_nCurrentAnimeCapOverlay;
 #include "wvs/util.h"
 #include "wvs/wnd.h"
 #include "wvs/wndman.h"
+#include "wvs/tooltip.h"
 #include "ztl/ztl.h"
 
 #include <windows.h>
+#include <imm.h>   // IME composition state for CJK search input
 #include <atomic>
 #include <cstdio>
 #include <cwchar>
@@ -71,6 +72,32 @@ extern int g_nCurrentAnimeCapOverlay;
 #include <vector>
 
 namespace CashShopWnd {
+
+// =====================================================
+// TOOLTIP CORE (CUICashShop 直接继承 CWnd，无 CUIWnd 的 m_uiToolTip 成员，故用全局实例)
+// =====================================================
+alignas(8) static unsigned char g_ttBuf[0x600];
+static bool g_ttInit = false;
+
+inline CUIToolTip* GetTooltip() {
+    return reinterpret_cast<CUIToolTip*>(g_ttBuf);
+}
+
+void EnsureTooltip() {
+    if (g_ttInit) return;
+    reinterpret_cast<void(__thiscall*)(void*)>(0x008E49B5)(g_ttBuf);
+    g_ttInit = true;
+}
+
+// 由 itemId 构造真实 GW_ItemSlotEquip（TSecType 由游戏正确初始化，见 userinfodetail.cpp）
+// 返回 ZRef 缓冲 [8]，对象指针在 +4。绝不可手工填 nItemID（TSecType 含堆指针+反篡改）。
+static auto CashShop_GetItemSlot = reinterpret_cast<void* (__thiscall*)(void*, void*, int)>(0x005D5D95);
+
+// tooltip 实际显示链路（参照 userinfodetail.cpp）：SetToolTip_Equip_Basic 只填充内容，
+// 必须再调 _CUIToolTip_Show(0x008F5B20) 才能渲染出来。
+static auto CashShop_ItemToolTipParam_ctor = reinterpret_cast<void(__thiscall*)(void*)>(0x00483EED);
+static auto CashShop_CUIToolTip_Show = reinterpret_cast<void(__thiscall*)(
+    void*, int, int, void*, void*, int, int, int, unsigned int)>(0x008F5B20);
 
 // =====================================================
 // PROTOCOL
@@ -96,7 +123,7 @@ constexpr unsigned char kResp_AnimeOwned  = 7;   // + count, count * (int id)
 // reading past the end.
 const char* const kBuyMsg[] = {
     "购买成功。",
-    "NX 不足。",
+    "点券不足。",
     "未知道具。",
     "背包已满。",
     "该道具暂不出售。",
@@ -554,6 +581,10 @@ const TabDef kTabs[] = {
 constexpr int kTabCount = static_cast<int>(_countof(kTabs));
 constexpr int kTabAnime  = 5;   // kTabs 下标：动漫皮肤子页
 constexpr int kTabBeauty = 6;   // kTabs 下标：美发沙龙子页
+// 动漫皮肤目录的服务端 bucket：后台 cashshop_window_anime 表 →
+// CashShopWindowCatalog ANIME_TAB/ANIME_CAT。客户端动漫 tab 从这里读目录。
+constexpr int kAnimeTab = 99;   // CashShopWindowCatalog.ANIME_TAB
+constexpr int kAnimeCat = 0;    // CashShopWindowCatalog.ANIME_CAT
 
 // =====================================================
 // LAYOUT
@@ -1615,6 +1646,24 @@ static std::string ResolveItemName(int itemId) {
         } catch (...) {}
     }
 
+    // ETC items (ores / gems / etc): String/Etc.img/Etc/<itemId>/name
+    //   (v83 拆分结构，名称挂在 Etc.img/Etc/<id>/name；4300020 等母矿/道具走这里)
+    if (out[0] == '#') {
+        try {
+            IWzPropertyPtr etcRoot = get_rm()->GetObjectA(L"String/Etc.img").GetUnknown();
+            if (etcRoot) {
+                IWzPropertyPtr etcCat = etcRoot->item[L"Etc"].GetUnknown();
+                if (etcCat) {
+                    IWzPropertyPtr itemNode = etcCat->item[id.c_str()].GetUnknown();
+                    if (itemNode) {
+                        Ztl_variant_t vName = itemNode->item[L"name"];
+                        if (vName.vt == VT_BSTR) out = (const char*)_bstr_t(vName);
+                    }
+                }
+            }
+        } catch (...) {}
+    }
+
     // 兜底：部分道具名直接挂在 String/Eqp.img/<id>/name（非分类子节点）。
     if (out[0] == '#') {
         try {
@@ -1634,6 +1683,9 @@ static std::string ResolveItemName(int itemId) {
 
 
 
+// 给状态消息用的：itemId -> 名称，优先 WZ 解析
+static std::string RealNameFor(int itemId) { return ResolveItemName(itemId); }
+
 // display name: if the server sent a pure number (itemId), override with the WZ real name.
 
 static std::string RealName(const Entry& e) {
@@ -1650,17 +1702,6 @@ static std::string RealName(const Entry& e) {
 
 
 
-// whether the itemId is an anime skin (so a successful purchase registers it as owned).
-
-static bool IsAnimeSkin(int id) {
-
-    for (int i = 0; i < g_nAnimeSkinCount; ++i)
-
-        if (g_anAnimeSkins[i].id == id) return true;
-
-    return false;
-
-}
 
 class CUICashShop : public CWnd {
 public:
@@ -1719,6 +1760,8 @@ public:
     DWORD m_tLastStep;
     int   m_nLastMA;                               // last packed move action pushed
     int   m_nLastCode;                             // last +0x4EC override pushed
+    int   m_nLastAvX;                              // last integer feet position sent to the avatar,
+    int   m_nLastAvY;                              // so a standing avatar skips the COM RelMove
     // An expression waiting to be struck. It CANNOT be fired where it is requested:
     // selecting an item raises m_bAvatarDirty, and the next Update rebuilds the avatar
     // from scratch at emotion 0, so anything set beforehand is destroyed before it draws.
@@ -1805,7 +1848,9 @@ public:
         // The search box gets first refusal while it has focus. It only claims characters,
         // Backspace, Enter and Escape -- the arrows fall through, so the preview stays
         // drivable with the box open, which is how the Maker window behaves too.
-        if (!bUp && m_bSearchActive && HandleSearchKey(wParam)) return;
+        // 搜框激活时：所有按键只交给 HandleSearchKey 消化，不放走 switch/FuncKey/Space/Ctrl/全局转发
+        // （避免 numpad 数字键同时触发 NPC 对话框等全局 UI）
+        if (m_bSearchActive) { if (!bUp) HandleSearchKey(wParam); return; }
 
         // WM_KEYDOWN's lParam carries the PS/2 scan code in bits 16..23, which is exactly
         // how CFuncKeyMappedMan is indexed -- so honouring the player's own bindings costs
@@ -1922,6 +1967,21 @@ public:
             }
             return true;
         }
+        // IME composition: while the IME is composing (pinyin etc.) the keystrokes are
+        // raw letters and must NOT be appended to the box -- the composed character
+        // arrives later via AppendSearchChar (WM_IME_CHAR). So when composition is in
+        // progress every keystroke is swallowed here (control keys were handled above).
+        {
+            HWND hWnd = GetFocus();
+            HIMC hImc = hWnd ? ImmGetContext(hWnd) : nullptr;
+            if (hImc) {
+                const DWORD clen = ImmGetCompositionStringW(hImc, GCS_COMPSTR, nullptr, 0);
+                ImmReleaseContext(hWnd, hImc);
+                if (clen > 0) {
+                    return true;   // composing: swallow, let IME + WM_IME_CHAR do the work
+                }
+            }
+        }
         char ch = 0;
         BYTE ks[256];
         if (GetKeyboardState(ks)) {
@@ -1937,6 +1997,52 @@ public:
         m_szSearch[m_nSearchLen] = 0;
         SearchChanged();
         return true;
+    }
+
+    // CJK input: appends ONE character to m_szSearch (UTF-8 bytes).
+    //   - WM_IME_CHAR wParam: the FULL 16-bit GBK code unit is in the low 16 bits
+    //     (lead byte in low 8, trail byte in high 8), so it converts directly.
+    //   - WM_CHAR wParam: on an ANSI window each GBK byte arrives in its own
+    //     message, so a lead byte is buffered until its trail byte shows up.
+    // UTF-8 bytes are appended so the search term matches against the same UTF-8
+    // strings that RealName()/catalogue names are stored as.
+    unsigned char m_cPendingLead;
+    void AppendSearchChar(unsigned int wParam, bool bImeChar) {
+        unsigned int cp = wParam & 0xFFFF;
+        char utf8[8];
+        int nUtf = 0;
+        if (bImeChar && (cp & 0xFF00) != 0) {
+            // WM_IME_CHAR with a two-byte GBK code: convert directly.
+            wchar_t wc[2] = {0};
+            if (MultiByteToWideChar(936, 0, (const char*)&cp, 2, wc, 1) == 1) {
+                nUtf = WideCharToMultiByte(CP_UTF8, 0, wc, 1, utf8, (int)sizeof(utf8), nullptr, nullptr);
+            }
+        } else if (cp >= 0x80) {
+            // Single-byte WM_CHAR path (ANSI window). A lead byte needs its trail.
+            if (m_cPendingLead) {
+                unsigned int code = (unsigned int)m_cPendingLead | (cp << 8);
+                m_cPendingLead = 0;
+                wchar_t wc[2] = {0};
+                if (MultiByteToWideChar(936, 0, (const char*)&code, 2, wc, 1) == 1) {
+                    nUtf = WideCharToMultiByte(CP_UTF8, 0, wc, 1, utf8, (int)sizeof(utf8), nullptr, nullptr);
+                }
+            } else if (cp >= 0x81 && cp <= 0xFE) {
+                m_cPendingLead = (unsigned char)cp;
+                return;
+            } else {
+                return;   // trail byte alone / control
+            }
+        } else if (cp >= 0x20) {
+            utf8[0] = (char)cp;
+            nUtf = 1;
+        } else {
+            return;
+        }
+        if (nUtf <= 0) return;
+        if (m_nSearchLen + nUtf > kSearchMax) return;
+        for (int i = 0; i < nUtf; ++i) m_szSearch[m_nSearchLen++] = utf8[i];
+        m_szSearch[m_nSearchLen] = 0;
+        SearchChanged();
     }
 
     void StartJump() {
@@ -1958,6 +2064,7 @@ public:
     }
     void ApplyPose(const Pose& p);
     void StepPlayground(DWORD tNow);
+    void SyncAvatarPos();
 
     static IWzCanvasPtr LoadSprite(const wchar_t* p) {
         IWzCanvasPtr c;
@@ -2018,20 +2125,15 @@ public:
     // pointer a draw or a click was still holding after it dropped the lock.
     void CollectLocked(std::vector<Entry>& out) const {
         out.clear();
-        // 动漫皮肤子页：把本地动漫皮肤表当成商品条目注入标准网格（复用渲染/滚动/选择逻辑）。
+        // 动漫皮肤子页：目录完全由后台 cashshop_window_anime 驱动 —— 从服务端
+        // tab=99/cat=0 的 bucket 读（名字走本地 WZ，已拥有用 g_ownedAnimeSkins）。
         if (m_nTab == kTabAnime) {
-            for (int i = 0; i < g_nAnimeSkinCount; ++i) {
-                const AnimeSkinEntry& a = g_anAnimeSkins[i];
-                Entry e;
-                e.itemId    = a.id;
-                e.name      = ResolveItemName(a.id);   // 动漫皮肤名字也走本地 WZ eqp.img 解析（按 itemId）
-                e.price     = 0;
-                e.count     = 1;
-                e.gender    = 0;
-                e.priceType = 0;
-                e.payItem   = 0;
-                e.payQty    = 0;
-                e.owned     = (g_ownedAnimeSkins.count(a.id) > 0);
+            auto it = g_buckets.find(BucketKey(kAnimeTab, kAnimeCat));
+            if (it == g_buckets.end()) return;         // 目录未到达 -> 空（显示 Loading）
+            for (const Entry& src : it->second) {
+                Entry e = src;
+                e.name  = ResolveItemName(e.itemId);   // 服务端只下发 id/排序/上下架，名字按 itemId 走本地 WZ
+                e.owned = (g_ownedAnimeSkins.count(e.itemId) > 0);
                 out.push_back(e);
             }
             return;
@@ -2071,24 +2173,30 @@ public:
         return (it == g_counts.end()) ? 0 : it->second;
     }
     bool CurrentCategoryLoaded() const {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        if (m_nTab == kTabAnime) return g_loaded.count(BucketKey(kAnimeTab, kAnimeCat)) != 0;
         if (m_nCat < 0 || m_nCat >= kCatCount) return true;
         const CatDef& c = kCats[m_nCat];
-        std::lock_guard<std::mutex> lk(g_mtx);
         return g_loaded.count(BucketKey(c.tab, c.sub)) != 0;
     }
     // Request the current category if it has not been asked for yet. Idempotent: g_pending
     // stops a second request going out while the first is still in flight, which matters
     // because clicking down a category list fires one of these per click.
     void EnsureCategoryRequested() {
-        if (m_nCat < 0 || m_nCat >= kCatCount) return;
-        const CatDef& c = kCats[m_nCat];
-        const int key = BucketKey(c.tab, c.sub);
+        int tab, cat;
+        if (m_nTab == kTabAnime) {
+            tab = kAnimeTab; cat = kAnimeCat;
+        } else {
+            if (m_nCat < 0 || m_nCat >= kCatCount) return;
+            tab = kCats[m_nCat].tab; cat = kCats[m_nCat].sub;
+        }
+        const int key = BucketKey(tab, cat);
         {
             std::lock_guard<std::mutex> lk(g_mtx);
             if (g_loaded.count(key) || g_pending.count(key)) return;
             g_pending.insert(key);
         }
-        SendRequestCategory(c.tab, c.sub);
+        SendRequestCategory(tab, cat);
     }
     int VisibleCount() const {
         std::lock_guard<std::mutex> lk(g_mtx);
@@ -2233,17 +2341,43 @@ public:
         while (*s && TextW(fi, s) > maxW) s[strlen(s) - 1] = 0;
     }
 
-    // Centres a 32px icon in a box of any size. Guarded per call: DrawItemIconForSlot
-    // (0x005D6458) reaches GetEquipItem (0x005CA785) and raises _com_error E_FAIL for an
-    // id whose icon node is missing. Unguarded that unwinds out of Draw and abandons every
-    // later step, so one bad icon would blank the rest of the window
-    void IconInBox(IWzCanvasPtr c, int itemId, int boxX, int boxY, int size) {
-        auto* pII = CItemInfo::GetInstance();
-        if (!pII || !c) return;
-        const int off = (size - 32) / 2;
+    // Centres a 32px icon in a box of any size. The icon canvas is CACHED by itemId:
+    // reading it out of the WZ every frame (DrawItemIconForSlot -> GetEquipItem, 24 grid
+    // cells + cart wells) was the window's biggest per-frame cost and showed up as
+    // visible frame drops. The first miss loads + caches; null is cached too so a
+    // missing-icon id costs one lookup, not one lookup per frame. Icon PNGs are blitted
+    // with CA_REMOVEALPHA so transparent corners do not turn black.
+    static std::map<int, IWzCanvasPtr> s_iconCache;
+    static IWzCanvasPtr IconCanvasFor(int itemId) {
+        auto it = s_iconCache.find(itemId);
+        if (it != s_iconCache.end()) return it->second;
+        IWzCanvasPtr icon;
         try {
-            pII->DrawItemIconForSlot(c, itemId, boxX + off + 1, boxY + off + kIconBaseline,
-                                     0, 0, 0, 0, 0, 0);
+            auto* pII = CItemInfo::GetInstance();
+            IWzPropertyPtr info = pII ? pII->GetItemInfo(itemId) : IWzPropertyPtr();
+            if (info) {
+                IUnknownPtr unk = info->item[L"icon"].GetUnknown();
+                if (unk) {
+                    IWzCanvas* pC = nullptr;
+                    if (SUCCEEDED(unk.QueryInterface(__uuidof(IWzCanvas), (void**)&pC)) && pC) {
+                        icon = pC;
+                    }
+                }
+            }
+        } catch (...) {
+            LOG_INFO("cashshopwnd: icon load threw for item %d", itemId);
+        }
+        s_iconCache[itemId] = icon;   // cache misses too
+        return icon;
+    }
+    void IconInBox(IWzCanvasPtr c, int itemId, int boxX, int boxY, int size) {
+        if (!c) return;
+        const int off = (size - 32) / 2;
+        IWzCanvasPtr icon = IconCanvasFor(itemId);
+        if (!icon) return;
+        try {
+            c->CopyEx(boxX + off + 1, boxY + off + 1, icon,
+                      CANVAS_ALPHATYPE::CA_REMOVEALPHA, 0, 0, 0, 0, 0, 0, Ztl_variant_t());
         } catch (...) {
             LOG_INFO("cashshopwnd: icon draw threw for item %d", itemId);
         }
@@ -2267,6 +2401,9 @@ public:
     void ThumbRect(RECT& out, int total) const;
     void DragThumbTo(int localY);
 };
+
+// Out-of-class definition for the static icon cache (ODR; link target).
+std::map<int, IWzCanvasPtr> CUICashShop::s_iconCache;
 
 // ---------------------------------------------------------------------------
 // A FLAT #CCCCCC strip closed by the 3px red rule -- the exact anatomy of the only column
@@ -2352,6 +2489,11 @@ void CUICashShop::DrawVanillaButton(IWzCanvasPtr c, int x, int y, int w, const c
     // fallback above and for callers to stay self-documenting at the call site.
     BlitA(c, src, x, y);
     (void)w;
+    // 中文按钮：贴图是英文(BUY/BUY CART)时，叠上中文 label。
+    // 仅在 label 以 '\xB4'（GBK 中文首字节 >= 0x80）开头时叠加，避免英文重复描。
+    if (label && *label && (unsigned char)label[0] >= 0x80) {
+        StrCenter(c, kF_Text, x + w / 2, y + (12 - 12) / 2, label);
+    }
 }
 
 void CUICashShop::LoadSprites() {
@@ -2458,6 +2600,7 @@ CUICashShop::CUICashShop(int nLeft, int nTop)
       m_velX(0.0f), m_velY(0.0f), m_bAirborne(false), m_bFacingLeft(true), m_bOnLadder(false),
       m_bAttackReq(false), m_tLastStep(GetTickCount()),
       m_nLastMA(-1), m_nLastCode(kNoActionCode), m_nPendingEmotion(kNoEmotion),
+      m_nLastAvX(0x7FFFFFFF), m_nLastAvY(0x7FFFFFFF),
       m_nSearchLen(0), m_bSearchActive(false),
       m_nPrevBg(s_nPrevBg), m_pEffectLayer(nullptr), m_nEffectItem(0),
       m_nEffectMA(-1), m_nEffectCode(kNoActionCode) {
@@ -2465,6 +2608,7 @@ CUICashShop::CUICashShop(int nLeft, int nTop)
     for (auto& e : m_cart) { e.itemId = 0; e.price = 0; }
     for (auto& s : m_sentIds) s = 0;
     m_szSearch[0] = 0;
+    m_cPendingLead = 0;
     ms_pInstance = this;
 
     VerifySwingCode();
@@ -2521,6 +2665,19 @@ void CUICashShop::SelectItem(int itemId) {
     if (emo != kNoEmotion) m_nPendingEmotion = emo;
     play_ui_sound(L"BtMouseClick");
     InvalidateRect(nullptr);
+}
+
+// Only reposition the avatar when its integer feet position changed. Standing
+// idle, the old code ran a COM RelMove (two temp VARIANTs plus the call) every
+// frame for no visual change; this also keeps the position vector from being
+// re-stamped while the avatar's own animation step moves it internally.
+void CUICashShop::SyncAvatarPos() {
+    const int x = static_cast<int>(m_avX);
+    const int y = static_cast<int>(m_avY);
+    if (x == m_nLastAvX && y == m_nLastAvY) return;
+    m_nLastAvX = x;
+    m_nLastAvY = y;
+    MoveAvatar(m_pAvatar, x, y);
 }
 
 // One frame of the playground. Runs whether or not the window has focus: without
@@ -2582,7 +2739,7 @@ void CUICashShop::StepPlayground(DWORD tNow) {
             // field, and it keeps the back view steady while you look at it.
             ApplyPose(kPoseLadder);
             m_bAttackReq = false;
-            MoveAvatar(m_pAvatar, static_cast<int>(m_avX), static_cast<int>(m_avY));
+            SyncAvatarPos();
             return;
         }
     }
@@ -2652,7 +2809,7 @@ void CUICashShop::StepPlayground(DWORD tNow) {
     // Consumed either way: an attack pressed mid-jump is dropped rather than queued, the
     // same as the field, where the jump owns the avatar until it lands.
     m_bAttackReq = false;
-    MoveAvatar(m_pAvatar, static_cast<int>(m_avX), static_cast<int>(m_avY));
+    SyncAvatarPos();
 }
 
 // The look the preview should be wearing: every cart item in add order, then the
@@ -2766,6 +2923,10 @@ void CUICashShop::RebuildAvatar() {
 
     void* charData = SehCharacterData();
     if (!charData) return;
+    // IMPORTANT: the avatar MUST be drawn on the window's own layer (m_pLayer).
+    // A bare independent layer breaks the engine's composite contract: the avatar
+    // shifts its canvas every frame, which locks up the main thread and freezes the
+    // whole game as soon as the shop opens (regression, 2026-08-15). Keep it here.
     IWzGr2DLayer* pLayer = m_pLayer.GetInterfacePtr();
     if (!pLayer) return;
 
@@ -2827,18 +2988,24 @@ void CUICashShop::Update() {
         m_nPendingEmotion = kNoEmotion;
     }
 
-    StepPlayground(GetTickCount());
+    // While the window is being dragged, only the layer repositions: freeze the
+    // preview avatar and its effect so a drag costs nothing but the move itself.
+    // The animation resumes on the first frame after the drag ends (m_bDragging is
+    // cleared in the title-bar block below).
+    if (!m_bDragging) {
+        StepPlayground(GetTickCount());
 
-    SehUpdateAvatar(m_pAvatar);
+        SehUpdateAvatar(m_pAvatar);
 
-    // Resync the override edge-guard from the object. CAvatar::Update clears +0x4EC itself
-    // when the swing ends, so a remembered copy would go stale and ApplyPose would stop
-    // pushing poses.
-    m_nLastCode = SehReadActionCode(m_pAvatar);
+        // Resync the override edge-guard from the object. CAvatar::Update clears +0x4EC itself
+        // when the swing ends, so a remembered copy would go stale and ApplyPose would stop
+        // pushing poses.
+        m_nLastCode = SehReadActionCode(m_pAvatar);
 
-    // After the pose is settled and the override resynced, so a per-action effect is built
-    // for the pose actually on screen.
-    RefreshEffect();
+        // After the pose is settled and the override resynced, so a per-action effect is built
+        // for the pose actually on screen.
+        RefreshEffect();
+    }
 
     // The scrollbar thumb, for the same reason as the title-bar drag below: a fast drag
     // takes the cursor outside the window and OnMouseMove simply stops arriving.
@@ -2869,7 +3036,13 @@ void CUICashShop::Update() {
             }
         }
     }
-    InvalidateRect(nullptr);
+    // Native windows repaint ONLY what they are asked to, never every frame; the
+    // avatar is redrawn inside the window's own layer, so a standing window costs
+    // nothing.
+    // Every interactive change (hover, selection, scroll, data reply) already raised
+    // InvalidateRect at its own call site; only the scrollbar drag tracks the cursor
+    // here and still needs a per-frame repaint.
+    if (m_bSbDrag) InvalidateRect(nullptr);
 }
 
 void CUICashShop::OnDestroy() {
@@ -3046,11 +3219,11 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
             // ambiguously between the icon above it and the icon below.
             // The cell face, its separators and the icon well are all painted into the plate.
             // Only the two states that CHANGE are drawn: the selection, and the hover frame.
+            // 选中/hover 仅描边，不填充（避免覆盖图标）
             if (sel) {
-                Fill(c, x, y, kCellW - 1, kCellH - 1, kColSelBg);
                 Border(c, x, y, kCellW - 1, kCellH - 1, kColLine);
             } else if (has && m_nHoverCell == cell) {
-                Border(c, x, y, kCellW - 1, kCellH - 1, kColLine);
+                Border(c, x, y, kCellW - 1, kCellH - 1, kColFrame);
             }
 
             // The icon well is the stock inventory cell, drawn on EVERY slot whether it
@@ -3116,47 +3289,28 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
                 StrCenter(c, fi, cx, by + kCellBox + 17, l2);
             }
 
-            // 动漫皮肤为"应用"而非"购买"，不显示价格。
-            if (m_nTab != kTabAnime) {
+            // 动漫皮肤为"应用"而非"购买"，价格行显示所需道具名称+数量（如"石榴石母矿 x1"）。
+            if (m_nTab == kTabAnime) {
+                if (e.payItem) {
+                    char pr[56];
+                    std::string payName = ResolveItemName(e.payItem);
+                    if (e.payQty > 1) _snprintf(pr, sizeof(pr), "%s x%d", payName.c_str(), e.payQty);
+                    else              _snprintf(pr, sizeof(pr), "%s", payName.c_str());
+                    pr[sizeof(pr) - 1] = 0;
+                    StrCenter(c, sel ? kF_Sel : kF_Price, cx, by + kCellBox + 31, pr);
+                }
+            } else {
                 char pr[40];
                 if (e.priceType == 1)       _snprintf(pr, sizeof(pr), "%d 点券", e.price);
-                else if (e.priceType == 2)  _snprintf(pr, sizeof(pr), "%d NX + %d*%d", e.price, e.payQty, e.payItem);
-                else                        _snprintf(pr, sizeof(pr), "%d NX", e.price);
+                else if (e.priceType == 2)  _snprintf(pr, sizeof(pr), "%d 点券 + %d*%d", e.price, e.payQty, e.payItem);
+                else                        _snprintf(pr, sizeof(pr), "%d 点券", e.price);
                 pr[sizeof(pr) - 1] = 0;
                 StrCenter(c, sel ? kF_Sel : kF_Price, cx, by + kCellBox + 31, pr);
             }
         }
     }
-    // hover tooltip: name + price near the hovered cell
-    if (m_nHoverCell >= 0) {
-        const int hidx = first + m_nHoverCell;
-        if (hidx >= 0 && hidx < static_cast<int>(vis.size())) {
-            const Entry& e = vis[hidx];
-            const int hr = m_nHoverCell / kCols;
-            const int hcol = m_nHoverCell % kCols;
-            const int hx = kCellX0 + hcol * kCellW;
-            const int hy = kCellY0 + hr * kCellH;
-            std::string nm = RealName(e);
-            char pr[48];
-            if (e.priceType == 1)       _snprintf(pr, sizeof(pr), "%d 点券", e.price);
-            else if (e.priceType == 2)  _snprintf(pr, sizeof(pr), "%d NX + %d*%d", e.price, e.payQty, e.payItem);
-            else                        _snprintf(pr, sizeof(pr), "%d NX", e.price);
-            pr[sizeof(pr) - 1] = 0;
-            int bw = 60;
-            int w = TextW(kF_Sel, nm.c_str()) + 12; if (w > bw) bw = w;
-            w = TextW(kF_Price, pr) + 12;           if (w > bw) bw = w;
-            int bh = 38;
-            int bx = hx + (kCellW - bw) / 2;
-            int by = hy + kCellH + 2;
-            if (by + bh > kPaneBottom) by = hy - bh - 2;
-            if (bx < kGridX) bx = kGridX;
-            if (bx + bw > kGridX + kGridW) bx = kGridX + kGridW - bw;
-            Fill(c, bx, by, bw, bh, 0xFF0A0A0A);
-            Border(c, bx, by, bw, bh, 0xFF909090);
-            Str(c, kF_Sel, bx + 6, by + 6, nm.c_str());
-            Str(c, kF_Price, bx + 6, by + 22, pr);
-        }
-    }
+    // 悬停说明统一由 OnMouseMove 交给原生 CUIToolTip（现金道具 = SetToolTip_Equip_Basic
+    // 原生装备说明；动漫皮肤 = ClearToolTip 无任何显示）。这里不再画自绘黑框。
 
     if (vis.empty()) {
         StrCenter(c, kF_Dim, kGridX + kGridW / 2, kPaneTop + paneH / 2 - 6,
@@ -3276,7 +3430,7 @@ void CUICashShop::DrawPreview(IWzCanvasPtr c, const std::vector<Entry>& vis) {
     if (m_nCartCount == 0) {
         _snprintf(head, sizeof(head), "%d/%d", m_nCartCount, kCartMax);
     } else {
-        _snprintf(head, sizeof(head), "%d/%d   %d NX",
+        _snprintf(head, sizeof(head), "%d/%d   %d 点券",
                   m_nCartCount, kCartMax, CartTotalPrice());
     }
     head[sizeof(head) - 1] = 0;
@@ -3332,11 +3486,19 @@ void CUICashShop::DrawBuyBar(IWzCanvasPtr c) {
         std::lock_guard<std::mutex> lk(g_mtx);
         selOwned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0);
     }
-    IWzCanvasPtr* pBuyArt = anime ? m_pBtBuyAnime : m_pBtBuy;
-    DrawVanillaButton(c, kBuyX, kBtnY, kBtnW, anime ? (selOwned ? "应用皮肤" : "购买皮肤") : "BUY",
-                      m_nSelItemId != 0, m_nBuyPressed != 0, m_nBuyHover != 0, pBuyArt);
-    DrawVanillaButton(c, kCartBuyX, kBtnY, kBtnW, anime ? "还原" : "BUY CART",
-                      anime ? true : (m_nCartCount > 0), m_nBuyCartPressed != 0, m_nBuyCartHover != 0, m_pBtCart);
+    // 普通按钮与动漫按钮完全一致：一律运行时画字（DrawButton），弃用英文烤字贴图 BtBuy/BtCart。
+    // 动漫 BUY 的 m_pBtBuyAnime 在 WZ 中不存在 → art 空 → DrawVanillaButton 自动回退画字；“还原”贴 m_pBtCart 叠字。
+    if (!anime) {
+        DrawButton(c, kBuyX, kBtnY, kBtnW, kBtnArtH, "购买",
+                   m_nSelItemId != 0, m_nBuyPressed != 0, m_nBuyHover != 0);
+        DrawButton(c, kCartBuyX, kBtnY, kBtnW, kBtnArtH, "结算购物车",
+                   m_nCartCount > 0, m_nBuyCartPressed != 0, m_nBuyCartHover != 0);
+        return;
+    }
+    DrawVanillaButton(c, kBuyX, kBtnY, kBtnW, selOwned ? "应用皮肤" : "购买皮肤",
+                      m_nSelItemId != 0, m_nBuyPressed != 0, m_nBuyHover != 0, m_pBtBuyAnime);
+    DrawButton(c, kCartBuyX, kBtnY, kBtnW, kBtnArtH, "还原",
+               true, m_nBuyCartPressed != 0, m_nBuyCartHover != 0);
 }
 
 // Background to foreground, one pass, no dirty regions.
@@ -3409,6 +3571,18 @@ void CUICashShop::DragThumbTo(int localY) {
 }
 
 int CUICashShop::OnMouseMove(int rx, int ry) {
+    // A drag is driven entirely from Update() (the title-bar block moves the layer
+    // there). During one, OnMouseMove still fires for every mouse move inside the
+    // window, and rebuilding the hover state / tooltip on each of those is the last
+    // real drag cost -- a native tooltip window is cleared and shown per frame.
+    // Once the drag ends (m_bDragging cleared in Update), this runs normally again.
+    if (m_bDragging) return 1;
+
+    // Snapshot the hover state so we can repaint only on an actual transition.
+    // The avatar animates on its own overlay layer (engine-composited every
+    // frame), so a still window never needs a canvas repaint.
+    const int hHover0 = m_nHoverCell, hClose0 = m_nCloseHover, hBuy0 = m_nBuyHover,
+              hCartBuy0 = m_nBuyCartHover, hCart0 = m_nCartHover;
     m_nCloseHover   = In(rx, ry, kCloseX, kCloseY, kCloseSize, kCloseSize) ? 1 : 0;
     m_nBuyHover     = In(rx, ry, kBuyX, kBtnY, kBtnW, kBtnH) ? 1 : 0;
     m_nBuyCartHover = In(rx, ry, kCartBuyX, kBtnY, kBtnW, kBtnH) ? 1 : 0;
@@ -3427,7 +3601,54 @@ int CUICashShop::OnMouseMove(int rx, int ry) {
                 hover = r * kCols + col; break;
             }
     m_nHoverCell = hover;
-    InvalidateRect(nullptr);
+
+    // 悬停说明：
+    //   * 动漫皮肤 tab -> 什么都不显示（用户要求完全去掉悬停）。
+    //   * 现金道具 -> 显示原生装备说明（CUIToolTip::SetToolTip_Equip_Basic，
+    //     增强中文版会从 CItemInfo::GetEquipItem 拉基础属性；非装备类由该函数内部
+    //     的 GetEquipItem 返回空而自动跳过绘制）。
+    EnsureTooltip();
+    const bool animeHover = (m_nTab == kTabAnime);
+    if (animeHover) {
+        GetTooltip()->ClearToolTip();
+    } else if (hover >= 0) {
+        // hover 是 cell 索引(0..kRows*kCols-1)，与绘制行 first=m_nScroll*kCols 同构：
+        // 列表索引 = m_nScroll*kCols + cell。此前误写成 m_nScroll+hover（行偏移+cell），
+        // 翻页后(m_nScroll>0)道具 ID 全部错位。
+        const int hidx = m_nScroll * kCols + hover;
+        std::vector<Entry> vis;
+        { std::lock_guard<std::mutex> lk(g_mtx); CollectLocked(vis); }
+        if (hidx >= 0 && hidx < static_cast<int>(vis.size()) && vis[hidx].itemId) {
+            // 用游戏原生 CItemInfo_GetItemSlot 构造真实槽位对象（TSecType 正确初始化，
+            // nItemID 是 TSecType<int> 含堆指针+反篡改，绝不能手工写）。
+            unsigned char zrefBuf[8] = {};
+            CashShop_GetItemSlot(CItemInfo::GetInstance(), zrefBuf, vis[hidx].itemId);
+            void* pItemSlot = *reinterpret_cast<void**>(zrefBuf + 4);
+            if (pItemSlot) {
+                // 完整显示链路（参照 userinfodetail.cpp）：Clear -> Show。
+                // SetToolTip_Equip_Basic 只填充内容不渲染，必须调 _CUIToolTip_Show。
+                GetTooltip()->ClearToolTip();
+                unsigned char paramBuf[0x2C] = {};
+                CashShop_ItemToolTipParam_ctor(paramBuf);
+                POINT sp;
+                if (GetAbsCursor(sp)) {
+                    CashShop_CUIToolTip_Show(GetTooltip(), sp.x + 16, sp.y + 16,
+                                             pItemSlot, paramBuf, 0, 1, 0, 0);
+                }
+            } else {
+                GetTooltip()->ClearToolTip();
+            }
+        } else {
+            GetTooltip()->ClearToolTip();
+        }
+    } else {
+        GetTooltip()->ClearToolTip();
+    }
+
+    const bool hoverChanged = m_nHoverCell != hHover0 || m_nCloseHover != hClose0
+                          || m_nBuyHover != hBuy0 || m_nBuyCartHover != hCartBuy0
+                          || m_nCartHover != hCart0;
+    if (hoverChanged && !m_bDragging) InvalidateRect(nullptr);
     return 1;
 }
 
@@ -3442,6 +3663,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
     // action has to be a safe prefix of the double-click one -- and it is: click selects
     // and previews, double click pins that same item into the cart.
     if (msg == WM_LBUTTONDBLCLK) {
+        // 动漫皮肤 tab：双击不进入购物车，直接无反应（皮肤只能通过 BUY/APPLY 按钮操作）。
+        if (m_nTab == kTabAnime) return;
         // A cart well: take it back out. Symmetric with the gesture that put it in.
         for (int i = 0; i < m_nCartCount; ++i) {
             const int bx = kCartX0 + (i % kCartCols) * (kCartBox + kCartGap);
@@ -3569,10 +3792,10 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                     { std::lock_guard<std::mutex> lk(g_mtx); owned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0); }
                     if (owned) {
                         ApplyAnimeSkin(m_nSelItemId);   // owned: apply directly
-                        _snprintf(g_szStatus, sizeof(g_szStatus), "Applied anime skin %d", m_nSelItemId);
+                        _snprintf(g_szStatus, sizeof(g_szStatus), "已应用动漫皮肤　%s", RealNameFor(m_nSelItemId).c_str());
                     } else {
                         SendBuy(m_nSelItemId);          // not owned: buy (server charges 1x 4300020)
-                        _snprintf(g_szStatus, sizeof(g_szStatus), "Buying anime skin %d ...", m_nSelItemId);
+                        _snprintf(g_szStatus, sizeof(g_szStatus), "正在购买动漫皮肤　%s ...", RealNameFor(m_nSelItemId).c_str());
                     }
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
                     InvalidateRect(nullptr);
@@ -3590,12 +3813,12 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                     }
                 }
                 if (sel.priceType == 0 && g_cash[2] < sel.price) {
-                    _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（需要 %d NX）", sel.price);
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（需要 %d 点券）", sel.price);
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
                     InvalidateRect(nullptr);
                     return;
                 }
-                _snprintf(g_szStatus, sizeof(g_szStatus), "Buying...");
+                _snprintf(g_szStatus, sizeof(g_szStatus), "正在购买...");
                 g_szStatus[sizeof(g_szStatus) - 1] = 0;
                 SendBuy(m_nSelItemId);
             }
@@ -3606,7 +3829,7 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                 if (m_nTab == kTabAnime) {
                     play_ui_sound(L"BtMouseClick");
                     ApplyAnimeSkin(0);             // 还原：清除动漫皮肤叠加
-                    _snprintf(g_szStatus, sizeof(g_szStatus), "Anime skin reset");
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "已还原动漫皮肤");
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
                     InvalidateRect(nullptr);
                     return;
@@ -3626,7 +3849,7 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                         }
                     }
                     if (needNx > 0 && g_cash[2] < needNx) {
-                        _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（购物车需 %d NX）", needNx);
+                        _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（购物车需 %d 点券）", needNx);
                         g_szStatus[sizeof(g_szStatus) - 1] = 0;
                         InvalidateRect(nullptr);
                         return;
@@ -3635,7 +3858,7 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                 m_nSentCount = m_nCartCount;
                 for (int i = 0; i < m_nSentCount; ++i) m_sentIds[i] = m_cart[i].itemId;
                 _snprintf(g_szStatus, sizeof(g_szStatus),
-                          "Buying %d item%s...", m_nSentCount, m_nSentCount == 1 ? "" : "s");
+                          "正在购买 %d 个道具...", m_nSentCount);
                 g_szStatus[sizeof(g_szStatus) - 1] = 0;
                 SendBuyCart(m_sentIds, m_nSentCount);
             }
@@ -3823,7 +4046,7 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
             const int spent = r.Decode4();
             if (r.bad) return;
             if (code == 0) {
-                _snprintf(g_szStatus, sizeof(g_szStatus), "已购买 %d 个道具，花费 %d NX。",
+                _snprintf(g_szStatus, sizeof(g_szStatus), "已购买 %d 个道具，花费 %d 点券。",
                           delivered, spent);
                 g_bCartBought.store(true);
             } else {
@@ -3861,6 +4084,19 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
         default:
             break;
     }
+}
+
+// =====================================================
+// SEARCH IME ENTRY  (bypass.cpp Run_hook Win32-message branch)
+// =====================================================
+bool CashShopWnd_SearchActive() {
+    using namespace CashShopWnd;
+    return CUICashShop::ms_pInstance != nullptr && CUICashShop::ms_pInstance->m_bSearchActive;
+}
+void CashShopWnd_HandleChar(unsigned int wParam, bool bImeChar) {
+    using namespace CashShopWnd;
+    if (!CUICashShop::ms_pInstance || !CUICashShop::ms_pInstance->m_bSearchActive) return;
+    CUICashShop::ms_pInstance->AppendSearchChar(wParam, bImeChar);
 }
 
 // =====================================================

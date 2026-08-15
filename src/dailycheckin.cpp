@@ -1,5 +1,5 @@
 // ============================================================
-// dailycheckin.cpp  ¡ª  custom Daily Check-In window (28-day login-streak grid).
+// dailycheckin.cpp  â€”  custom Daily Check-In window (28-day login-streak grid).
 //
 // A single CWnd subclass (CUIDailyCheckin), one instance, showing a 7x4 grid of day
 // slots over your custom art (UI/UIWindow.img/DailyCheckin/backgrnd, 513x346). Each
@@ -8,7 +8,7 @@
 // native confirmation dialog.
 //
 // The server is the source of truth (Character.checkin* + DailyCheckinHandler). The
-// window is opened by the server PUSHING a snapshot ¡ª on login (auto-open when a reward
+// window is opened by the server PUSHING a snapshot â€” on login (auto-open when a reward
 // is waiting) or in response to the @checkin / @daily command. The client only draws the
 // state it is sent and requests claims; it never decides unlock/claim itself.
 //
@@ -16,17 +16,18 @@
 // (28-bit), 28 reward icon item-ids, and 28 reward-breakdown tooltip strings.
 //
 // ---- Engine bindings this file expects (a v83 Kaentake-style injector DLL) ----
-//   * pch.h / hook.h / wvs/*.h / ztl/*.h ¡ª the base framework headers (CWnd, COutPacket/
+//   * pch.h / hook.h / wvs/*.h / ztl/*.h â€” the base framework headers (CWnd, COutPacket/
 //     CInPacket, get_rm(), CItemInfo, ZXString, ATTACH_HOOK, etc.). Match these to your
 //     own client framework; they are NOT included in this package.
 //   * The hard-coded addresses below are for v83, image base 0x400000. A different client
 //     build needs them re-found (see the README "Client addresses" table).
-//   * AttachDailyCheckinMod() is the single install entry ¡ª call it from your hook installer.
+//   * AttachDailyCheckinMod() is the single install entry â€” call it from your hook installer.
 // ============================================================
 
 #include "pch.h"
 #include "hook.h"
 #include "debug.h"
+#include "checkinbtn.h"
 #include "wvs/packet.h"      // COutPacket / CInPacket
 #include "wvs/wnd.h"
 #include "wvs/iteminfo.h"
@@ -87,7 +88,7 @@ static constexpr int kOpcode_Recv   = 0x17C;   // LP_DailyCheckin (server -> cli
 static constexpr int kReq_Open      = 0;
 static constexpr int kReq_Claim     = 1;
 static constexpr int kResp_Snapshot = 1;
-static constexpr int kResp_Close    = 2;   // ·þÎñ¶ËÏÂ¼Ü£º¿Í»§¶ËÒþ²Ø°´Å¥²¢Çå³ý ready
+static constexpr int kResp_Close    = 2;   // æœåŠ¡ç«¯ä¸‹æž¶ï¼šå®¢æˆ·ç«¯éšè—æŒ‰é’®å¹¶æ¸…é™¤ ready
 static constexpr int kDays          = 28;
 
 // Set true when the player explicitly requests the window (button click).
@@ -102,7 +103,7 @@ static void SendReq_Open() {
 }
 
 static void SendReq_Claim(int day) {
-    // Claim doesn't explicitly request the window ¡ª snapshot still arrives
+    // Claim doesn't explicitly request the window â€” snapshot still arrives
     // but won't auto-open unless the window is already open.
     COutPacket o(kOpcode_Send);
     o.Encode1((unsigned char)kReq_Claim);
@@ -111,7 +112,7 @@ static void SendReq_Claim(int day) {
 }
 
 // ---------------------------------------------------------------------------
-// Geometry ¡ª measured off the sample art (513x346). 7 columns x 4 rows. A "DAY N"
+// Geometry â€” measured off the sample art (513x346). 7 columns x 4 rows. A "DAY N"
 // label tops each cell; the reward icon sits in the box below it. If your art uses
 // different origins, adjust these constants.
 // ---------------------------------------------------------------------------
@@ -131,7 +132,7 @@ static constexpr int kIconDX    = 16;   // (kCellW-32)/2 -> horizontally centre 
 static constexpr int kIconBY    = 62;   // bottom anchor for DrawItemIconForSlot, below the label
 
 // Close button (top-right). Reuses the vanilla bag-window 12x12 close art
-// (UI/UIWindow.img/Bag/BtClose) ¡ª point this at any close button in your UI.wz. Seated inside the
+// (UI/UIWindow.img/Bag/BtClose) â€” point this at any close button in your UI.wz. Seated inside the
 // header band (sample art's white strip is y5..18) so it doesn't clip the title-bar gradient/frame.
 static constexpr int kBtCloseX = 490, kBtCloseY = 6, kBtCloseW = 12, kBtCloseH = 12;
 
@@ -171,10 +172,10 @@ public:
     IWzCanvasPtr m_pBg;
     IWzCanvasPtr m_pBtClose[2];   // normal, mouseOver
     IWzFontPtr   m_pFont;         // basic font (tooltip fallback)
-    IWzFontPtr   m_pFontTitle;    // gold bold  ¡ª tooltip header
-    IWzFontPtr   m_pFontBody;     // white bold ¡ª tooltip body lines
-    IWzFontPtr   m_pFontAccent;   // amber bold ¡ª tooltip meso line
-    IWzFontPtr   m_pFontShadow;   // black bold ¡ª 1px text shadow
+    IWzFontPtr   m_pFontTitle;    // gold bold  â€” tooltip header
+    IWzFontPtr   m_pFontBody;     // white bold â€” tooltip body lines
+    IWzFontPtr   m_pFontAccent;   // amber bold â€” tooltip meso line
+    IWzFontPtr   m_pFontShadow;   // black bold â€” 1px text shadow
     int          m_hoverDay;      // day (1..28) currently hovered, or -1
 
     RECT m_rcClose;
@@ -226,7 +227,7 @@ public:
         if (!c) return;
         try { c->DrawRectangle(rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, color); } catch (...) {}
     }
-    // Filled rounded rect ¡ª per-row spans give a 45deg corner bevel. Rows never overlap, so it
+    // Filled rounded rect â€” per-row spans give a 45deg corner bevel. Rows never overlap, so it
     // stays correct with a translucent color.
     static void FillRounded(IWzCanvasPtr c, const RECT& rc, unsigned int color, int r) {
         if (!c) return;
@@ -239,7 +240,7 @@ public:
             for (int i = 0; i < r; ++i) { int in = r - 1 - i; c->DrawRectangle(x + in, y + h - 1 - i, w - 2 * in, 1, color); }
         } catch (...) {}
     }
-    // Rounded-rect outline (t px thick). Use OPAQUE colors ¡ª edge/corner overlaps are harmless then.
+    // Rounded-rect outline (t px thick). Use OPAQUE colors â€” edge/corner overlaps are harmless then.
     static void StrokeRounded(IWzCanvasPtr c, const RECT& rc, unsigned int color, int r, int t) {
         if (!c) return;
         int x = rc.left, y = rc.top, w = rc.right - rc.left, h = rc.bottom - rc.top;
@@ -464,7 +465,7 @@ void CUIDailyCheckin::Draw(const RECT* pRect) {
         }
     }
 
-    // (3) Close button ¡ª draw sprite if loaded, otherwise draw a manual "X" as fallback.
+    // (3) Close button â€” draw sprite if loaded, otherwise draw a manual "X" as fallback.
     IWzCanvasPtr bt = m_nCloseHover ? m_pBtClose[1] : m_pBtClose[0];
     if (bt) {
         BlitAt(pCanvas, bt, m_rcClose.left, m_rcClose.top);
@@ -485,7 +486,7 @@ void CUIDailyCheckin::Draw(const RECT* pRect) {
         } catch (...) {}
     }
 
-    // (4) Hover tooltip ¡ª drawn last, on top.
+    // (4) Hover tooltip â€” drawn last, on top.
     if (m_hoverDay >= 1) DrawTooltip(pCanvas, m_hoverDay);
 }
 
@@ -579,7 +580,7 @@ static void HandleSnapshot(unsigned char* data, unsigned int& offset, unsigned s
 
     if (justClaimed >= 1 && justClaimed <= kDays) {
         play_ui_sound(L"BtMouseClick");
-        // Server sends the system announcement (dropMessage / serverNotice) ¡ª
+        // Server sends the system announcement (dropMessage / serverNotice) â€”
         // no client-side popup needed.
     }
 }
@@ -601,12 +602,12 @@ void __fastcall CClientSocket_ProcessPacket_checkin_hook(void* pThis, void* edx,
             if (respType == kResp_Snapshot) {
                 HandleSnapshot(data, offset, length);
             } else if (respType == kResp_Close) {
-                // ·þÎñ¶ËÒÑÏÂ¼Ü£ºÇå³ý ready ×´Ì¬£¬ÒÑ±»´ò¿ªµÄ´°¿ÚÖ±½Ó¹Ø±Õ¡£
-                // ×´Ì¬À¸°´Å¥ÓÉ CheckinButton_Update Ã¿Ö¡¶ÁÈ¡ IsDailyCheckinReady() ×Ô¶¯Òþ²Ø¡£
+                CheckinButton_SetVisible(false);
+                // æœåŠ¡ç«¯å·²ä¸‹æž¶ï¼šæ¸…é™¤ ready çŠ¶æ€ï¼Œå·²è¢«æ‰“å¼€çš„çª—å£ç›´æŽ¥å…³é—­ã€‚
                 g_state.ready = false;
                 if (CUIDailyCheckin::ms_pInstance) CUIDailyCheckin::ms_pInstance->Destroy();
             }
-            return;                           // ours ¡ª consume
+            return;                           // ours â€” consume
         }
     }
     CClientSocket_ProcessPacket(pThis, edx, pPacket);
@@ -629,7 +630,7 @@ void RecenterDailyCheckinWindow() {
     s_savedX = cx; s_savedY = cy; s_bSavedPos = true;
 }
 
-// Install entry ¡ª call this from your hook installer (e.g. AttachClientHooks()).
+// Install entry â€” call this from your hook installer (e.g. AttachClientHooks()).
 void AttachDailyCheckinMod() {
     using namespace DailyCheckin;
     ATTACH_HOOK(CClientSocket_ProcessPacket, CClientSocket_ProcessPacket_checkin_hook);
@@ -655,7 +656,7 @@ int GetDailyCheckinCurrentDay() {
 
 void OpenDailyCheckinWindow() {
     using namespace DailyCheckin;
-    // Send OPEN request ¡ª the server replies with a snapshot which creates/shows the window.
+    // Send OPEN request â€” the server replies with a snapshot which creates/shows the window.
     SendReq_Open();
 }
 

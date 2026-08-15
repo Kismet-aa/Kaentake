@@ -6,7 +6,6 @@
 #include "wvs/util.h"
 #include "wvs/wvsapp.h"
 #include "ztl/ztl.h"
-#include "anime_skins.h"
 #include "beautyshop_bridge.h"
 
 #include <windows.h>
@@ -121,6 +120,44 @@ static void ResolveBeautyName(int itemID, bool isHair, wchar_t* out, size_t cap)
             wcsncpy_s(out, cap, V_BSTR(&vs), _TRUNCATE);
         }
     } catch (...) {
+    }
+}
+
+// Anime-skin (transmogrify cap) names come from the LOCAL WZ, same resolver the cash
+// shop uses (cashshopwnd.cpp ResolveItemName): enumerate every category node under
+// String/Eqp.img/Eqp and match <category>/<itemId>/name. The itemIds are 0100xxxx
+// cash caps, so they live under the "Cap" category, but we never guess the folder.
+static void ResolveAnimeName(int itemID, wchar_t* out, size_t cap) {
+    if (cap) out[0] = L'\0';
+    if (itemID <= 0 || cap == 0) return;
+    wchar_t id[16];
+    _snwprintf_s(id, _countof(id), _TRUNCATE, L"%d", itemID);
+    const wchar_t* eqpRoots[] = { L"String/Eqp.img/Eqp", L"String/Eqp.img/eqp" };
+    for (int r = 0; r < 2; ++r) {
+        try {
+            IWzPropertyPtr eqpRoot = get_rm()->GetObjectA(eqpRoots[r]).GetUnknown();
+            if (!eqpRoot) continue;
+            IEnumVARIANTPtr pEnum = eqpRoot->_NewEnum;
+            if (!pEnum) continue;
+            while (true) {
+                Ztl_variant_t vNext;
+                ULONG uFetched = 0;
+                if (FAILED(pEnum->Next(1, &vNext, &uFetched)) || uFetched == 0) break;
+                if (vNext.vt != VT_BSTR) continue;
+                Ztl_bstr_t sCat = V_BSTR(&vNext);
+                try {
+                    IWzPropertyPtr catNode = eqpRoot->item[sCat].GetUnknown();
+                    if (!catNode) continue;
+                    IWzPropertyPtr itemNode = catNode->item[id].GetUnknown();
+                    if (!itemNode) continue;
+                    Ztl_variant_t vName = itemNode->item[L"name"];
+                    if (vName.vt == VT_BSTR) {
+                        wcsncpy_s(out, cap, V_BSTR(&vName), _TRUNCATE);
+                        return;
+                    }
+                } catch (...) {}
+            }
+        } catch (...) {}
     }
 }
 
@@ -1016,12 +1053,8 @@ void CBeautyShop::HandleServerResponse(CInPacket* pPacket) {
         m_animeSlots[i].bIsSaved = saved;
         if (saved) {
             m_animeSlots[i].animeId = m_anAnime[i];
-            // 名称：优先取 anime_skins.h 白名单名，否则回退到 ID 文本
-            const wchar_t* pName = L"";
-            for (int k = 0; k < g_nAnimeSkinCount; ++k) {
-                if (g_anAnimeSkins[k].id == m_anAnime[i]) { pName = g_anAnimeSkins[k].name; break; }
-            }
-            wcsncpy_s(m_animeSlots[i].szName, _countof(m_animeSlots[i].szName), pName, _TRUNCATE);
+            // 名称走本地 WZ eqp.img（同 cashshopwnd ResolveItemName），不硬编码在插件里。
+            ResolveAnimeName(m_anAnime[i], m_animeSlots[i].szName, _countof(m_animeSlots[i].szName));
         } else {
             m_animeSlots[i].animeId = 0;
             m_animeSlots[i].szName[0] = L'\0';

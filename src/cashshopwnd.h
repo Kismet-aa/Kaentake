@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================
-// cashshopwnd.h â€” shared surface of the standalone Cash Shop window.
+// cashshopwnd.h ¡ª shared surface of the standalone Cash Shop window.
 //
 // See cashshopwnd.cpp for the design. Only the opcode pair and the three entry
 // points PacketDispatcher.cpp / bypass.cpp / hook.h need are declared here, which
@@ -15,7 +15,7 @@ class CInPacket;
 // BEAUTY 0x372C/D, WEAPON_TINT 0x372E/F), so this is the next free pair under the
 // even = request / odd = reply convention. 0x372B is free but odd and so cannot be
 // a CP. Server halves are net.opcodes.RecvOpcode.CASHSHOP_WINDOW_ACTION /
-// SendOpcode.CASHSHOP_WINDOW_SYNC â€” equal only by convention, nothing enforces it,
+// SendOpcode.CASHSHOP_WINDOW_SYNC ¡ª equal only by convention, nothing enforces it,
 // so change both sides or neither.
 static constexpr unsigned short kCashShopActionOpcode = 0x3730;   // client -> server
 static constexpr unsigned short kCashShopSyncOpcode   = 0x3731;   // server -> client
@@ -31,3 +31,10 @@ void SendOpenRequest();
 // Per-frame driver from CWvsApp::CallUpdate_hook (bypass.cpp). Creating a CWnd is a
 // main-thread job, so the server's "open" arrives as a flag and is acted on here.
 void CashShopWnd_Tick();
+
+// From bypass.cpp CWvsApp::Run_hook's Win32-message branch: forwards WM_IME_CHAR /
+// WM_CHAR characters to the search box so CJK input works. The game's own
+// ISMsgProc pipeline (DInput -> ISMsgProc) carries no WM_CHAR at all, so without
+// this the box can never receive a composed character.
+bool CashShopWnd_SearchActive();
+void CashShopWnd_HandleChar(unsigned int wParam, bool bImeChar);

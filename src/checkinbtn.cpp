@@ -17,6 +17,7 @@
 
 #include <windows.h>
 #include <cmath>
+#include <vector>
 
 // ---- 引擎 UI 音效（0x00989588，与 dailycheckin.cpp / uiDamageRank.cpp 一致） ----
 static auto play_ui_sound = reinterpret_cast<void(__cdecl*)(const wchar_t*)>(0x00989588);
@@ -24,6 +25,9 @@ static auto play_ui_sound = reinterpret_cast<void(__cdecl*)(const wchar_t*)>(0x0
 // ------------------------------------------------------------------
 static constexpr int kBtnW        = 36;
 static constexpr int kBtnH        = 36;
+// normal/0 升级开场用 136x136 大画布（图片居中显示），播完后缩回 36x36 常态按钮
+static constexpr int kLvUpW       = 136;
+static constexpr int kLvUpH       = 136;
 // Below statusbar layer z 0xC00615D0 (-1073343024) so the expanded chat
 // panel draws over this button; still inside native UI z band (above world).
 static constexpr int kLayerZ      = -1073343500;
@@ -39,220 +43,186 @@ static constexpr unsigned int COL_BORDER_HI  = 0xFFFFD200;
 static constexpr unsigned int COL_BORDER_G2  = 0xFFFFE873;
 static constexpr unsigned int COL_CHECK      = 0xFF3FB24A;
 
-// ---- WZ 贴图缓存 ----
-static IWzCanvasPtr s_texNormal;
-static IWzCanvasPtr s_texHover;
-static IWzCanvasPtr s_texClaimed;
-static bool s_texTried = false;
+// ---- WZ 动画：预加载每套 Animation 的所有单帧 canvas + 每帧 delay ----
+// normal/{0,1,2} 下每帧 normal/{a}/{i} 是单张 canvas，get_unknown 可取；
+// 逐帧 InsertCanvas 到 s_layer 主层，按 WZ delay 手动推进（不依赖 CreateAnimLayer overlay）。
+struct AnimClip {
+    std::vector<IWzCanvasPtr> frames;
+    std::vector<int>          delays; // 每帧 delay(ms)
+    bool empty() const { return frames.empty(); }
+};
+static AnimClip s_clipLvUp;   // normal/0 升级开场，播放一次
+static AnimClip s_clipIdle;   // normal/1 常驻循环
+static AnimClip s_clipReady;  // normal/2 可签到循环
+// normal/0 帧图重绘到 136x136 画布（图片居中），用于开场放大显示
+static AnimClip s_clipLvUpCentered;
+static bool     s_animTried = false;
+static bool     s_levelReadyNotified = false; // 升级开场是否已播过
+static DWORD    s_lvUpStartTick = 0;          // 开场动画起始 tick
+static constexpr DWORD kLvUpMaxMs = 3000;     // 开场动画时长兜底(按 normal/0 delay 总和调整)
+
+// 当前播放状态
+static AnimClip* s_playClip   = nullptr;
+static int       s_playFrame  = 0;
+static DWORD     s_playFrameTick = 0;
+static bool      s_playRepeat = true;
 
 // ---- 图层 / 状态 ----
 static IWzGr2DLayerPtr s_layer;
 static IWzCanvasPtr     s_canvas;
-static int  s_posX       = 0;
+static int  s_posX       = 0;   // 图层左上角（由中心推导，仅作落点记录）
 static int  s_posY       = 0;
+static int  s_centerX    = 0;    // 按钮几何中心（缩放锚点，136?36 切换时不动）
+static int  s_centerY    = 0;
+static int  s_btnW       = 36;   // 实际按钮尺寸（按帧图自适应，用于命中区）
+static int  s_btnH       = 36;
 static bool s_visible    = true;
 static bool s_hover      = false;
 static bool s_mouseDown  = false;
 static bool s_created    = false;
 static bool s_statusBarReady = false;   // 状态栏就绪后才允许出框（避免过早创建）
 
-// ---- WZ 贴图加载 ----
-static bool LoadCanvasByUol(const char* uol, IWzCanvasPtr& outCanvas) {
-    outCanvas = IWzCanvasPtr();
-    auto rm = get_rm();
-    if (!rm || !uol || !*uol) return false;
-    try {
-        Ztl_variant_t v1(vtMissing), v2(vtMissing);
-        Ztl_variant_t obj = rm->GetObjectA(Ztl_bstr_t(uol), v1, v2);
-        IUnknown* unk = obj.GetUnknown(false, false);
-        if (!unk) return false;
-        IWzCanvas* raw = nullptr;
-        HRESULT hr = unk->QueryInterface(__uuidof(IWzCanvas),
-                                         reinterpret_cast<void**>(&raw));
-        if (FAILED(hr) || !raw) return false;
-        outCanvas = raw;
-        raw->Release();
-        return (outCanvas != nullptr);
-    } catch (...) {
-        return false;
+// ---- WZ 逐帧加载 ----
+static void LoadAnimFrames(const wchar_t* prefix, AnimClip& clip) {
+    for (int i = 0; i < 64; ++i) {
+        wchar_t path[160];
+        swprintf(path, _countof(path), L"%s/%d", prefix, i);
+        IWzCanvasPtr c;
+        try { c = get_unknown(get_rm()->GetObjectA(path)); } catch (...) { c = nullptr; }
+        if (!c) break;
+        clip.frames.push_back(c);
+        int d = 100;
+        try {
+            IWzPropertyPtr fp = get_rm()->GetObjectA(path).GetUnknown();
+            if (fp) {
+                Ztl_variant_t v = fp->item[L"delay"];
+                if (v.vt == VT_I4) d = v.lVal;
+                else if (v.vt == VT_I2) d = v.iVal;
+            }
+        } catch (...) {}
+        clip.delays.push_back(d > 0 ? d : 100);
     }
 }
 
 static void EnsureTextures() {
-    if (s_texTried) return;
-    s_texTried = true;
-    s_texNormal  = IWzCanvasPtr();
-    s_texHover   = IWzCanvasPtr();
-    s_texClaimed = IWzCanvasPtr();
-    LoadCanvasByUol("UI/UIWindow.img/DailyCheckin/btCheckin/normal/0",    s_texNormal);
-    LoadCanvasByUol("UI/UIWindow.img/DailyCheckin/btCheckin/mouseOver/0", s_texHover);
-    LoadCanvasByUol("UI/UIWindow.img/DailyCheckin/btCheckin/claimed/0",   s_texClaimed);
-    if (!s_texNormal && !s_texHover && !s_texClaimed)
-        s_texTried = false; // 全部失败，允许下次重试
-}
-
-// ---- 程序化绘制辅助 ----
-static void FillRounded(IWzCanvasPtr c, int x, int y, int w, int h,
-                        unsigned int color, int r) {
-    if (!c || w <= 0 || h <= 0) return;
-    if (r < 1 || w < 2 * r || h < 2 * r) {
-        try { c->DrawRectangle(x, y, w, h, color); } catch (...) {}
-        return;
+    if (s_animTried) return;
+    static int s_animRetry = 0;
+    s_animTried = true;
+    LoadAnimFrames(L"UI/UIWindow.img/DailyCheckin/btCheckin/normal/0", s_clipLvUp);
+    LoadAnimFrames(L"UI/UIWindow.img/DailyCheckin/btCheckin/normal/1", s_clipIdle);
+    LoadAnimFrames(L"UI/UIWindow.img/DailyCheckin/btCheckin/normal/2", s_clipReady);
+    // if any clip is still empty and retries not exhausted (WZ may not be ready yet), allow retry next frame;
+    // stop only when all three succeed or retry cap hit, so normal/0 early failure does not permanently kill lv-up intro.
+    if ((s_clipLvUp.empty() || s_clipIdle.empty() || s_clipReady.empty()) && s_animRetry < 600) {
+        s_animTried = false;
+        ++s_animRetry;
     }
-    try {
-        for (int i = 0; i < r; ++i) {
-            int in = r - 1 - i;
-            c->DrawRectangle(x + in, y + i, w - 2 * in, 1, color);
+    // 把 normal/0 各帧重绘到 136x136 画布并居中（若帧图比 136 大则等比缩到 136 内）
+    if (!s_clipLvUp.empty() && s_clipLvUpCentered.empty()) {
+        for (size_t i = 0; i < s_clipLvUp.frames.size(); ++i) {
+            IWzCanvasPtr src = s_clipLvUp.frames[i];
+            IWzCanvasPtr dst;
+            PcCreateObject<IWzCanvasPtr>(L"Canvas", dst, nullptr);
+            if (!dst) { s_clipLvUpCentered = AnimClip(); break; }
+            dst->Create(kLvUpW, kLvUpH, vtMissing, vtMissing);
+            UINT sw = 0, sh = 0;
+            try { sw = src->width; sh = src->height; } catch (...) {}
+            if (sw > 0 && sh > 0) {
+                // 等比缩放使最长边不超过 136，然后居中
+                int nw = (int)sw, nh = (int)sh;
+                if (nw > kLvUpW || nh > kLvUpH) {
+                    double r = (double)kLvUpW / (nw >= nh ? nw : nh);
+                    nw = (int)(nw * r); nh = (int)(nh * r);
+                }
+                int ox = (kLvUpW - nw) / 2;
+                int oy = (kLvUpH - nh) / 2;
+                try {
+                    dst->CopyEx(ox, oy, src, CANVAS_ALPHATYPE::CA_REMOVEALPHA,
+                                nw, nh, 0, 0, (int)sw, (int)sh, vtMissing);
+                } catch (...) {}
+            }
+            s_clipLvUpCentered.frames.push_back(dst);
+            s_clipLvUpCentered.delays.push_back(s_clipLvUp.delays[i]);
         }
-        c->DrawRectangle(x, y + r, w, h - 2 * r, color);
-        for (int i = 0; i < r; ++i) {
-            int in = r - 1 - i;
-            c->DrawRectangle(x + in, y + h - 1 - i, w - 2 * in, 1, color);
-        }
-    } catch (...) {}
-}
-
-static void StrokeRounded(IWzCanvasPtr c, int x, int y, int w, int h,
-                          unsigned int color, int r) {
-    if (!c || w <= 0 || h <= 0) return;
-    if (r < 1 || w < 2 * r || h < 2 * r) {
-        try {
-            c->DrawRectangle(x, y, w, 1, color);
-            c->DrawRectangle(x, y + h - 1, w, 1, color);
-            c->DrawRectangle(x, y, 1, h, color);
-            c->DrawRectangle(x + w - 1, y, 1, h, color);
-        } catch (...) {}
-        return;
     }
-    try {
-        c->DrawRectangle(x + r, y,           w - 2 * r, 1, color);
-        c->DrawRectangle(x + r, y + h - 1,   w - 2 * r, 1, color);
-        c->DrawRectangle(x,     y + r,       1, h - 2 * r, color);
-        c->DrawRectangle(x + w - 1, y + r,   1, h - 2 * r, color);
-        for (int i = 0; i < r; ++i) {
-            int in = r - 1 - i;
-            c->DrawRectangle(x + in,         y + i,         1, 1, color);
-            c->DrawRectangle(x + w - 1 - in, y + i,         1, 1, color);
-            c->DrawRectangle(x + in,         y + h - 1 - i, 1, 1, color);
-            c->DrawRectangle(x + w - 1 - in, y + h - 1 - i, 1, 1, color);
-        }
-    } catch (...) {}
 }
 
-static void DrawCheckMark(IWzCanvasPtr c, int x, int y, unsigned int col) {
-    if (!c) return;
-    try {
-        for (int row = 0; row < 3; ++row) {
-            int x0 = 1 + row * 2;
-            int y0 = 2 + row * 2;
-            c->DrawRectangle(x + x0, y + y0, 2, 2, col);
-        }
-        c->DrawRectangle(x + 7, y + 4, 2, 2, col);
-        c->DrawRectangle(x + 9, y + 2, 2, 2, col);
-    } catch (...) {}
+// 当前开场/常态播放时图层应使用的尺寸
+static inline int PlayCanvasW(AnimClip* clip) {
+    return (clip == &s_clipLvUp || clip == &s_clipLvUpCentered) ? kLvUpW : kBtnW;
+}
+static inline int PlayCanvasH(AnimClip* clip) {
+    return (clip == &s_clipLvUp || clip == &s_clipLvUpCentered) ? kLvUpH : kBtnH;
+}
+static inline bool IsPlayingIntro() {
+    return s_playClip == &s_clipLvUp || s_playClip == &s_clipLvUpCentered;
 }
 
-static void DrawGiftIcon(IWzCanvasPtr c, int x, int y,
-                         unsigned int bodyCol, unsigned int ribbonCol,
-                         unsigned int borderCol) {
-    if (!c) return;
-    try {
-        c->DrawRectangle(x - 5, y - 1, 10, 9, bodyCol);
-        c->DrawRectangle(x - 5, y - 1, 10, 1, borderCol);
-        c->DrawRectangle(x - 5, y + 7, 10, 1, borderCol);
-        c->DrawRectangle(x - 5, y - 1, 1,  9, borderCol);
-        c->DrawRectangle(x + 4, y - 1, 1,  9, borderCol);
-        c->DrawRectangle(x - 3, y - 4, 6, 4, ribbonCol);
-        c->DrawRectangle(x - 5, y - 1, 10, 2, ribbonCol);
-    } catch (...) {}
-}
-
-// ---- 主绘制：WZ 贴图优先，程序化回退 ----
-static IWzCanvasPtr BuildCanvas() {
-    bool claimable;
-    {
-        int cd = GetDailyCheckinClaimableDay();
-        claimable = (cd >= 1);
-    }
-    bool ready = IsDailyCheckinReady();
-    bool blinkOn = ((GetTickCount() / 400) & 1) == 0;
-
-    // 选出当前 WZ 贴图
-    IWzCanvasPtr tex;
-    if (ready && claimable) {
-        tex = (s_hover && s_texHover) ? s_texHover : s_texNormal;
-    } else if (ready && !claimable) {
-        tex = s_texClaimed;
-    }
-
-    // 创建正式 canvas
+// ---- 极简回退：三套动画都加载失败时才画占位方块 ----
+static IWzCanvasPtr BuildFallbackCanvas() {
     IWzCanvasPtr canvas;
     PcCreateObject<IWzCanvasPtr>(L"Canvas", canvas, nullptr);
     if (!canvas) return IWzCanvasPtr();
-
-    // ---- WZ 贴图路径（Copy 方式，参考 tempstat.cpp） ----
-    if (tex) {
-        canvas->Create(kBtnW, kBtnH, vtMissing, vtMissing);
-        try {
-            canvas->Copy(0, 0, tex);
-            return canvas;
-        } catch (...) {}
-    }
-
-    // ---- 程序化回退 ----
     canvas->Create(kBtnW, kBtnH, vtMissing, vtMissing);
-
-    float breath = 1.0f;
-    if (ready && claimable) {
-        float t = (float)(GetTickCount() % kAnimPeriod) / (float)kAnimPeriod;
-        breath = 0.7f + 0.3f * (float)sin(t * 2.0 * 3.14159);
-    }
-
-    unsigned int bgCol, borderCol;
-    if (!ready) {
-        bgCol = 0x80101010;
-        borderCol = 0x80404040;
-    } else if (claimable) {
-        unsigned int base = s_hover ? COL_BG_HOVERHI : COL_BG_GLOW;
-        unsigned int a = (unsigned int)((float)((base >> 24) & 0xFF) * breath);
-        unsigned int r = (unsigned int)((float)((base >> 16) & 0xFF) * breath);
-        unsigned int g = (unsigned int)((float)((base >> 8)  & 0xFF) * breath);
-        unsigned int b = (unsigned int)((float)((base)       & 0xFF) * breath);
-        if (a > 255) a = 255; if (r > 255) r = 255;
-        if (g > 255) g = 255; if (b > 255) b = 255;
-        bgCol = (a << 24) | (r << 16) | (g << 8) | b;
-        borderCol = blinkOn ? COL_BORDER_HI : COL_BORDER_G2;
-    } else {
-        bgCol = s_hover ? COL_BG_HOVER : COL_BG_NORMAL;
-        borderCol = COL_BORDER;
-    }
-
-    int rr = 4;
-    FillRounded(canvas, 0, 0, kBtnW, kBtnH, bgCol, rr);
-    StrokeRounded(canvas, 0, 0, kBtnW, kBtnH, borderCol, rr);
-
-    int cx = kBtnW / 2, cy = kBtnH / 2;
-    if (!ready) {
-        canvas->DrawRectangle(cx - 1, cy - 1, 2, 2, 0x80505050);
-    } else if (claimable) {
-        DrawGiftIcon(canvas, cx, cy,
-                     blinkOn ? 0xFFFFE060 : 0xFFFFD040,
-                     0xFFF04040, 0xFFC08000);
-    } else {
-        DrawCheckMark(canvas, cx - 5, cy - 4, COL_CHECK);
-    }
-
+    try { canvas->DrawRectangle(0, 0, kBtnW, kBtnH, COL_BG_NORMAL); } catch (...) {}
     return canvas;
 }
 
-// ---- 图层操作 ----
-static void Redraw() {
+// ---- 以按钮中心为锚点重定位图层：保持 s_centerX/Y 几何中心不动，缩放时原地放大/缩小 ----
+static void RelMoveCentered(int pw, int ph) {
     if (!s_layer) return;
-    IWzCanvasPtr canvas = BuildCanvas();
-    if (!canvas) return;
-    s_layer->RemoveCanvas(0);
-    s_layer->InsertCanvas(canvas, 0, 255, 255, 100, 100);
-    s_canvas = canvas;
+    s_posX = s_centerX - pw / 2;
+    s_posY = s_centerY - ph / 2;
+    try { s_layer->RelMove(s_posX, s_posY); } catch (...) {}
+}
+
+// ---- 播放控制：切换动画 clip（repeat=false=GA_FIRST 播到末帧停） ----
+static void PlayAnim(AnimClip* clip, bool repeat) {
+    if (!s_layer || !clip || clip->empty()) return;
+    // 开场动画使用 136x136 居中版本
+    AnimClip* useClip = clip;
+    if (clip == &s_clipLvUp && !s_clipLvUpCentered.empty()) useClip = &s_clipLvUpCentered;
+    if (useClip == s_playClip && s_playRepeat == repeat) return; // 同 clip 不重启
+    s_playClip    = useClip;
+    s_playRepeat  = repeat;
+    s_playFrame   = 0;
+    s_playFrameTick = GetTickCount();
+    try {
+        s_layer->RemoveCanvas(0);
+        s_layer->InsertCanvas(useClip->frames[0], 0, 255, 255, 100, 100);
+        // 图层尺寸贴合当前播放画布（开场 136x136，常态 36x36）；
+        // 以按钮中心为锚点重定位，使 136->36 切换时中心不动（消除"向左上缩"的移动感）。
+        int pw = PlayCanvasW(useClip), ph = PlayCanvasH(useClip);
+        s_btnW = pw; s_btnH = ph;
+        s_layer->width = pw; s_layer->height = ph;
+        RelMoveCentered(pw, ph);
+    } catch (...) {}
+}
+
+// ---- 按 delay 推进帧（每帧 Update 调一次，仅在 delay 到期时换 InsertCanvas） ----
+static void AdvancePlayback() {
+    if (!s_layer || !s_playClip || s_playClip->empty()) return;
+    DWORD now = GetTickCount();
+    bool changed = false;
+    while (true) {
+        int d = s_playClip->delays[s_playFrame];
+        DWORD elapsed = now - s_playFrameTick;
+        if (elapsed < (DWORD)d) break;
+        s_playFrameTick += d;
+        if (s_playFrame + 1 < (int)s_playClip->frames.size()) {
+            s_playFrame++;
+        } else {
+            if (s_playRepeat) s_playFrame = 0;          // 循环
+            else { s_playFrame = (int)s_playClip->frames.size() - 1; break; } // GA_FIRST 停末帧
+        }
+        changed = true;
+    }
+    if (changed) {
+        try {
+            s_layer->RemoveCanvas(0);
+            s_layer->InsertCanvas(s_playClip->frames[s_playFrame], 0, 255, 255, 100, 100);
+        } catch (...) {}
+    }
 }
 
 static void EnsureCreated() {
@@ -266,11 +236,18 @@ static void EnsureCreated() {
     int sw = get_screen_width(), sh = get_screen_height();
     s_posX = kDefPadX;
     s_posY = sh / 2 + 75;
+    // 按钮几何中心：以 36x36 常态按钮的中心为固定锚点，136->36 缩放时中心不动
+    s_centerX = kDefPadX + kBtnW / 2;
+    s_centerY = sh / 2 + 75 + kBtnH / 2;
 
-    IWzCanvasPtr initialCanvas = BuildCanvas();
+    // 初始画面优先用常态 idle 第一帧（正常按钮图标），避免未 ready 时露出黑框占位；
+    // 若动画尚未加载（异常兜底）才保留黑框。
+    IWzCanvasPtr initialCanvas;
+    if (!s_clipIdle.empty()) initialCanvas = s_clipIdle.frames[0];
+    else initialCanvas = BuildFallbackCanvas();
     if (!initialCanvas) return;
 
-    s_layer = gr->CreateLayer(0, 0, kBtnW, kBtnH, kLayerZ,
+    s_layer = gr->CreateLayer(0, 0, s_btnW, s_btnH, kLayerZ,
                               static_cast<IUnknown*>(initialCanvas),
                               vtMissing);
     if (!s_layer) return;
@@ -288,11 +265,11 @@ static void EnsureCreated() {
             s_layer->origin = static_cast<IUnknown*>(hudOrigin);
         }
     }
-    s_layer->width   = kBtnW;
-    s_layer->height  = kBtnH;
+    s_layer->width   = s_btnW;
+    s_layer->height  = s_btnH;
     s_layer->color   = 0xFFFFFFFF;
     s_layer->visible = 1;
-    s_layer->RelMove(s_posX, s_posY);
+    RelMoveCentered(s_btnW, s_btnH);
 
     s_canvas  = initialCanvas;
     s_created = true;
@@ -305,8 +282,11 @@ static void EnsureCreated() {
 // ---- 输入处理 ----
 static bool HitTest(int screenX, int screenY) {
     if (!s_visible || !s_layer) return false;
-    if (screenX < s_posX || screenY < s_posY ||
-        screenX >= s_posX + kBtnW || screenY >= s_posY + kBtnH)
+    // 以按钮中心为锚点判定命中区（与 RelMoveCentered 一致）
+    int left   = s_centerX - s_btnW / 2;
+    int top    = s_centerY - s_btnH / 2;
+    if (screenX < left  || screenY < top ||
+        screenX >= left + s_btnW || screenY >= top + s_btnH)
         return false;
     return true;
 }
@@ -318,19 +298,17 @@ bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
     int screenX = static_cast<short>(lParam & 0xFFFF);
     int screenY = static_cast<short>((lParam >> 16) & 0xFFFF);
 
+    // 方案 B：hover 不换动画，仅播放悬停音效，不触发 Redraw（避免重启循环动画）
     if (msg == WM_MOUSEMOVE) {
         bool inside = HitTest(screenX, screenY);
-        if (inside != s_hover) {
-            s_hover = inside;
-            if (inside) play_ui_sound(L"BtMouseOver");  // 鼠标进入按钮 → 悬停音效
-            Redraw();
-        }
+        if (inside && !s_hover) play_ui_sound(L"BtMouseOver");
+        s_hover = inside;
         return false;
     }
     if (msg == WM_LBUTTONDOWN) {
         if (HitTest(screenX, screenY)) {
             s_mouseDown = true;
-            Redraw();
+            play_ui_sound(L"BtMouseClick");
         }
         return false;
     }
@@ -339,13 +317,17 @@ bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
             ToggleDailyCheckinWindow();
         }
         s_mouseDown = false;
-        Redraw();
         return false;
     }
     return false;
 }
 
 // ---- 更新循环 ----
+// 由服务端 dailyCheckinClose 包调用：下架/未开放时隐藏左侧按钮（与 ready 解耦，纯显隐）。
+void CheckinButton_SetVisible(bool v) {
+    s_visible = v;
+    if (s_layer) { try { s_layer->visible = v ? 1 : 0; } catch (...) {} }
+}
 void CheckinButton_Update() {
     if (!s_visible || !s_statusBarReady) return;
 
@@ -358,27 +340,65 @@ void CheckinButton_Update() {
             lastSW = sw;  lastSH = sh;
             s_posX = kDefPadX;
             s_posY = sh / 2 + 75;
-            if (s_layer) s_layer->RelMove(s_posX, s_posY);
+            // 按钮几何中心随分辨率更新（以 36x36 常态按钮中心为锚点）
+            s_centerX = kDefPadX + kBtnW / 2;
+            s_centerY = sh / 2 + 75 + kBtnH / 2;
+            // 以中心为锚点重定位（保持当前播放画布尺寸，中心不动）
+            if (s_layer) RelMoveCentered(s_btnW, s_btnH);
         }
     }
 
-    // 只有「服务端已配置 + 等级达标 + 当前有可签到天数」时才出框；否则连框都不要有。
-    // ready 由服务端快照置位，而服务端已对「未上架 / 低等级」拦截发包，故 ready 即代表已通过服务端校验。
-    bool show = IsDailyCheckinReady() && (GetDailyCheckinClaimableDay() >= 1);
-    if (!show) {
-        if (s_layer) s_layer->visible = 0;   // 隐藏整个图层，不画任何框
+    bool ready = IsDailyCheckinReady();
+    bool claimable = (GetDailyCheckinClaimableDay() >= 1);
+
+    // 先确保图层已创建并可见。ready=false（未收到快照/未到开启等级）时仍保持可见可点，
+    // 点击发 OPEN 请求去探测快照；否则会陷入「不显示->点不到->发不出 OPEN->收不到快照->永不 ready」死锁。
+    // 状态栏就绪后按钮即始终可见，ready 仅控制常态动画(idle/ready)与 claimable，不再决定是否显示。
+    if (!s_created) EnsureCreated();
+    if (!s_layer) return;
+    if (s_layer->visible != 1) s_layer->visible = 1;
+
+    // 未收到快照（ready=false）：用常态 idle 图标显示（替代黑框占位），保持图层可见可点；
+    // 玩家点击会发 OPEN 请求探测快照，收到快照后 ready 变 true 再播开场/常态。不隐藏。
+    if (!ready) {
+        s_levelReadyNotified = false;
+        if (!s_clipIdle.empty() && s_playClip != &s_clipIdle) {
+            PlayAnim(&s_clipIdle, true); // 常态常驻动画
+        }
+        AdvancePlayback();
         return;
     }
 
-    if (!s_created) EnsureCreated();
-    if (s_layer && s_layer->visible != 1) s_layer->visible = 1;
+    // 升级开场：ready 首次成立时播放 normal/0 一次(GA_FIRST)
+    if (!s_levelReadyNotified) {
+        s_levelReadyNotified = true;
+        if (!s_clipLvUp.empty()) {
+            PlayAnim(&s_clipLvUp, false);
+            s_lvUpStartTick = GetTickCount();
+            AdvancePlayback();
+            return; // 开场期间不处理常态切换
+        }
+        // 无开场动画则直接进入常态
+    }
 
-    static DWORD lastTick = 0;
-    DWORD now = GetTickCount();
-    if (now - lastTick < 400) return;
-    lastTick = now;
+    // 开场动画进行中：播完末帧（GA_FIRST 停末帧）或超时(兜底)后按可领与否分流
+    if (IsPlayingIntro()) {
+        DWORD now = GetTickCount();
+        bool introDone = (s_playFrame >= (int)s_playClip->frames.size() - 1)
+                         || (now - s_lvUpStartTick >= kLvUpMaxMs);
+        if (introDone) {
+            AnimClip* t = claimable ? &s_clipReady : &s_clipIdle;
+            if (!t->empty()) PlayAnim(t, true); // GA_REPEAT，图层缩回 36x36，坐标不动
+        }
+        AdvancePlayback();
+        return; // 开场期间锁定，不响应常态切换
+    }
 
-    Redraw();
+    // 常态：按 claimable 在 normal/2(可领) 与 normal/1(常驻) 间切换
+    // 签到完成后 claimable 变 false 会自动切回 normal/1
+    AnimClip* t = claimable ? &s_clipReady : &s_clipIdle;
+    if (!t->empty() && t != s_playClip) PlayAnim(t, true); // GA_REPEAT
+    AdvancePlayback();
 }
 
 // ---- 初始化 Hook ----

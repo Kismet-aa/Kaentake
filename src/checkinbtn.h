@@ -2,15 +2,16 @@
 #include "ztl/ztl.h"
 #include <windows.h>
 
-// Ã¿ÈÕÇ©µ½×´Ì¬À¸°´Å¥ ¡ª Ö±½ÓGr2DÍ¼²ã£¨·ÇCWnd£©£¬z=-500£¬µÍÓÚÁÄÌì´°
+// æ¯æ—¥ç­¾åˆ°çŠ¶æ€æ æŒ‰é’® â€” ç›´æ¥Gr2Då›¾å±‚ï¼ˆéCWndï¼‰ï¼Œz=-500ï¼Œä½äºèŠå¤©çª—
 //
-// ÌùÍ¼Â·¾¶£¨Ğè·ÅÈë UI.wz£©£º
-//   UI/UIWindow.img/DailyCheckin/btCheckin/normal/0    Ä¬ÈÏ×´Ì¬
-//   UI/UIWindow.img/DailyCheckin/btCheckin/mouseOver/0  Êó±êĞüÍ£
-//   UI/UIWindow.img/DailyCheckin/btCheckin/claimed/0    ÒÑÇ©µ½×´Ì¬
+// è´´å›¾è·¯å¾„ï¼ˆéœ€æ”¾å…¥ UI.wzï¼‰ï¼š
+//   UI/UIWindow.img/DailyCheckin/btCheckin/normal/0    é»˜è®¤çŠ¶æ€
+//   UI/UIWindow.img/DailyCheckin/btCheckin/mouseOver/0  é¼ æ ‡æ‚¬åœ
+//   UI/UIWindow.img/DailyCheckin/btCheckin/claimed/0    å·²ç­¾åˆ°çŠ¶æ€
 //
-// ÌùÍ¼´óĞ¡½¨Òé£º36¡Á36£¬Óë°´Å¥ÇøÓòÆ¥Åä¡£
+// è´´å›¾å¤§å°å»ºè®®ï¼š36Ã—36ï¼Œä¸æŒ‰é’®åŒºåŸŸåŒ¹é…ã€‚
 
 bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
                                       LRESULT* plResult);
+void CheckinButton_SetVisible(bool v);  // æœåŠ¡ç«¯ä¸‹æ¶/æœªå¼€æ”¾æ—¶éšè—å·¦ä¾§æŒ‰é’®
 void AttachCheckinBtnMod();

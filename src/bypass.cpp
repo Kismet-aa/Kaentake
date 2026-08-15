@@ -259,6 +259,17 @@ void CWvsApp::Run_hook(int* pbTerminate) {
                 if (!PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
                     break;
                 }
+                // CJK search input: the game's ISMsgProc pipeline has no WM_CHAR, so
+                // composed IME characters are pulled from the Win32 queue here and
+                // forwarded to the cash-shop search box while it is focused.
+                if (msg.message == WM_IME_CHAR || msg.message == WM_CHAR) {
+                    if (CashShopWnd_SearchActive()) {
+                        // consumed: do not let it reach TranslateMessage again (would
+                        // double the character)
+                        CashShopWnd_HandleChar((unsigned int)msg.wParam, msg.message == WM_IME_CHAR);
+                        continue;
+                    }
+                }
                 TranslateMessage(&msg);
                 DispatchMessageA(&msg);
                 // CWvsApp::ExtractComErrorCode(this, &hr);
