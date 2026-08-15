@@ -66,9 +66,6 @@ static int SafeDrawItemIconForSlot(void* pThis, IWzCanvas* pRawCanvas,
     return 0;
 }
 
-// 诊断计数器：记录本 hook 被调用的次数（仅 cash 覆盖分支），确认 hook 活跃性。
-static int g_nCashSlotDrawCount = 0;
-static int g_nCashSlotDrawLogged = 0;
 
 // Hook 入口（__fastcall 模拟 __thiscall），无 __try —— IWzCanvasPtr 参数在此安全。
 static void __fastcall DrawItemIconForSlot_hook(void* pThis, void* edx,
@@ -76,12 +73,6 @@ static void __fastcall DrawItemIconForSlot_hook(void* pThis, void* edx,
     int bMag2, int bPetDead, int bHideCashIcon, int nEquipItemQuality, int bHideQualityIcon) {
 
     if (bHideCashIcon == 0) {
-        // 诊断：每 100 次现金覆盖层绘制打印一次，确认 hook 在崩溃链中被调到。
-        g_nCashSlotDrawCount++;
-        if (g_nCashSlotDrawCount > g_nCashSlotDrawLogged + 99) {
-            g_nCashSlotDrawLogged = g_nCashSlotDrawCount;
-            LOG_INFO("DrawItemIconForSlot_hook: cash-overlay hit #%d, nItemID=0x%X", g_nCashSlotDrawCount, nItemID);
-        }
         // 现金覆盖层分支：用 SEH 包裹（经 SafeDraw → DoDraw 链路），阻止崩溃。
         SafeDrawItemIconForSlot(pThis, static_cast<IWzCanvas*>(pCanvas), nItemID, x, y,
             bProtectedItem, bMag2, bPetDead, bHideCashIcon, nEquipItemQuality, bHideQualityIcon);

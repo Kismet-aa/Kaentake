@@ -46,7 +46,6 @@ namespace sixrings {
 // 静态 ZRef 对象（8 字节数组），[0]=占位，[1]=实际物品指针（对应 ZRef 指针 +4 偏移）
 alignas(8) static void* g_ring52ZRef[2] = {nullptr, nullptr};
 alignas(8) static void* g_ring53ZRef[2] = {nullptr, nullptr};
-
 // 返回指定 BP 的影子 ZRef 对象起始地址（戒5/6 专用）
 static void* __cdecl ShadowZRefForBp(int bp) {
     switch (bp) {
@@ -287,6 +286,11 @@ void PatchRingSlotBound() {
 //   equip 区段 0x4E5D0C : 83 FE 33 7F 50   (cmp esi,0x33; jg)
 //   cash 区段 0x4E5DCC : 83 FE 33 7F 53   (cmp esi,0x33; jg)
 // 0x33=51，改成 0x37=55，让槽位 52/53 被客户端 Decode 接收
+// 2026-08-15 修复（方案A）：只抬 equip 段，cash 段保持 51 边界！
+// 原因：cash 段没有 shadow cave 保护（Decode_EquipTarget_cave 只挂 equip 段），
+// 若放开 52/53，原生 lea ecx,[eax+esi*8+0E7h] 会把 52/53 算到现金区(0x287/0x28F)，
+// 与现金帽(-101) 抢同一内存 -> 戒6图标被顶成空白 / 先帽后戒闪退（用户实测）。
+// 戒5/6 是普通戒指，走 equip 段 shadow 即可，不需要 cash 段放行。
 void PatchDecodeSlotBound() {
     void* pEquip = GetAddressByPatternQuiet(NULL, "83 FE 33 7F 50");
     if (pEquip) {
@@ -294,12 +298,7 @@ void PatchDecodeSlotBound() {
     } else {
         LOG_WARN("[SixRings] Decode equip bound pattern not found, skip");
     }
-    void* pCash = GetAddressByPatternQuiet(NULL, "83 FE 33 7F 53");
-    if (pCash) {
-        Patch1((uintptr_t)pCash + 2, 0x37);
-    } else {
-        LOG_WARN("[SixRings] Decode cash bound pattern not found, skip");
-    }
+    // 注意：不再 patch cash 段边界（83 FE 33 7F 53），保持 51，避免与现金帽冲突
 }
 
 // ============ 5. CUIEquip::Draw 主循环上限 51 -> 55 ============
@@ -461,6 +460,10 @@ __declspec(naked) void DrawHasItem_Bp53_shadow_cave() {
         test ecx, ecx
         jz  draw_empty
         mov esi, ecx                      ; v20 = 物品指针
+        xor edi, edi                      ; 复位 edi！原生 0x7FEEE7 在此清零 edi，
+                                          ; 缺失会让 edi 残留上一 BP 的 BP-1 值，经 0x7FEF30-32
+                                          ; push edi 污染 bMag2/bPetDead/bHideCashIcon，
+                                          ; 导致 bHideCashIcon!=0 -> 图标不画（BP53 消失根因）
         mov dword ptr [ebp - 1Ch], 1      ; v44 = 1 (HasItem)
         jmp kDrawCommonJoin
     draw_empty:
@@ -544,6 +547,10 @@ __declspec(naked) void DblClick_OccBp53_cave() {
     native_occ:
         ; 原生 0x4F0B72 用 var_1C(非CD)+0x28B 索引，戒指多槽全判空 -> 永远替换1号位。
         ; 改用 GetRingCharData 取真 CD，检查 GetItem 数组槽占用（起点 CD+0xEB）。
+        ; BUG(2026-08-15): call GetRingCharData 是 __cdecl 会破坏 edx，
+        ;   之前 mov ecx,edx 用垃圾 bodyPart 导致 12/13/15/16 占用判断全乱 +
+        ;   越界崩溃(target=0xCBA24907 量级)。改为从栈恢复 bodyPart：
+        ;   栈布局 push eax,ecx,edx -> [esp]=edx原值,[esp+4]=ecx原值,[esp+8]=eax原值。
         push eax
         push ecx
         push edx
@@ -551,7 +558,7 @@ __declspec(naked) void DblClick_OccBp53_cave() {
         test eax, eax
         jz  native_empty
         mov esi, eax
-        mov ecx, edx
+        mov ecx, dword ptr [esp]                ; ecx = bodyPart (从栈取回，edx 已被 call 破坏)
         shl ecx, 3                              ; ecx = bodyPart*8
         cmp dword ptr [esi + ecx + 0xEB], 0     ; CD + bodyPart*8 + 0xEB (GetItem 槽)
         pop edx
