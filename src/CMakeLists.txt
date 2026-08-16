@@ -24,7 +24,7 @@ add_library(injector SHARED
     uiDamageRank.cpp
     F12test.cpp
     dailycheckin.cpp
-    checkinbtn.cpp
+    hudbuttons.cpp
     SetItemInfo.cpp
     cashshopwnd.cpp
     damageskin.cpp
@@ -40,8 +40,8 @@ target_link_libraries(injector PRIVATE
     WzLib
 )
 
-# å‡½æ•°çº§é“¾æ¥ + æœªç”¨ä»£ç /æ•°æ®å‰¥ç¦»ï¼Œç¼©å° Release DLL ä½“ç§¯
-# (Detours é™æ€åº“å«å®Œæ•´åæ±‡ç¼–å¼•æ“ï¼Œä¸å¼€ /Gy+/OPT:REF ä¼šå…¨é‡ç¼–å…¥)
+# º¯Êı¼¶Á´½Ó + Î´ÓÃ´úÂë/Êı¾İ°şÀë£¬ËõĞ¡ Release DLL Ìå»ı
+# (Detours ¾²Ì¬¿âº¬ÍêÕû·´»ã±àÒıÇæ£¬²»¿ª /Gy+/OPT:REF »áÈ«Á¿±àÈë)
 target_compile_options(injector PRIVATE /Gy)
 target_link_options(injector PRIVATE /OPT:REF /OPT:ICF)
 

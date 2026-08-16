@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================
-// cashshopwnd.h ¡ª shared surface of the standalone Cash Shop window.
+// cashshopwnd.h â€” shared surface of the standalone Cash Shop window.
 //
 // See cashshopwnd.cpp for the design. Only the opcode pair and the three entry
 // points PacketDispatcher.cpp / bypass.cpp / hook.h need are declared here, which
@@ -15,7 +15,7 @@ class CInPacket;
 // BEAUTY 0x372C/D, WEAPON_TINT 0x372E/F), so this is the next free pair under the
 // even = request / odd = reply convention. 0x372B is free but odd and so cannot be
 // a CP. Server halves are net.opcodes.RecvOpcode.CASHSHOP_WINDOW_ACTION /
-// SendOpcode.CASHSHOP_WINDOW_SYNC ¡ª equal only by convention, nothing enforces it,
+// SendOpcode.CASHSHOP_WINDOW_SYNC â€” equal only by convention, nothing enforces it,
 // so change both sides or neither.
 static constexpr unsigned short kCashShopActionOpcode = 0x3730;   // client -> server
 static constexpr unsigned short kCashShopSyncOpcode   = 0x3731;   // server -> client
@@ -26,7 +26,14 @@ void CashShopWnd_HandleSync(CInPacket* pPacket);
 
 // Ask the server to open the windowed shop (e.g. via the GM command). The server replies
 // with the full state (Open+Index+Cash) and the window appears on the next main-thread Tick.
-void SendOpenRequest();
+namespace CashShopWnd {
+    void SendOpenRequest();
+}
+
+// Open the windowed shop and jump straight to the damage-skin sub page (tab 99, cat 1).
+// Driven by the left-side cash-shop button: clicking its hover icon opens the shop already
+// on the damage-skin page so the player never has to navigate there by hand.
+void OpenToDamageSkin();
 
 // Per-frame driver from CWvsApp::CallUpdate_hook (bypass.cpp). Creating a CWnd is a
 // main-thread job, so the server's "open" arrives as a flag and is acted on here.

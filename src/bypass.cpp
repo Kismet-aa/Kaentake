@@ -12,7 +12,7 @@
 #include "ztl/ztl.h"
 #include "wvs/clientsocket.h"
 #include "uiDamageRank.h"
-#include "checkinbtn.h"
+#include "hudbuttons.h"
 #include "cashshopwnd.h"
 
 #include <windows.h>
@@ -27,8 +27,6 @@ extern bool DamageRank_HandleMouseMessage(
         LRESULT* plResult);
 
 extern void CheckinButton_Update();
-extern void DamageSkinButton_Update();
-extern void DamageSkinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* plResult);
 
 namespace {
 
@@ -228,7 +226,7 @@ void CWvsApp::CallUpdate_hook(int tCurTime) {
         reinterpret_cast<void(__thiscall*)(CActionMan*)>(0x00411BBB)(CActionMan::GetInstance());
     }
     CheckinButton_Update();
-    DamageSkinButton_Update();
+    CashShopButton_Update();
     CashShopWnd_Tick();
 }
 
@@ -380,7 +378,7 @@ int CWndMan::TranslateMessage_hook(
     // unrelated game buttons with a pinned hit-rect.
     DamageRank_HandleMouseMessage(msg, wParam, lParam, plResult);
     CheckinButton_HandleMouseMessage(msg, wParam, lParam, plResult);
-    DamageSkinButton_HandleMouseMessage(msg, wParam, lParam, plResult);
+    CashShopButton_HandleMouseMessage(msg, wParam, lParam, plResult);
 
     return CWndMan::TranslateMessage(this, msg, wParam, lParam, plResult);
 }

@@ -29,6 +29,7 @@
 #include "wvs/wndman.h"
 #include "WzLib/IWzProperty.h"
 #include "ztl/ztl.h"
+#include "damageskin_share.h"
 
 #include <atomic>
 #include <map>
@@ -41,8 +42,6 @@
 // forward PickerLog to LOG_INFO so it is actually written to kaentake.log
 #define PickerLog LOG_INFO
 
-// ???æŽ????????????????????å°??????????????????????????????????????????? hook ????
-static void DSBtn_EnsureCreated();
 
 namespace {
 
@@ -1932,22 +1931,9 @@ int __fastcall CWndMan__ProcessKey_hook(void* pThis, void* /*edx*/, unsigned a2,
     return CWndMan__ProcessKey(pThis, a2, a3, a4);
 }
 
-// ???æŽ??????DSBtn_EnsureCreated ?????????????????????????????å°????
-// ??????????? HUD???????????????????????????? HUD æœ???????
-// ????? Gr2D ?????????????????????? StatusBarOnCreate ????????????
-// ??AttachCheckinBtnMod ?????????????? orig ?????? detour???????????æ ???
-using t_DSStatusBarOnCreate = void(__thiscall*)(void*, void*);
-static t_DSStatusBarOnCreate DSStatusBarOnCreate_orig =
-    reinterpret_cast<t_DSStatusBarOnCreate>(0x008D01B2);
-
-void __fastcall DSStatusBarOnCreate_hook(void* pThis, void* /*edx*/, void* pData) {
-    DSStatusBarOnCreate_orig(pThis, pData);   // ??????????????????????? detour
-    DSBtn_EnsureCreated();
-}
 
 static void AttachDamageSkinPickerMod() {
     ATTACH_HOOK(CWndMan__ProcessKey, CWndMan__ProcessKey_hook);
-    ATTACH_HOOK(DSStatusBarOnCreate_orig, DSStatusBarOnCreate_hook);  // ????????????????æŽ??
 }
 
 } // namespace
@@ -2032,179 +2018,96 @@ void AttachDamageSkinMod() {
     AttachUnitDamageRendering();           // Format hook + unit wrappers
 
     ATTACH_HOOK(CMob_OnHit_orig, CMob_OnHit_hook);
-    AttachDamageSkinPickerMod();
     ATTACH_HOOK(g_pOrigGetSkillLevel, GetSkillLevel_hook);   // ?????????????????? ?????(+x)
 }
 
 // ===========================================================================
-// ???è·????????????????Gr2D ??????z=-500???????????????
-//
-// ??? -> ??/?????????????????????????? 5910000 ??????????
-// ???????é­? WZ ???????????????????????????????
+// DamageSkinShare -- cross-TU access surface for the cashshop page.
+// Implemented here (same TU) so it can reach the anonymous-namespace engine
+// data and the old apply/purchase senders without exposing their internals.
 // ===========================================================================
+namespace DamageSkinShare {
 
-static int s_dsBtnW = 36;   // ??????????å¨??????????????å°?
-static int s_dsBtnH = 36;   // ?????
-// Below statusbar layer z 0xC00615D0 (-1073343024) so the expanded chat
-// panel draws over this button; still inside native UI z band (above world).
-static constexpr int kDSLayerZ  = -1073343500;
-static constexpr int kDSPadX    = 10;
-static constexpr int kDSAboveCheckin = 50;   // ?????????ä½??????????? 50px????2???????
+const std::vector<int>& GetSkinIds() {
+    return g_vSkinIds;
+}
 
-static IWzGr2DLayerPtr s_dsLayer;
-static IWzCanvasPtr     s_dsCanvas;
-static int  s_dsPosX    = 0;
-static int  s_dsPosY    = 0;
-static bool s_dsVisible = true;
-static bool s_dsHover   = false;
-static bool s_dsDown    = false;
-static bool s_dsCreated = false;
+bool IsOwned(int skinId) {
+    for (int id : g_vOwnedSkins)
+        if (id == skinId) return true;
+    return false;
+}
 
-static IWzCanvasPtr DSBtn_BuildCanvas() {
-    IWzCanvasPtr canvas;
-    PcCreateObject<IWzCanvasPtr>(L"Canvas", canvas, nullptr);
-    if (!canvas) return IWzCanvasPtr();
+int GetActiveSkin() {
+    return g_nDamageSkin;
+}
 
-    // ??????????????? icon??NoRed0 ?? 8 ??????????????? img ????å°??
-    IWzCanvasPtr pThumb;
-    int defW = 36, defH = 36;   // ?????????????
+bool HasThumb(int skinId) {
+    auto it = g_mDamageSkinProp.find(skinId);
+    return it != g_mDamageSkinProp.end() && it->second.pNoRed0 != nullptr;
+}
+
+bool DrawThumb(IWzCanvasPtr c, int skinId, int x, int y, int maxW, int maxH) {
+    if (!c) return false;
     try {
-        LoadDamageSkin();   // ????????????????? WZ
-        // default state (g_nDamageSkin==0) maps to the default skin id so the
-        // status-bar icon shows the default damage skin instead of the fallback.
-        int effId = (g_nDamageSkin != 0) ? g_nDamageSkin : kDefaultDamageSkinId;
-        auto it = g_mDamageSkinProp.find(effId);
-        if (it != g_mDamageSkinProp.end() && it->second.pNoRed0) {
-            Ztl_variant_t v;
-            if (SUCCEEDED(it->second.pNoRed0->get_item(const_cast<wchar_t*>(L"8"), &v)) &&
-                v.vt == VT_UNKNOWN)
-                pThumb = IWzCanvasPtr(v.GetUnknown(false, false));
-        }
-    } catch (...) {}
-
-    // ??????????????? img ??å°???????????????çº?
-    int w = defW, h = defH;
-    if (pThumb) {
+        LoadDamageSkin();
+        auto it = g_mDamageSkinProp.find(skinId);
+        if (it == g_mDamageSkinProp.end() || !it->second.pNoRed0) return false;
+        Ztl_variant_t v;
+        if (FAILED(it->second.pNoRed0->get_item(const_cast<wchar_t*>(L"8"), &v)))
+            return false;
+        if (v.vt != VT_UNKNOWN) return false;
+        IWzCanvasPtr pThumb(v.GetUnknown(false, false));
+        if (!pThumb) return false;
         UINT tw = 0, th = 0;
         pThumb->get_width(&tw); pThumb->get_height(&th);
-        if (tw > 0 && th > 0) { w = (int)tw; h = (int)th; }
-    }
-    s_dsBtnW = w; s_dsBtnH = h;
-    canvas->Create(w, h, vtMissing, vtMissing);
+        if (tw == 0 || th == 0) return false;
 
-    bool drawn = false;
-    if (pThumb) {
-        try {
-            canvas->CopyEx(0, 0, pThumb, CANVAS_ALPHATYPE::CA_REMOVEALPHA,
-                           w, h, 0, 0, w, h, Ztl_variant_t());
-            drawn = true;
-        } catch (...) {}
-    }
+        constexpr int kPad = 2;
+        int usableW = maxW - kPad, usableH = maxH - kPad;
+        if (usableW <= 0) usableW = 1;
+        if (usableH <= 0) usableH = 1;
+        double sx = (double)usableW / (double)tw;
+        double sy = (double)usableH / (double)th;
+        double s  = (sx < sy) ? sx : sy;
+        if (s > 1.0) s = 1.0;
+        int drawW = (int)((double)tw * s + 0.5);
+        int drawH = (int)((double)th * s + 0.5);
+        int dstX = x + (maxW - drawW) / 2;
+        int dstY = y + (maxH - drawH) / 2;
 
-    if (!drawn) {
-        // ???????????????????????????
-        int cx = w / 2, cy = h / 2;
-        canvas->DrawRectangle(cx - 7, cy - 7, 14, 14, 0xFFE09020u);
-        canvas->DrawRectangle(cx - 5, cy - 5, 10, 10, 0xFF202020u);
-    }
-    return canvas;
-}
-
-static void DSBtn_Redraw() {
-    if (!s_dsLayer) return;
-    IWzCanvasPtr canvas = DSBtn_BuildCanvas();
-    if (!canvas) return;
-    s_dsLayer->RemoveCanvas(0);
-    s_dsLayer->InsertCanvas(canvas, 0, 255, 255, 100, 100);
-    s_dsLayer->width  = s_dsBtnW;
-    s_dsLayer->height = s_dsBtnH;
-    s_dsCanvas = canvas;
-}
-
-static void DSBtn_EnsureCreated() {
-    if (s_dsCreated) return;
-    auto gr = get_gr();
-    if (!gr || !CWndMan::IsInstantiated()) return;
-    int sw = get_screen_width(), sh = get_screen_height();
-    s_dsPosX = kDSPadX;
-    s_dsPosY = sh / 2 + 75 - kDSAboveCheckin;
-
-    IWzCanvasPtr initial = DSBtn_BuildCanvas();
-    if (!initial) return;
-    s_dsLayer = gr->CreateLayer(0, 0, s_dsBtnW, s_dsBtnH, kDSLayerZ,
-                                static_cast<IUnknown*>(initial), vtMissing);
-    if (!s_dsLayer) return;
-    {
-        IUnknownPtr hudOrigin;
-        auto wndMan = CWndMan::GetInstance();
-        if (wndMan)
-            hudOrigin = static_cast<IUnknown*>(wndMan->GetOrgWindowEx(CWnd::Origin_LT));
-        if (hudOrigin) s_dsLayer->origin = static_cast<IUnknown*>(hudOrigin);
-    }
-    s_dsLayer->width   = s_dsBtnW;
-    s_dsLayer->height  = s_dsBtnH;
-    s_dsLayer->color   = 0xFFFFFFFF;
-    s_dsLayer->visible = 1;
-    s_dsLayer->RelMove(s_dsPosX, s_dsPosY);
-    s_dsCanvas  = initial;
-    s_dsCreated = true;
-    play_ui_sound(L"BtMouseOver");
-}
-
-static bool DSBtn_HitTest(int x, int y) {
-    if (!s_dsVisible || !s_dsLayer) return false;
-    if (x < s_dsPosX || y < s_dsPosY ||
-        x >= s_dsPosX + s_dsBtnW || y >= s_dsPosY + s_dsBtnH)
+        c->CopyEx(dstX, dstY, pThumb, CANVAS_ALPHATYPE::CA_REMOVEALPHA,
+                  drawW, drawH, 0, 0, (int)tw, (int)th, Ztl_variant_t());
+        return true;
+    } catch (...) {
         return false;
-    return true;
-}
-
-void DamageSkinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* /*plResult*/) {
-    if (!s_dsCreated || !s_dsVisible) return;
-    int x = static_cast<short>(lParam & 0xFFFF);
-    int y = static_cast<short>((lParam >> 16) & 0xFFFF);
-    if (msg == WM_MOUSEMOVE) {
-        bool inside = DSBtn_HitTest(x, y);
-        if (inside != s_dsHover) {
-            s_dsHover = inside;
-            if (inside) play_ui_sound(L"BtMouseOver");
-            DSBtn_Redraw();
-        }
-        return;
-    }
-    if (msg == WM_LBUTTONDOWN) {
-        if (DSBtn_HitTest(x, y)) { s_dsDown = true; DSBtn_Redraw(); }
-        return;
-    }
-    if (msg == WM_LBUTTONUP) {
-        if (s_dsDown && DSBtn_HitTest(x, y)) {
-            // ?è°????????????????????????????????????
-            if (CUIDamageSkinPicker::ms_pInstance) {
-                CUIDamageSkinPicker::ms_pInstance->Destroy();
-                CUIDamageSkinPicker::ms_pInstance = nullptr;
-            } else {
-                new CUIDamageSkinPicker();
-            }
-        }
-        s_dsDown = false;
-        DSBtn_Redraw();
     }
 }
 
-void DamageSkinButton_Update() {
-    if (!s_dsCreated || !s_dsVisible) return;
-    int sw = get_screen_width(), sh = get_screen_height();
-    static int lastSW = 0, lastSH = 0;
-    if (sw != lastSW || sh != lastSH) {
-        lastSW = sw; lastSH = sh;
-        s_dsPosX = kDSPadX;
-        s_dsPosY = sh / 2 + 75 - kDSAboveCheckin;
-        if (s_dsLayer) s_dsLayer->RelMove(s_dsPosX, s_dsPosY);
-    }
-    // ?????????????æµ???æŽ????????/?è°????????????æ•??
-    static int lastSkin = -2;
-    if (g_nDamageSkin != lastSkin) {
-        lastSkin = g_nDamageSkin;
-        DSBtn_Redraw();
-    }
+void SendPurchase(int skinId) {
+    Send_DamageSkinPurchase(skinId);
 }
+
+void SendApply(int skinId) {
+    Send_DamageSkinApply(skinId);
+}
+
+void SetActive(int skinId) {
+    SetActiveDamageSkin(skinId);
+}
+
+void MarkOwned(int skinId) {
+    if (skinId <= 0) return;
+    for (int id : g_vOwnedSkins)
+        if (id == skinId) return;
+    g_vOwnedSkins.push_back(skinId);
+}
+
+void ReplaceOwned(const std::vector<int>& owned) {
+    g_vOwnedSkins.clear();
+    g_vOwnedSkins.reserve(owned.size());
+    for (int id : owned)
+        if (id > 0) g_vOwnedSkins.push_back(id);
+}
+
+}  // namespace DamageSkinShare

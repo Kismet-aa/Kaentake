@@ -51,6 +51,7 @@ void ApplyAnimeToPlayerAvatar(int animeId);   // itemeff.cpp£º±¾µØÓ¦ÓÃ/»¹Ô­¶¯ÂþÆ
 #include "hook.h"
 #include "debug.h"
 #include "cashshopwnd.h"
+#include "damageskin_share.h"
 
 #include "wvs/iteminfo.h"
 #include "wvs/packet.h"
@@ -128,6 +129,13 @@ constexpr unsigned char kResp_ApplyOwned  = 8;
 constexpr unsigned char kAction_ApplyAnime = 7;
 // ·þÎñ¶ËÓ¦ÓÃ½á¹û¡£+ code, itemId£¨0³É¹¦ 1Î´ÓµÓÐ 2·Ç·¨£©
 constexpr unsigned char kResp_ApplyAnime  = 9;
+// ÉËº¦Æ¤·ô£¨»Ã»¯ tab ¶þ¼¶·ÖÀà£©£ºÓ¦ÓÃ/»¹Ô­£¨0=»¹Ô­£©¡£+ int itemId
+// £¨Ìæ´úÔ­ 0x110 DAMAGE_SKIN_APPLY ¶ÀÁ¢Ð­Òé£»ÈÚºÏÉÌ³ÇºóÍ³Ò»×ßÉÌ³ÇÍ¨µÀ£¬Ð£Ñé×ßÊý¾Ý¿â£©
+constexpr unsigned char kAction_ApplyDamage = 10;
+// ÉÌ³Ç´ò¿ª/¹ºÂòºóÍÆËÍÒÑÓµÓÐµÄÉËº¦Æ¤·ôÁÐ±í¡£+ count, count * (int id)
+constexpr unsigned char kResp_DamageOwned = 10;
+// Ó¦ÓÃÒÑ¹ºÂòÉËº¦Æ¤·ôµÄ½á¹û¡£+ code, itemId£¨0³É¹¦ 1Î´ÓµÓÐ 2·Ç·¨Æ¤·ô£©
+constexpr unsigned char kResp_ApplyDamage  = 11;
 
 // Indexed by the server's BUY_* codes. Kept bounds-guarded at every use so a server that
 // grows a new code degrades to "Purchase failed." on an un-updated DLL rather than
@@ -583,6 +591,9 @@ const CatDef kCats[] = {
     // ¸ß¼¶ÃÀÈÝ(id=98)µÄÈý¸ö¶þ¼¶×Ó·ÖÀà£º·¢ÐÍ/Á³ÐÍ/·ôÉ«¡£Ã¿¸ö¶ÔÓ¦Ò»¸ö·þÎñ¶Ë bucket
     // (98,0)/(98,1)/(98,2)£¬Ä¿Â¼À´×ÔºóÌ¨ cashshop_window_beauty ±í¡£
     { 98, 0, "·¢ÐÍ" }, { 98, 1, "Á³ÐÍ" }, { 98, 2, "·ôÉ«" },
+    // »»»¯¹¦ÄÜ£¨¶¯ÂþÆ¤·ô/ÉËº¦Æ¤·ô£©µÄ¶þ¼¶×Ó·ÖÀà
+    { 99, 0, "¶¯ÂþÆ¤·ô" },
+    { 99, 1, "ÉËº¦Æ¤·ô" },
 };
 constexpr int kCatCount = static_cast<int>(_countof(kCats));
 
@@ -593,7 +604,7 @@ struct TabDef { int id; const char* name; };
 // Ä¿Â¼ÓÉ·þÎñ¶Ë cashshop_window_beauty ±íÇý¶¯£¬¸´ÓÃ±ê×¼Íø¸ñ + ¹ºÂò/Ó¦ÓÃ¡£
 const TabDef kTabs[] = {
     { 2, "×°±¸" }, { 3, "ÏûºÄ" }, { 5, "ÉèÖÃ" }, { 6, "³èÎï" }, { 7, "»î¶¯" },
-    { -1, "Æ¤·ô»Ã»¯" }, { 98, "¸ß¼¶ÃÀÈÝ" },
+    { 99, "»Ã»¯¹¦ÄÜ" }, { 98, "¸ß¼¶ÃÀÈÝ" },
 };
 constexpr int kTabCount = static_cast<int>(_countof(kTabs));
 constexpr int kTabAnime  = 5;   // kTabs ÏÂ±ê£º¶¯ÂþÆ¤·ô×ÓÒ³
@@ -814,8 +825,8 @@ inline int BgTabX(int i) { return kBgTabX0 + i * (kBgTabW + kBgTabGap); }
 // own (see ClassifyKey), so a legend for them was restating what the player already knows.
 constexpr int kCartMax  = 20;
 constexpr int kCartCols = 5;
-constexpr int kCartBox  = 34;                      // measured off the plate's wells
-constexpr int kCartGap  = 2;                       // 34 + 2 keeps the painted 36px pitch
+constexpr int kCartBox  = 26;                      // measured off the plate's wells
+constexpr int kCartGap  = 10;                      // 26 + 10 = 36, keep icon aligned to the plate wells
 // The cart's own head is SHORT: it labels a strip inside a pane rather than opening one, so
 // it takes a plain 18px #CCCCCC strip and a hairline instead of the full 25 + red rule a
 // pane head carries. Using the pane head here would put a second red rule halfway down the
@@ -929,9 +940,9 @@ constexpr int kSbThumbSrcH = 25, kSbThumbCap = 6;
 constexpr int kCols = 6, kRows = 4, kCellW = 86, kCellH = 88;   // 24 visible slots
 constexpr int kCellX0  = kGridX + 4;
 constexpr int kCellY0  = kPaneTop + kContentDY;
-constexpr int kCellBox = 36;                   // IconInBox centres a 32px icon inside it
+constexpr int kCellBox = 40;                   // IconInBox centres a 32px icon inside it
 constexpr int kCellBoxDX = (kCellW - kCellBox) / 2;
-constexpr int kCellBoxDY = 5;
+constexpr int kCellBoxDY = 1;
 // DrawItemIconForSlot positions icons by their BOTTOM-LEFT baseline, like the game's own
 // inventory: to land a 32px icon inside a box whose top-left
 // is (bx, by), draw at (bx + 1, by + kIconBaseline).
@@ -983,6 +994,8 @@ constexpr DWORD kColShade    = 0xFFEEEEEE;   // the tab band body, flat
 constexpr DWORD kColRule     = 0xFFDDDDDD;   // the band lip, and every hairline
 constexpr DWORD kColLine     = 0xFF99AABB;   // Skill/line, the stock list separator
 constexpr DWORD kColAccent   = 0xFF99BBCC;   // pale blue: title bevel, and the category strip
+constexpr DWORD kColSel      = 0xFFDDE6EE;   // selected cell: pale fill highlight, no border
+constexpr DWORD kColHover    = 0xFFEEF3F8;   // hovered cell: lighter fill highlight, no border
 constexpr DWORD kColAccent2  = 0xFF7E9FB8;   // its darker partner
 constexpr DWORD kColBevel    = 0xFF8899BB;   // the title box inner bevel, as decoded
 constexpr DWORD kColFootLip1 = 0xFFBBCCDD;   // the footer band's three-row lighter lip
@@ -1109,6 +1122,11 @@ int g_loadedVersion = -1;             // ±¾µØ buckets ¶ÔÓ¦µÄ°æ±¾ºÅ
 
 std::atomic<bool> g_bWantOpen{ false };
 std::atomic<bool> g_bCatalogDirty{ false };
+// Set when the left-side cash-shop button asks to open straight on the damage-skin page;
+// consumed by OpenWindow once the window instance exists on the main thread.
+static bool g_bPendingDamageSkin{ false };
+// Forward declaration; the definition lives near OpenWindow() (further down the file).
+static int DamageCatIndex();
 // Raised by the receive thread when a cart purchase succeeded; the window empties the
 // cart on the MAIN thread, because the cart is window state and nothing else may touch it.
 std::atomic<bool> g_bCartBought{ false };
@@ -1142,6 +1160,7 @@ void SendOpenRequest() {
     p.Encode1(kAction_Open);
     Send(p);
 }
+
 
 void SendRequestOwned() {
     COutPacket p(kCashShopActionOpcode);
@@ -1179,6 +1198,15 @@ void SendApplyOwned(int itemId) {
 void SendApplyAnime(int itemId) {
     COutPacket p(kCashShopActionOpcode);
     p.Encode1(kAction_ApplyAnime);
+    p.Encode4(itemId);
+    Send(p);
+}
+
+// Ó¦ÓÃ/»¹Ô­ÉËº¦Æ¤·ô£º·¢ itemId£¨0=»¹Ô­£©£¬·þÎñ¶ËÐ£ÑéÓµÓÐ£¨DB Ð£Ñé£©ºó setDamageSkinActive + ¹ã²¥¡£
+// Ìæ´úÔ­ 0x110 DAMAGE_SKIN_APPLY ¶ÀÁ¢Ð­Òé£»ÈÚºÏÉÌ³ÇºóÈ«²¿×ßÉÌ³ÇÍ¨µÀ£¨Êý¾ÝÐ£Ñé×ßÊý¾Ý¿â£©¡£
+void SendApplyDamage(int itemId) {
+    COutPacket p(kCashShopActionOpcode);
+    p.Encode1(kAction_ApplyDamage);
     p.Encode4(itemId);
     Send(p);
 }
@@ -2117,6 +2145,22 @@ public:
 
     // --- taxonomy helpers ---------------------------------------------------
     int TabId() const { return kTabs[m_nTab].id; }
+    // Transform page = tier-1 tab id 99 (anime skin / damage skin).
+    bool IsTransformTab() const { return m_nTab == kTabAnime; }
+    // Whether the selected tier-2 category is the damage-skin page.
+    bool IsDamageSkinCat() const {
+        if (m_nTab != kTabAnime) return false;
+        if (m_nCat < 0 || m_nCat >= kCatCount) return false;
+        const CatDef& c = kCats[m_nCat];
+        return c.tab == DamageSkinShare::kDamageTab && c.sub == DamageSkinShare::kDamageCat;
+    }
+    // Whether the selected tier-2 category is the anime-skin page.
+    bool IsAnimeSkinCat() const {
+        if (m_nTab != kTabAnime) return false;
+        if (m_nCat < 0 || m_nCat >= kCatCount) return false;
+        const CatDef& c = kCats[m_nCat];
+        return c.tab == kAnimeTab && c.sub == kAnimeCat;
+    }
     static int TabX(int i) { return kTabX0 + i * kTabPitch; }
 
     // Rows of kCats that belong to the current tab.
@@ -2164,13 +2208,20 @@ public:
         out.clear();
         // ¶¯ÂþÆ¤·ô×ÓÒ³£ºÄ¿Â¼ÍêÈ«ÓÉºóÌ¨ cashshop_window_anime Çý¶¯ ¡ª¡ª ´Ó·þÎñ¶Ë
         // tab=99/cat=0 µÄ bucket ¶Á£¨Ãû×Ö×ß±¾µØ WZ£¬ÒÑÓµÓÐÓÃ g_ownedAnimeSkins£©¡£
+        // Transform page: route by tier-2 category (anime 99,0 / damage 99,1).
         if (m_nTab == kTabAnime) {
-            auto it = g_buckets.find(BucketKey(kAnimeTab, kAnimeCat));
-            if (it == g_buckets.end()) return;         // Ä¿Â¼Î´µ½´ï -> ¿Õ£¨ÏÔÊ¾ Loading£©
+            if (m_nCat < 0 || m_nCat >= kCatCount) return;
+            const CatDef& c = kCats[m_nCat];
+            auto it = g_buckets.find(BucketKey(c.tab, c.sub));
+            if (it == g_buckets.end()) return;
             for (const Entry& src : it->second) {
                 Entry e = src;
-                e.name  = ResolveItemName(e.itemId);   // ·þÎñ¶ËÖ»ÏÂ·¢ id/ÅÅÐò/ÉÏÏÂ¼Ü£¬Ãû×Ö°´ itemId ×ß±¾µØ WZ
-                e.owned = (g_ownedAnimeSkins.count(e.itemId) > 0);
+                if (c.sub == kAnimeCat) {
+                    e.name  = ResolveItemName(e.itemId);
+                    e.owned = (g_ownedAnimeSkins.count(e.itemId) > 0);
+                } else if (c.sub == DamageSkinShare::kDamageCat) {
+                    e.owned = DamageSkinShare::IsOwned(e.itemId);
+                }
                 out.push_back(e);
             }
             return;
@@ -2226,7 +2277,6 @@ public:
     }
     bool CurrentCategoryLoaded() const {
         std::lock_guard<std::mutex> lk(g_mtx);
-        if (m_nTab == kTabAnime) return g_loaded.count(BucketKey(kAnimeTab, kAnimeCat)) != 0;
         if (m_nCat < 0 || m_nCat >= kCatCount) return true;
         const CatDef& c = kCats[m_nCat];
         return g_loaded.count(BucketKey(c.tab, c.sub)) != 0;
@@ -2236,12 +2286,8 @@ public:
     // because clicking down a category list fires one of these per click.
     void EnsureCategoryRequested() {
         int tab, cat;
-        if (m_nTab == kTabAnime) {
-            tab = kAnimeTab; cat = kAnimeCat;
-        } else {
-            if (m_nCat < 0 || m_nCat >= kCatCount) return;
-            tab = kCats[m_nCat].tab; cat = kCats[m_nCat].sub;
-        }
+        if (m_nCat < 0 || m_nCat >= kCatCount) return;
+        tab = kCats[m_nCat].tab; cat = kCats[m_nCat].sub;
         const int key = BucketKey(tab, cat);
         {
             std::lock_guard<std::mutex> lk(g_mtx);
@@ -3228,14 +3274,16 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
     // white plate itself, opened by a flat header strip and its red rule.
     const int paneH = kPaneBottom - kPaneTop;
     const CatDef* cd = (m_nCat >= 0 && m_nCat < kCatCount) ? &kCats[m_nCat] : nullptr;
-    const char* gridHead = (m_nTab == kTabAnime) ? "ÒÑ»¹Ô­"
+    const char* gridHead = IsAnimeSkinCat() ? "ÒÑ»¹Ô­"
                          : (cd ? cd->name : "Ïî");
     DrawSectionHead(c, kGridX, kPaneTop, kGridW, gridHead, "");
 
     // The count sits left of the box, and reports what is ON SCREEN -- so while a filter is
     // typed it counts the matches, which is the number that is actually useful.
     char head[40];
-    if (m_nSearchLen) {
+    if (IsDamageSkinCat()) {
+        _snprintf(head, sizeof(head), "%d ¸öÆ¤·ô", static_cast<int>(vis.size()));
+    } else if (m_nSearchLen) {
         _snprintf(head, sizeof(head), "%d ¸öËÑË÷½á¹û", static_cast<int>(vis.size()));
     } else {
         _snprintf(head, sizeof(head), "%d ¸öµÀ¾ß", static_cast<int>(vis.size()));
@@ -3243,16 +3291,19 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
     head[sizeof(head) - 1] = 0;
     StrRight(c, kF_HeadR, kSearchX - 8, kPaneTop + (kHeadH - 12) / 2, head);
 
-    DrawSunken(c, kSearchX, kSearchY, kSearchW, kSearchH);
-    if (m_bSearchActive) Border(c, kSearchX, kSearchY, kSearchW, kSearchH, kColFrame);
-    if (m_nSearchLen) {
-        char shown[kSearchMax + 2];
-        _snprintf(shown, sizeof(shown), "%s%s", m_szSearch, m_bSearchActive ? "_" : "");
-        shown[sizeof(shown) - 1] = 0;
-        Str(c, kF_Text, kSearchX + 5, kSearchY + (kSearchH - 12) / 2, shown);
-    } else {
-        Str(c, kF_Dim, kSearchX + 5, kSearchY + (kSearchH - 12) / 2,
-            m_bSearchActive ? "_" : "ÔÚÕâÀïËÑË÷ÄãÏëÒªµÄÎïÆ·...");
+    // ÉËº¦Æ¤·ôÒ³£º²»ÏÔÊ¾ËÑË÷¿ò£¨Æ¤·ôÎÞÃû³Æ¿ÉËÑ£¬±ÜÃâÎó½â£©¡£ÆäÓàÒ³Ãæ±£Áô¡£
+    if (!IsDamageSkinCat()) {
+        DrawSunken(c, kSearchX, kSearchY, kSearchW, kSearchH);
+        if (m_bSearchActive) Border(c, kSearchX, kSearchY, kSearchW, kSearchH, kColFrame);
+        if (m_nSearchLen) {
+            char shown[kSearchMax + 2];
+            _snprintf(shown, sizeof(shown), "%s%s", m_szSearch, m_bSearchActive ? "_" : "");
+            shown[sizeof(shown) - 1] = 0;
+            Str(c, kF_Text, kSearchX + 5, kSearchY + (kSearchH - 12) / 2, shown);
+        } else {
+            Str(c, kF_Dim, kSearchX + 5, kSearchY + (kSearchH - 12) / 2,
+                m_bSearchActive ? "_" : "ÔÚÕâÀïËÑË÷ÄãÏëÒªµÄÎïÆ·...");
+        }
     }
 
     const int first = m_nScroll * kCols;
@@ -3273,20 +3324,23 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
             // Only the two states that CHANGE are drawn: the selection, and the hover frame.
             // Ñ¡ÖÐ/hover ½öÃè±ß£¬²»Ìî³ä£¨±ÜÃâ¸²¸ÇÍ¼±ê£©
             if (sel) {
-                Border(c, x, y, kCellW - 1, kCellH - 1, kColLine);
-            } else if (has && m_nHoverCell == cell) {
                 Border(c, x, y, kCellW - 1, kCellH - 1, kColFrame);
+            } else if (has && m_nHoverCell == cell) {
+                Border(c, x, y, kCellW - 1, kCellH - 1, kColLine);
             }
 
             // The icon well is the stock inventory cell, drawn on EVERY slot whether it
             // is filled or not: a grid of empty wells reads as "nothing in this
             // category", where bare plate reads as "the window failed to draw".
             const int bx = x + kCellBoxDX, by = y + kCellBoxDY;
-            if (sel) DrawSunken(c, bx, by, kCellBox, kCellBox);   // repaint over the selection
             if (!has) continue;
 
             const Entry& e = vis[idx];
-            IconInBox(c, e.itemId, bx, by, kCellBox);
+            if (IsDamageSkinCat()) {
+                DamageSkinShare::DrawThumb(c, e.itemId, bx, by, kCellBox, kCellBox);
+            } else {
+                IconInBox(c, e.itemId, bx, by, kCellBox);
+            }
             if (CartIndexOfItem(e.itemId) >= 0) {
                 // Already in the cart: a corner flag on the well. A border would be lost
                 // against the selection frame, and a tint would fight the icon.
@@ -3307,42 +3361,45 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
             // TWO LINES, broken on a space. One 79px line cut 89% of real catalogue names
             // mid-word ("Abyssal Aris", "Crunchy Fri"); two 86px lines carry 87% of them
             // whole, which is the entire reason the grid gave up a column.
-            char nm[64];
-            _snprintf(nm, sizeof(nm), "%s", RealName(e).c_str());
-            nm[sizeof(nm) - 1] = 0;
-            if (TextW(fi, nm) <= maxw) {
-                StrCenter(c, fi, cx, by + kCellBox + 4, nm);
-            } else {
-                // The last space that still fits, so the break lands between words.
-                int cut = -1;
-                for (int k = 0; nm[k]; ++k) {
-                    if (nm[k] != ' ') continue;
-                    nm[k] = 0;
-                    const bool fits = TextW(fi, nm) <= maxw;
-                    nm[k] = ' ';
-                    if (!fits) break;
-                    cut = k;
-                }
-                char l1[64], l2[64];
-                if (cut > 0) {
-                    _snprintf(l1, sizeof(l1), "%.*s", cut, nm);
-                    _snprintf(l2, sizeof(l2), "%s", nm + cut + 1);
+            // ÉËº¦Æ¤·ôÒ³£º²»ÏÔÊ¾Ãû³Æ£¨Æ¤·ôÖ»ÓÐ id£¬Ãû³ÆÎÞÒâÒå£©£¬Ö»ÏÔÊ¾ËõÂÔÍ¼+¼Û¸ñ¡£
+            if (!IsDamageSkinCat()) {
+                char nm[64];
+                _snprintf(nm, sizeof(nm), "%s", RealName(e).c_str());
+                nm[sizeof(nm) - 1] = 0;
+                if (TextW(fi, nm) <= maxw) {
+                    StrCenter(c, fi, cx, by + kCellBox + 4, nm);
                 } else {
-                    // One word longer than the cell: hard-clip it and carry the remainder.
-                    _snprintf(l1, sizeof(l1), "%s", nm);
+                    // The last space that still fits, so the break lands between words.
+                    int cut = -1;
+                    for (int k = 0; nm[k]; ++k) {
+                        if (nm[k] != ' ') continue;
+                        nm[k] = 0;
+                        const bool fits = TextW(fi, nm) <= maxw;
+                        nm[k] = ' ';
+                        if (!fits) break;
+                        cut = k;
+                    }
+                    char l1[64], l2[64];
+                    if (cut > 0) {
+                        _snprintf(l1, sizeof(l1), "%.*s", cut, nm);
+                        _snprintf(l2, sizeof(l2), "%s", nm + cut + 1);
+                    } else {
+                        // One word longer than the cell: hard-clip it and carry the remainder.
+                        _snprintf(l1, sizeof(l1), "%s", nm);
+                        l1[sizeof(l1) - 1] = 0;
+                        Clip(fi, l1, maxw);
+                        _snprintf(l2, sizeof(l2), "%s", nm + strlen(l1));
+                    }
                     l1[sizeof(l1) - 1] = 0;
-                    Clip(fi, l1, maxw);
-                    _snprintf(l2, sizeof(l2), "%s", nm + strlen(l1));
+                    l2[sizeof(l2) - 1] = 0;
+                    Clip(fi, l2, maxw);
+                    StrCenter(c, fi, cx, by + kCellBox + 4, l1);
+                    StrCenter(c, fi, cx, by + kCellBox + 17, l2);
                 }
-                l1[sizeof(l1) - 1] = 0;
-                l2[sizeof(l2) - 1] = 0;
-                Clip(fi, l2, maxw);
-                StrCenter(c, fi, cx, by + kCellBox + 4, l1);
-                StrCenter(c, fi, cx, by + kCellBox + 17, l2);
             }
 
-            // ¶¯ÂþÆ¤·ôÎª"Ó¦ÓÃ"¶ø·Ç"¹ºÂò"£¬¼Û¸ñÐÐÏÔÊ¾ËùÐèµÀ¾ßÃû³Æ+ÊýÁ¿£¨Èç"Ê¯ÁñÊ¯Ä¸¿ó x1"£©¡£
-            if (m_nTab == kTabAnime) {
+            // ¶¯ÂþÆ¤·ô/ÉËº¦Æ¤·ô£¨»Ã»¯ tab ×ÓÒ³£©Îª"Ó¦ÓÃ/¹ºÂò"£¬¼Û¸ñÐÐÏÔÊ¾ËùÐèµÀ¾ßÃû³Æ+ÊýÁ¿£¨Èç"Ê¯ÁñÊ¯Ä¸¿ó x1"£©¡£
+            if (IsAnimeSkinCat() || IsDamageSkinCat()) {
                 if (e.payItem) {
                     char pr[56];
                     std::string payName = ResolveItemName(e.payItem);
@@ -3492,13 +3549,10 @@ void CUICashShop::DrawPreview(IWzCanvasPtr c, const std::vector<Entry>& vis) {
     // "CART" is baked into the plate; only the fill count is drawn.
     StrRight(c, kF_HeadR, kPrevX + kPrevW - 7, kCartHeadY + (kCartHeadH - 12) / 2, head);
     for (int i = 0; i < kCartMax; ++i) {
-        const int bx = kCartX0 + (i % kCartCols) * (kCartBox + kCartGap);
+        const int bx = kCartX0 + (i % kCartCols) * (kCartBox + kCartGap) + ((i % kCartCols) >= 1 ? 1 : 0);
         const int by = kCartY + 2 + (i / kCartCols) * (kCartBox + kCartGap);
         if (i >= m_nCartCount) continue;
         IconInBox(c, m_cart[i].itemId, bx, by, kCartBox);
-        // Hovering a filled well is the only hint that it can be removed, so it gets the
-        // selection frame rather than the pale hairline an empty cell would take.
-        if (m_nCartHover == i) Border(c, bx, by, kCartBox, kCartBox, kColFrame);
     }
 
     // CASH. The two captions and their recessed value fields are painted into the plate, so
@@ -3536,8 +3590,12 @@ void CUICashShop::DrawBuyBar(IWzCanvasPtr c) {
     // ¶¯ÂþÆ¤·ô / ÃÀ·¢Íâ¹Û£ºÎ´ÓµÓÐ -> BUY£¨¹ºÂò£©£¬ÒÑÓµÓÐ -> APPLY£¨Ó¦ÓÃ£©¡£
     bool selOwned = false;
     if ((anime || beauty) && m_nSelItemId) {
-        std::lock_guard<std::mutex> lk(g_mtx);
-        selOwned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0);
+        if (IsDamageSkinCat()) {
+            selOwned = DamageSkinShare::IsOwned(m_nSelItemId);
+        } else {
+            std::lock_guard<std::mutex> lk(g_mtx);
+            selOwned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0);
+        }
     }
     // ÆÕÍ¨°´Å¥Óë¶¯Âþ/ÃÀ·¢°´Å¥ÍêÈ«Ò»ÖÂ£ºÒ»ÂÉÔËÐÐÊ±»­×Ö£¨DrawButton£©£¬ÆúÓÃÓ¢ÎÄ¿¾×ÖÌùÍ¼ BtBuy/BtCart¡£
     // ¶¯Âþ BUY µÄ m_pBtBuyAnime ÔÚ WZ ÖÐ²»´æÔÚ ¡ú art ¿Õ ¡ú DrawVanillaButton ×Ô¶¯»ØÍË»­×Ö£»¡°»¹Ô­¡±Ìù m_pBtCart µþ×Ö¡£
@@ -3631,7 +3689,7 @@ int CUICashShop::OnMouseMove(int rx, int ry) {
 
     m_nCartHover = -1;
     for (int i = 0; i < m_nCartCount; ++i) {
-        const int bx = kCartX0 + (i % kCartCols) * (kCartBox + kCartGap);
+        const int bx = kCartX0 + (i % kCartCols) * (kCartBox + kCartGap) + ((i % kCartCols) >= 1 ? 1 : 0);
         const int by = kCartY + 2 + (i / kCartCols) * (kCartBox + kCartGap);
         if (In(rx, ry, bx, by, kCartBox, kCartBox)) { m_nCartHover = i; break; }
     }
@@ -3650,7 +3708,7 @@ int CUICashShop::OnMouseMove(int rx, int ry) {
     //     ÔöÇ¿ÖÐÎÄ°æ»á´Ó CItemInfo::GetEquipItem À­»ù´¡ÊôÐÔ£»·Ç×°±¸ÀàÓÉ¸Ãº¯ÊýÄÚ²¿
     //     µÄ GetEquipItem ·µ»Ø¿Õ¶ø×Ô¶¯Ìø¹ý»æÖÆ£©¡£
     EnsureTooltip();
-    const bool animeHover = (m_nTab == kTabAnime);
+    const bool animeHover = IsTransformTab();
     if (animeHover) {
         GetTooltip()->ClearToolTip();
     } else if (hover >= 0) {
@@ -3706,10 +3764,10 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
     // and previews, double click pins that same item into the cart.
     if (msg == WM_LBUTTONDBLCLK) {
         // ¶¯ÂþÆ¤·ô tab£ºË«»÷²»½øÈë¹ºÎï³µ£¬Ö±½ÓÎÞ·´Ó¦£¨Æ¤·ôÖ»ÄÜÍ¨¹ý BUY/APPLY °´Å¥²Ù×÷£©¡£
-        if (m_nTab == kTabAnime) return;
+        if (IsTransformTab()) return;
         // A cart well: take it back out. Symmetric with the gesture that put it in.
         for (int i = 0; i < m_nCartCount; ++i) {
-            const int bx = kCartX0 + (i % kCartCols) * (kCartBox + kCartGap);
+            const int bx = kCartX0 + (i % kCartCols) * (kCartBox + kCartGap) + ((i % kCartCols) >= 1 ? 1 : 0);
             const int by = kCartY + 2 + (i / kCartCols) * (kCartBox + kCartGap);
             if (In(rx, ry, bx, by, kCartBox, kCartBox)) {
                 CartToggle(m_cart[i].itemId, m_cart[i].price);
@@ -3749,7 +3807,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
 
         // The search box takes focus when clicked and gives it up on any click outside,
         // which is the only way to get the arrow keys back to the preview.
-        if (In(rx, ry, kSearchX, kSearchY, kSearchW, kSearchH)) {
+        // ÉËº¦Æ¤·ôÒ³£º²»Ìá¹©ËÑË÷¿ò£¬µã»÷¸ÃÇøÓòÖ±½ÓÂä¿Õ£¨²»Çå¿ÕÒÑÓÐËÑË÷Ì¬£©¡£
+        if (!IsDamageSkinCat() && In(rx, ry, kSearchX, kSearchY, kSearchW, kSearchH)) {
             SearchSetActive(true);
             return;
         }
@@ -3821,19 +3880,31 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                 if (m_nTab == kTabAnime || m_nTab == kTabBeauty) {
                     play_ui_sound(L"BtMouseClick");
                     bool owned = false;
-                    { std::lock_guard<std::mutex> lk(g_mtx); owned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0); }
+                    if (IsDamageSkinCat()) {
+                        owned = DamageSkinShare::IsOwned(m_nSelItemId);
+                    } else {
+                        std::lock_guard<std::mutex> lk(g_mtx); owned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0);
+                    }
                     if (owned) {
-                        if (m_nTab == kTabAnime) {
+                        if (IsDamageSkinCat()) {
+                            SendApplyDamage(m_nSelItemId);   // ÉÌ³ÇÍ¨µÀÓ¦ÓÃ£¨DB Ð£ÑéÓµÓÐ£©£¬·þÎñ¶Ë»Ø°üºó SetActive ÉúÐ§
+                            _snprintf(g_szStatus, sizeof(g_szStatus), "ÕýÔÚÓ¦ÓÃÉËº¦Æ¤·ô¡¡%s ...", RealNameFor(m_nSelItemId).c_str());
+                        } else if (m_nTab == kTabAnime) {
                             ApplyAnimeToPlayerAvatar(m_nSelItemId);   // ¶¯Âþ£º±¾µØÁ¢¼´µþ¼Ó
-                            SendApplyAnime(m_nSelItemId);             // ÉÏ±¨·þÎñ¶Ë³Ö¾Ã»¯£¨setAnimeCapOverlay + ¹ã²¥£©
+                            SendApplyAnime(m_nSelItemId);             // ÉÏ±¨·þÎñ¶Ë³Ö¾Ã»¯
                             _snprintf(g_szStatus, sizeof(g_szStatus), "ÒÑÓ¦ÓÃ¶¯ÂþÆ¤·ô¡¡%s", RealNameFor(m_nSelItemId).c_str());
                         } else {
-                            SendApplyOwned(m_nSelItemId);   // ÃÀ·¢£º·¢Ó¦ÓÃ·â°ü£¬·þÎñ¶Ë setHair/setFace/setSkinColor
+                            SendApplyOwned(m_nSelItemId);   // ÃÀ·¢
                             _snprintf(g_szStatus, sizeof(g_szStatus), "ÕýÔÚÓ¦ÓÃÍâ¹Û¡¡%s ...", RealNameFor(m_nSelItemId).c_str());
                         }
                     } else {
-                        SendBuy(m_nSelItemId);          // not owned: buy (server charges 1x 4300020)
-                        _snprintf(g_szStatus, sizeof(g_szStatus), "ÕýÔÚ¹ºÂòÍâ¹Û¡¡%s ...", RealNameFor(m_nSelItemId).c_str());
+                        if (IsDamageSkinCat()) {
+                            SendBuy(m_nSelItemId);   // ÉÌ³ÇÍ¨µÀ¹ºÂò£¨·þÎñ¶Ë°´ price_type=2 ¿ÛÖ¸¶¨µÀ¾ß£¬DB Ð£Ñé£©
+                            _snprintf(g_szStatus, sizeof(g_szStatus), "ÕýÔÚ¹ºÂòÉËº¦Æ¤·ô¡¡%s ...", RealNameFor(m_nSelItemId).c_str());
+                        } else {
+                            SendBuy(m_nSelItemId);          // not owned: buy (server charges 1x 4300020)
+                            _snprintf(g_szStatus, sizeof(g_szStatus), "ÕýÔÚ¹ºÂòÍâ¹Û¡¡%s ...", RealNameFor(m_nSelItemId).c_str());
+                        }
                     }
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
                     InvalidateRect(nullptr);
@@ -3864,6 +3935,14 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
         if (m_nBuyCartPressed) {
             m_nBuyCartPressed = 0;
             if (In(rx, ry, kCartBuyX, kBtnY, kBtnW, kBtnH)) {
+                                if (IsDamageSkinCat()) {
+                    play_ui_sound(L"BtMouseClick");
+                    SendApplyDamage(0);   // ÉÌ³ÇÍ¨µÀ»¹Ô­£¨·þÎñ¶Ë setDamageSkinActive=0£©
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "ÕýÔÚ»¹Ô­ÉËº¦Æ¤·ô ...");
+                    g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    InvalidateRect(nullptr);
+                    return;
+                }
                 if (m_nTab == kTabAnime) {
                     play_ui_sound(L"BtMouseClick");
                     ApplyAnimeToPlayerAvatar(0);  // »¹Ô­£º±¾µØÇå³ý¶¯ÂþÆ¤·ôµþ¼Ó
@@ -3927,6 +4006,16 @@ void ClampToScreen(int& x, int& y) {
     if (y < 0) y = 0;
 }
 
+// Absolute index of the damage-skin category row in kCats (tab 99 / cat 1), resolved
+// at run time so the layout array can change without this breaking.
+static int DamageCatIndex() {
+    for (int i = 0; i < kCatCount; ++i)
+        if (kCats[i].tab == DamageSkinShare::kDamageTab &&
+            kCats[i].sub == DamageSkinShare::kDamageCat)
+            return i;
+    return 0;
+}
+
 void OpenWindow() {
     if (CUICashShop::ms_pInstance) {
         // Already open. Ignore a duplicate OPEN push instead of closing the window,
@@ -3941,6 +4030,11 @@ void OpenWindow() {
              x, y, get_screen_width(), get_screen_height());
     SendRequestOwned();
     new CUICashShop(x, y);
+    if (g_bPendingDamageSkin) {
+        g_bPendingDamageSkin = false;
+        CUICashShop::ms_pInstance->SelectTab(kTabAnime);
+        CUICashShop::ms_pInstance->SelectCat(DamageCatIndex());
+    }
 }
 
 // =====================================================
@@ -4135,6 +4229,35 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
             g_bCatalogDirty.store(true);
             break;
         }
+        case kResp_DamageOwned: {   // ÒÑÓµÓÐµÄÉËº¦Æ¤·ôÁÐ±í£¨DB È¨ÍþÏÂ·¢£¬È«Á¿¸²¸Ç±¾µØ g_vOwnedSkins£©
+            const int n = r.Decode4();
+            if (r.bad || n < 0 || n > 4096) break;
+            std::vector<int> tmp;
+            tmp.reserve(n);
+            for (int i = 0; i < n; ++i) { const int id = r.Decode4(); if (r.bad) break; if (id > 0) tmp.push_back(id); }
+            DamageSkinShare::ReplaceOwned(tmp);
+            g_bCatalogDirty.store(true);
+            break;
+        }
+        case kResp_ApplyDamage: {   // ÉËº¦Æ¤·ôÓ¦ÓÃ½á¹û£¨0³É¹¦ 1Î´ÓµÓÐ 2·Ç·¨£©
+            const unsigned char code = r.Decode1();
+            const int itemId = r.Decode4();
+            if (r.bad) break;
+            if (code == 0) {
+                DamageSkinShare::SetActive(itemId);   // ±¾µØÁ¢¼´ÇÐ»»äÖÈ¾£¨Óë g_nDamageSkin Í¬²½£©
+                if (itemId == 0) {
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "ÒÑ»¹Ô­ÉËº¦Æ¤·ô");
+                } else {
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "ÒÑÓ¦ÓÃÉËº¦Æ¤·ô¡¡%s", RealNameFor(itemId).c_str());
+                }
+            } else {
+                const char* m = (code == 1) ? "ÉÐÎ´ÓµÓÐ¸ÃÆ¤·ô" : "¸ÃÆ¤·ôÎÞÐ§";
+                _snprintf(g_szStatus, sizeof(g_szStatus), "Ó¦ÓÃÊ§°Ü£º%s", m);
+            }
+            g_szStatus[sizeof(g_szStatus) - 1] = 0;
+            g_bCatalogDirty.store(true);
+            break;
+        }
         case kResp_ApplyAnime: {   // ¶¯ÂþÆ¤·ôÓ¦ÓÃ½á¹û£¨0³É¹¦ 1Î´ÓµÓÐ 2·Ç·¨£©
             const unsigned char code = r.Decode1();
             const int itemId = r.Decode4();
@@ -4180,4 +4303,19 @@ void CashShopWnd_Tick() {
         g_szStatus[0] = 0;
         OpenWindow();
     }
+}
+
+
+// Open the windowed shop and jump straight to the damage-skin sub page (tab 99, cat 1).
+// Used by the left-side cash-shop button: clicking its hover icon opens the shop already
+// on the damage-skin page, so the player never has to navigate there by hand.
+void OpenToDamageSkin() {
+    using namespace CashShopWnd;
+    if (CUICashShop::ms_pInstance) {
+        CUICashShop::ms_pInstance->SelectTab(kTabAnime);
+        CUICashShop::ms_pInstance->SelectCat(DamageCatIndex());
+        return;
+    }
+    CashShopWnd::SendOpenRequest();
+    g_bPendingDamageSkin = true;
 }
