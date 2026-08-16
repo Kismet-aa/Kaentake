@@ -50,7 +50,6 @@ void AttachResManMod();
 void AttachAvatarDataMod();
 void AttachItemEffectMod();
 void RebuildLocalAvatar();   // 触发本机玩家 Avatar 全量重建（动漫皮肤加载期 img 替换）
-void ApplyCachedAnimeOnLogin();  // 登录后主动应用本地缓存的动漫皮肤覆盖（不依赖打开美容院）
 void AttachResolutionMod();
 void PatchBossHPBar(int nScreenWidth);
 void AttachMobHpTagMod();          // Boss 血条数值显示
@@ -64,7 +63,6 @@ void AttachDailyCheckinMod();
 void RecenterDailyCheckinWindow();   // call after resolution change to keep the window centred
 void AttachCheckinBtnMod();          // status-bar check-in button
 void AttachF12test();
-void AttachBeautyShopMod();
 void AttachDamageSkinMod();          // damage skin (render + picker + net)
 void DamageSkin_HandleInbound(CInPacket* p);  // inbound 0x170..0x173 dispatcher
 void AttachSixRingsMod();          // 六戒(戒5/戒6)
@@ -110,7 +108,6 @@ inline void AttachClientHooks() {
     AttachDailyCheckinMod();
     AttachCheckinBtnMod();
     AttachF12test();//F12 测试功能
-    AttachBeautyShopMod();
     AttachDamageSkinMod();
     AttachSixRingsMod();
     AttachUIUserInfoDetail();

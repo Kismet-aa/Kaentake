@@ -164,12 +164,14 @@ void EquipView_AddCheckBox(CWnd* pParent) {
 void EquipView_OnChildNotify(CWnd* pThis, int a2, int a3, int a4) {
     // a3==200 是复选框状态变更通知；a2 是被点击控件的 ID
     if (a3 == 200 && (unsigned int)a2 == kCheckEquipView) {
-        // 原版逻辑是 checkbox 直接翻转+发包，缺：CUIGameOpt 没"确认"按钮，所以没确认。
-        // 改为：只翻转本地状态 + 置脏标记，等 CUIGameOpt 关闭/SaveGlobal hook 时统一上报，
-        // 模拟原版 CUISysOpt "确认按钮" 语义。
+        // 翻转本地状态并立即上报服务端。
+        // 此前延迟到 CConfig::SaveGlobal hook flush，但 SaveGlobal 属于系统设置窗
+        // (CUISysOpt)，游戏设置窗(CUIGameOpt)关闭不触发它，导致 toggle 包永不发出、
+        // 开关形同虚设（确定后不生效、重开被服务端旧值覆盖）。故改为即时发包。
         g_bAllowViewEquip = !g_bAllowViewEquip;
-        g_bEquipViewDirty = true;
-        LOG_INFO("[EquipView] toggled UI (pending flush) -> %d", (int)g_bAllowViewEquip);
+        g_bEquipViewDirty = false;
+        SendEquipViewToggle();
+        LOG_INFO("[EquipView] toggled + sent -> %d", (int)g_bAllowViewEquip);
     }
 }
 

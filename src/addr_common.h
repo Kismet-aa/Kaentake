@@ -1,22 +1,23 @@
 // ============================================================
-// addr_common.h â€” è·¨åŠŸèƒ½å…±äº«çš„å®¢æˆ·ç«¯ç¡¬ç¼–ç åœ°å€ / å‡½æ•°æŒ‡é’ˆ
+// addr_common.h ¡ª ¿ç¹¦ÄÜ¹²ÏíµÄ¿Í»§¶ËÓ²±àÂëµØÖ· / º¯ÊıÖ¸Õë
 //
-// ç”± cashshop èåˆè®¡åˆ’å¼•å…¥ï¼šå¤šä¸ªåŠŸèƒ½çª—å£ï¼ˆbeautyshop / cashshop / dailycheckin /
-// damageskinï¼‰éƒ½ä¾èµ–åŒä¸€æ‰¹ v83 å®¢æˆ·ç«¯åœ°å€ã€‚æœ¬æ–‡ä»¶ç”¨ C++17 inline å˜é‡é›†ä¸­å®šä¹‰ï¼Œ
-// ä¿è¯è·¨ç¿»è¯‘å•å…ƒ (TU) å”¯ä¸€å®šä¹‰ï¼Œæ¶ˆé™¤å¤šé‡å®šä¹‰ (LNK2005) é“¾æ¥é”™è¯¯ã€‚
+// ÓÉ cashshop ÈÚºÏ¼Æ»®ÒıÈë£º¶à¸ö¹¦ÄÜ´°¿Ú£¨cashshop / dailycheckin / damageskin /
+// sixrings µÈ£©¶¼ÒÀÀµÍ¬Ò»Åú v83 ¿Í»§¶ËµØÖ·¡£±¾ÎÄ¼şÓÃ C++17 inline ±äÁ¿¼¯ÖĞ¶¨Òå£¬
+// ±£Ö¤¿ç·­Òëµ¥Ôª (TU) Î¨Ò»¶¨Òå£¬Ïû³ı¶àÖØ¶¨Òå (LNK2005) Á´½Ó´íÎó¡£
 //
-// å‘½åä»¥ beautyshop.cpp ç°æœ‰å‘½åä¸ºå‡†ï¼ˆå…¶å·²ç¼–è¯‘é€šè¿‡å¹¶éªŒè¯ï¼‰ï¼Œcashshopwnd.cpp æ”¹ä¸ºå¼•ç”¨
-// æœ¬æ–‡ä»¶çš„åå­—ï¼ˆè§ cashshopwnd.cpp ä¸­çš„é‡æ˜ å°„ï¼‰ã€‚
+// ×¢Òâ£ºÃÀÈİÔº¶ÀÁ¢´°¿Ú£¨beautyshop.cpp£©ÒÑÓÚ 2026-08-16 ·ÏÆú£¬¹¦ÄÜÈÚºÏ½øÉÌ³Ç
+// £¨cashshopwnd.cpp£©£»Æä¶¯ÂşÆ¤·ôºËĞÄÂß¼­£¨g_nCurrentAnimeCapOverlay /
+// ApplyAnimeToPlayerAvatar / 0x174 µÇÂ¼ÏÂ·¢£©Ç¨Èë itemeff.cpp¡£
 //
-// å¿…é¡»åœ¨ä½¿ç”¨æ–¹ pch.h / wvs/packet.h ä¹‹å includeï¼ˆt_SendPacket ä¾èµ– COutPacket å®Œæ•´ç±»å‹ï¼‰ã€‚
+// ±ØĞëÔÚÊ¹ÓÃ·½ pch.h / wvs/packet.h Ö®ºó include£¨t_SendPacket ÒÀÀµ COutPacket ÍêÕûÀàĞÍ£©¡£
 // ============================================================
 #pragma once
 
-// æ³¨æ„ï¼šæœ¬æ–‡ä»¶ç”¨åˆ° COutPacket (t_SendPacket)ï¼Œå› æ­¤å¿…é¡»åœ¨ä½¿ç”¨æ–¹çš„
-// "wvs/packet.h" ä¹‹å includeã€‚beautyshop.cpp / cashshopwnd.cpp å‡å·²åœ¨
-// include æœ¬æ–‡ä»¶ä¹‹å‰åŒ…å«äº† wvs/packet.hï¼Œæ•…æ­¤å¤„ä¸å†è‡ªè¡Œ include pch.hã€‚
+// ×¢Òâ£º±¾ÎÄ¼şÓÃµ½ COutPacket (t_SendPacket)£¬Òò´Ë±ØĞëÔÚÊ¹ÓÃ·½µÄ
+// "wvs/packet.h" Ö®ºó include¡£beautyshop.cpp / cashshopwnd.cpp ¾ùÒÑÔÚ
+// include ±¾ÎÄ¼şÖ®Ç°°üº¬ÁË wvs/packet.h£¬¹Ê´Ë´¦²»ÔÙ×ÔĞĞ include pch.h¡£
 
-// ---- å…±äº«åœ°å€å¸¸é‡ï¼ˆä¸ beautyshop.cpp åŒåœ°å€ï¼Œå·² IDA éªŒè¯ï¼‰-------------------
+// ---- ¹²ÏíµØÖ·³£Á¿£¨Óë beautyshop.cpp Í¬µØÖ·£¬ÒÑ IDA ÑéÖ¤£©-------------------
 inline constexpr uintptr_t kAddr_ClientSocket_Instance   = 0x00BE7914;
 inline constexpr uintptr_t kAddr_ClientSocket_SendPacket = 0x0049637B;
 inline constexpr uintptr_t kAddr_play_ui_sound           = 0x00989588;
@@ -30,12 +31,12 @@ inline constexpr uintptr_t kAddr_AvatarLook_ctor         = 0x004283FE;
 inline constexpr uintptr_t kAddr_CAvatar_Init            = 0x0045149F;
 inline constexpr int       kAvatarScale                  = 100;
 
-// cashshop ç‰¹æœ‰ã€ä½†ä¸æœ¬ DLL å…¶å®ƒåŠŸèƒ½åŒæºçš„åœ°å€
+// cashshop ÌØÓĞ¡¢µ«Óë±¾ DLL ÆäËü¹¦ÄÜÍ¬Ô´µÄµØÖ·
 inline constexpr uintptr_t kAddr_InputSystem      = 0x00BEC33C;
 inline constexpr uintptr_t kAddr_GetCursorPos     = 0x0059A388;
 inline constexpr uintptr_t kAddr_FuncKeyMappedMan = 0x00BED5A0;
 
-// ---- å…±äº«ç±»å‹åˆ«å ---------------------------------------------------------
+// ---- ¹²ÏíÀàĞÍ±ğÃû ---------------------------------------------------------
 using t_play_ui_sound   = void(__cdecl*)(const wchar_t*);
 using t_SendPacket      = void(__thiscall*)(void*, const COutPacket&);
 using t_ZRefCAvatar_Alloc = void*(__thiscall*)(void*);
@@ -44,7 +45,7 @@ using t_AvatarLook_ctor = void*(__thiscall*)(void*, void*);
 using t_CAvatar_Init    = void(__thiscall*)(void*, void*, int, void*, void*,
                                             int, int, int, int, int);
 
-// ---- å…±äº«å‡½æ•°æŒ‡é’ˆï¼ˆinlineï¼Œè·¨ TU å”¯ä¸€ï¼‰-------------------------------------
+// ---- ¹²Ïíº¯ÊıÖ¸Õë£¨inline£¬¿ç TU Î¨Ò»£©-------------------------------------
 inline auto play_ui_sound =
     reinterpret_cast<t_play_ui_sound>(kAddr_play_ui_sound);
 inline auto ClientSocket_SendPacket =

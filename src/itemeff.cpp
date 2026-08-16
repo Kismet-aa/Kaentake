@@ -3,6 +3,7 @@
 #include "wvs/avatar.h"
 #include "wvs/iteminfo.h"
 #include "wvs/util.h"
+#include "wvs/packet.h"
 #include "ztl/ztl.h"
 #include <map>
 #include <excpt.h>
@@ -11,10 +12,19 @@
 
 #define AVATAR_OFFSET 0x88
 
-// 动漫皮肤覆盖 ID（定义于 beautyshop.cpp）。
+// 动漫皮肤覆盖 ID（定义于本文件，美容院 beautyshop.cpp 已废弃、动漫皮肤逻辑迁入本文件）。
 // 由 GetCharacterImgEntry hook 在“加载期”替换本机玩家帽子的 img，
 // 不写回 AvatarLook 帽槽，因此服务器 updateCharLook 不会覆盖、也不会触发反作弊。
-extern int g_nCurrentAnimeCapOverlay;
+int g_nCurrentAnimeCapOverlay = 0;
+
+// 应用/移除动漫皮肤到本机玩家：只设置覆盖 ID 并触发本地 Avatar 重建。
+// animeId=0 表示移除覆盖。由商城“皮肤幻化”tab（cashshopwnd）应用/还原时调用，
+// 以及登录时服务端主动下发（beauty::HandleResponse kResp_AnimeLogin）调用。
+void ApplyAnimeToPlayerAvatar(int animeId) {
+    g_nCurrentAnimeCapOverlay = animeId;
+    // 触发本地 Avatar 重建（内部已做空指针与异常保护）
+    RebuildLocalAvatar();
+}
 
 // 本地玩家加载标志：进入本机玩家 CAvatar 的 PrepareActionLayer 时置 true，退出时清 false。
 // 仅用于标记“本机玩家”，驱动登录重新应用逻辑；替换门控已由 g_bAnimeOverlayActive 接管。
@@ -211,4 +221,47 @@ void AttachItemEffectMod() {
     // 动漫皮肤：单一手术点——加载期替换帽槽 img，不再写回 AvatarLook 帽槽
     ATTACH_HOOK(CAvatar__PrepareActionLayer, CAvatar__PrepareActionLayer_hook);
     ATTACH_HOOK(CActionMan__GetCharacterImgEntry, GetCharacterImgEntry_hook);
+}
+
+// ===== 0x174 BEAUTY_RESULT 收包（PacketDispatcher 路由）=====
+// 美容院独立窗口已废弃（功能融合进商城 cashshop），0x174 槽位数据（RESP_OPEN/RESP_DATA）
+// 不再下发；仅保留 RESP_ANIME_LOGIN：登录时服务端主动下发动漫皮肤覆盖（来源 char_appearance）。
+namespace beauty {
+    // 安全读取器：按 +0x0C 的“声明长度”做边界检查，不用 CInPacket::CanRead
+    // （其 m_uDataLen 偏移在该 build 上不可靠，damageskin.cpp/cashshopwnd.cpp 同款约定）。
+    struct Reader {
+        CInPacket* p;
+        explicit Reader(CInPacket* pPacket) : p(pPacket) {}
+        unsigned short GetTotalLength() const {
+            unsigned char* base = reinterpret_cast<unsigned char*>(p);
+            return *reinterpret_cast<unsigned short*>(base + 0xC);
+        }
+        bool CanRead(size_t n) const {
+            return p->GetOffset() + n <= GetTotalLength();
+        }
+        unsigned char Decode1() {
+            if (!CanRead(1)) return 0;
+            return p->Decode<unsigned char>();
+        }
+        int Decode4() {
+            if (!CanRead(4)) return 0;
+            return p->Decode<int>();
+        }
+    };
+
+    static constexpr int kResp_AnimeLogin = 2;
+    void HandleResponse(CInPacket* pPacket) {
+        if (!pPacket) return;
+        size_t entryOff = pPacket->GetOffset();
+        pPacket->SetOffset(entryOff + 2);   // skip 2-byte opcode（与 PacketDispatcher 约定一致）
+        Reader r(pPacket);
+        if (r.CanRead(1)) {
+            unsigned char respType = r.Decode1();
+            // 仅保留登录下发动漫皮肤覆盖：美容院窗口已废弃，RESP_OPEN/RESP_DATA 不再下发。
+            if (respType == kResp_AnimeLogin && r.CanRead(4)) {
+                int overlay = r.Decode4();
+                ApplyAnimeToPlayerAvatar(overlay);
+            }
+        }
+    }
 }

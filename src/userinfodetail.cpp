@@ -134,6 +134,7 @@ static auto _sub_64BCCC = reinterpret_cast<void* (__thiscall*)(void*, int)>(0x00
 static auto _sub_64B1A1 = reinterpret_cast<int(__thiscall*)(void*)>(0x0064B1A1);
 static char g_tooltipMem[0x280] = {};
 static bool g_bToolTipInit = false;
+static bool g_bToolTipShown = false;
 static auto _CUIToolTip_ctor = reinterpret_cast<void(__thiscall*)(void*)>(0x008E49B5);
 static auto _CUIToolTip_Clear = reinterpret_cast<void(__thiscall*)(void*)>(0x008E6E23);
 static auto _CUIToolTip_Show = reinterpret_cast<void(__thiscall*)(
@@ -242,8 +243,9 @@ void* CUIUserInfoDetailUI::Draw_hook(int arg0) {
 // ---- 析构 hook：面板关闭，清理状态 ----
 void CUIUserInfoDetailUI::DestructorOnCreate_hook() {
     __try {
-        if (g_bToolTipInit) {
+        if (g_bToolTipShown) {
             _CUIToolTip_Clear(g_tooltipMem);
+            g_bToolTipShown = false;
         }
         g_nLastEquipRow = -1;
         g_nLastReqCharID = -1;
@@ -309,8 +311,9 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
         for (int k = 0; k < 3; k++) {
             int yTop = 40 * k + 32;
             if (x < 17 || x > 49 || y < yTop || y > yTop + 32) {
-                if (g_bToolTipInit) {
+                if (g_bToolTipShown) {
                     _CUIToolTip_Clear(g_tooltipMem);
+                    g_bToolTipShown = false;
                 }
                 continue;
             }
@@ -325,7 +328,13 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
                 goto done;
             }
 
-            // 构造 GW_ItemSlotBase* 并请求真实属性
+            // 构造 GW_ItemSlotBase*（WZ 共享模板，只读，绝不写它以免污染全局）
+            // 判定流程（查看他人装备属性）：
+            //   1) 自己的开关(bAllowViewEquip)关闭 -> 不请求、不显示任何属性（只左侧"穿戴了什么"列表）
+            //   2) 自己开启 -> 向服务器请求被查看者是否允许(isAllowViewEquip)
+            //   3) 双方都开启(收到真实属性) -> 显示真实属性
+            //   4) 任一关闭(自己关 / 对方不允许服务器回全0) -> 不显示属性
+            const bool bAllowViewEquip = IsAllowViewEquip();
             unsigned char zrefBuf[8] = {};
             CItemInfo_GetItemSlot(CItemInfo::GetInstance(), zrefBuf, itemID);
             void* pItemSlot = *reinterpret_cast<void**>(zrefBuf + 4);
@@ -333,74 +342,93 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
                 goto done;
             }
 
-            // OnMouseMove 每帧触发，必须去重限流，否则同一件装备会被高频刷包
-            DWORD dwNow = GetTickCount();
-            if (targetCharID != g_nLastReqCharID || itemID != g_nLastReqItemID ||
-                dwNow - g_dwLastReqTick > 1000) {
-                g_nLastReqCharID = targetCharID;
-                g_nLastReqItemID = itemID;
-                g_dwLastReqTick = dwNow;
-                SendUserInfoExRequest(targetCharID, itemID);
-                LOG_INFO("[UserInfoDetail] request charID=%d itemID=%d row=%d",
-                         targetCharID, itemID, realRow);
+            // 已收到该装备回包（仅自己开启时才会发请求并收到；对方不允许则字段全0）
+            const bool bGotReal = (g_stItemEquip.nItemID == itemID);
+
+            // 自己开启 且 已收到包 -> 把真实属性(或对方不允许的全0)写到独立副本
+            void* pShowSlot = pItemSlot;
+            unsigned char showBuf[0x200];
+            if (bAllowViewEquip && bGotReal) {
+                memcpy(showBuf, pItemSlot, sizeof(showBuf));
+                pShowSlot = showBuf;
+                WriteSecShort(pShowSlot, kOff_niSTR, g_stItemEquip.niSTR);
+                WriteSecShort(pShowSlot, kOff_niDEX, g_stItemEquip.niDEX);
+                WriteSecShort(pShowSlot, kOff_niINT, g_stItemEquip.niINT);
+                WriteSecShort(pShowSlot, kOff_niLUK, g_stItemEquip.niLUK);
+                WriteSecShort(pShowSlot, kOff_niMaxHP, g_stItemEquip.niMaxHP);
+                WriteSecShort(pShowSlot, kOff_niMaxMP, g_stItemEquip.niMaxMP);
+                WriteSecShort(pShowSlot, kOff_niPAD, g_stItemEquip.niPAD);
+                WriteSecShort(pShowSlot, kOff_niMAD, g_stItemEquip.niMAD);
+                WriteSecShort(pShowSlot, kOff_niPDD, g_stItemEquip.niPDD);
+                WriteSecShort(pShowSlot, kOff_niMDD, g_stItemEquip.niMDD);
+                WriteSecShort(pShowSlot, kOff_niACC, g_stItemEquip.niACC);
+                WriteSecShort(pShowSlot, kOff_niEVA, g_stItemEquip.niEVA);
+                WriteSecShort(pShowSlot, kOff_niCraft, g_stItemEquip.niCraft);
+                WriteSecShort(pShowSlot, kOff_niSpeed, g_stItemEquip.niSpeed);
+                WriteSecShort(pShowSlot, kOff_niJump, g_stItemEquip.niJump);
+                WriteSecByte(pShowSlot, kOff_nRUC, g_stItemEquip.nRUC);
             }
 
-            // 若已收到该装备的真实属性，加密写回 GW_ItemSlotEquip
-            // （nItemID 是 TSecType<int> 含堆指针+反篡改，绝不能写，模板里本来就是对的）
-            if (g_stItemEquip.nItemID == itemID) {
-                WriteSecShort(pItemSlot, kOff_niSTR, g_stItemEquip.niSTR);
-                WriteSecShort(pItemSlot, kOff_niDEX, g_stItemEquip.niDEX);
-                WriteSecShort(pItemSlot, kOff_niINT, g_stItemEquip.niINT);
-                WriteSecShort(pItemSlot, kOff_niLUK, g_stItemEquip.niLUK);
-                WriteSecShort(pItemSlot, kOff_niMaxHP, g_stItemEquip.niMaxHP);
-                WriteSecShort(pItemSlot, kOff_niMaxMP, g_stItemEquip.niMaxMP);
-                WriteSecShort(pItemSlot, kOff_niPAD, g_stItemEquip.niPAD);
-                WriteSecShort(pItemSlot, kOff_niMAD, g_stItemEquip.niMAD);
-                WriteSecShort(pItemSlot, kOff_niPDD, g_stItemEquip.niPDD);
-                WriteSecShort(pItemSlot, kOff_niMDD, g_stItemEquip.niMDD);
-                WriteSecShort(pItemSlot, kOff_niACC, g_stItemEquip.niACC);
-                WriteSecShort(pItemSlot, kOff_niEVA, g_stItemEquip.niEVA);
-                WriteSecShort(pItemSlot, kOff_niCraft, g_stItemEquip.niCraft);
-                WriteSecShort(pItemSlot, kOff_niSpeed, g_stItemEquip.niSpeed);
-                WriteSecShort(pItemSlot, kOff_niJump, g_stItemEquip.niJump);
-                WriteSecByte(pItemSlot, kOff_nRUC, g_stItemEquip.nRUC);
+            // 自己开启才发请求（限流）
+            if (bAllowViewEquip) {
+                DWORD dwNow = GetTickCount();
+                if (targetCharID != g_nLastReqCharID || itemID != g_nLastReqItemID ||
+                    dwNow - g_dwLastReqTick > 1000) {
+                    g_nLastReqCharID = targetCharID;
+                    g_nLastReqItemID = itemID;
+                    g_dwLastReqTick = dwNow;
+                    SendUserInfoExRequest(targetCharID, itemID);
+                    LOG_INFO("[UserInfoDetail] request charID=%d itemID=%d row=%d",
+                             targetCharID, itemID, realRow);
+                }
             }
 
-            // 显示 tooltip（自管对象，不抢 UI 树）
-            if (!g_bToolTipInit) {
-                memset(g_tooltipMem, 0, sizeof(g_tooltipMem));
-                _CUIToolTip_ctor(g_tooltipMem);
-                g_bToolTipInit = true;
+            // 仅当"自己开启 且 已收到包"才显示属性 tooltip；否则不显示（只左侧穿戴列表）
+            if (bAllowViewEquip && bGotReal) {
+                if (!g_bToolTipInit) {
+                    memset(g_tooltipMem, 0, sizeof(g_tooltipMem));
+                    _CUIToolTip_ctor(g_tooltipMem);
+                    g_bToolTipInit = true;
+                }
+                _CUIToolTip_Clear(g_tooltipMem);
+
+                void** vtable = *(void***)this;
+                auto getAbsLeft = (int(__thiscall*)(void*))vtable[11];
+                auto getAbsTop = (int(__thiscall*)(void*))vtable[12];
+                int nAbsLeft = getAbsLeft(this);
+                int nAbsTop = getAbsTop(this);
+                int nX = nAbsLeft + x + 20;
+                int nY = nAbsTop + y + 20;
+
+                unsigned char paramBuf[0x2C] = {};
+                ItemToolTipParam_ctor(paramBuf);
+                _CUIToolTip_Show(g_tooltipMem, nX, nY, pShowSlot, paramBuf, 0, 1, 0, 0);
+                g_bToolTipShown = true;
+            } else {
+                if (g_bToolTipShown) {
+                    _CUIToolTip_Clear(g_tooltipMem);
+                    g_bToolTipShown = false;
+                }
             }
-            _CUIToolTip_Clear(g_tooltipMem);
-
-            void** vtable = *(void***)this;
-            auto getAbsLeft = (int(__thiscall*)(void*))vtable[11];
-            auto getAbsTop = (int(__thiscall*)(void*))vtable[12];
-            int nAbsLeft = getAbsLeft(this);
-            int nAbsTop = getAbsTop(this);
-            int nX = nAbsLeft + x + 20;
-            int nY = nAbsTop + y + 20;
-
-            unsigned char paramBuf[0x2C] = {};
-            ItemToolTipParam_ctor(paramBuf);
-            _CUIToolTip_Show(g_tooltipMem, nX, nY, pItemSlot, paramBuf, 0, 1, 0, 0);
             return ret;
+
         }
 
     done:
         // 注意：不要在这里 clear() 缓存的服务端属性。
         // 鼠标移出槽位就清空的话，回包数据会被立刻丢掉，下次悬停又得等一轮，
         // 表现同样是"没效果"。只清 tooltip 与行号。
-        if (g_bToolTipInit) {
+        if (g_bToolTipShown) {
             _CUIToolTip_Clear(g_tooltipMem);
+            g_bToolTipShown = false;
         }
         g_nLastEquipRow = -1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         DWORD dwCode = GetExceptionCode();
         LOG_ERROR("[UserInfoDetail] OnMouseMove SEH catch: code=0x%08X (degraded, no crash)", dwCode);
-        if (g_bToolTipInit) {
+        if (g_bToolTipShown) {
             _CUIToolTip_Clear(g_tooltipMem);
+            g_bToolTipShown = false;
         }
         g_nLastEquipRow = -1;
         g_stItemEquip.clear();

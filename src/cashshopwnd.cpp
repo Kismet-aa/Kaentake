@@ -44,8 +44,10 @@
 
 #pragma warning(disable: 4819)
 #include "pch.h"
-#include "beautyshop_bridge.h"
+// 美容院独立窗口已废弃，动漫皮肤核心逻辑迁入 itemeff.cpp；
+// 本文件不再依赖 beautyshop_bridge.h，仅需本地应用函数与覆盖 ID。
 extern int g_nCurrentAnimeCapOverlay;
+void ApplyAnimeToPlayerAvatar(int animeId);   // itemeff.cpp：本地应用/还原动漫皮肤覆盖
 #include "hook.h"
 #include "debug.h"
 #include "cashshopwnd.h"
@@ -117,6 +119,15 @@ constexpr unsigned char kResp_Index   = 5;   // + count, count * (tab, cat, int 
 constexpr unsigned char kResp_Version = 6;   // + int serverCatalogVersion
 constexpr unsigned char kAction_RequestOwned = 5;   // ask server for owned anime skins
 constexpr unsigned char kResp_AnimeOwned  = 7;   // + count, count * (int id)
+// 美发外观（发型/脸型/肤色）：应用已购买的外观。+ int itemId
+constexpr unsigned char kAction_ApplyOwned = 6;
+// 服务端应用结果。+ code, itemId（0成功 1未拥有 2非法 3性别不符）
+constexpr unsigned char kResp_ApplyOwned  = 8;
+// 动漫皮肤（幻化）：应用/还原（0=还原）。+ int itemId
+// （原 0x174 ACTION_APPLY_ANIME 已废弃，美容院窗口关闭后统一走商城通道）
+constexpr unsigned char kAction_ApplyAnime = 7;
+// 服务端应用结果。+ code, itemId（0成功 1未拥有 2非法）
+constexpr unsigned char kResp_ApplyAnime  = 9;
 
 // Indexed by the server's BUY_* codes. Kept bounds-guarded at every use so a server that
 // grows a new code degrades to "Purchase failed." on an un-updated DLL rather than
@@ -129,6 +140,7 @@ const char* const kBuyMsg[] = {
     "该道具暂不出售。",
     "另一笔购买正在进行。",
     "购物车无效。",
+    "已拥有该外观，无法重复购买。",
 };
 
 // Sanity ceilings. A truncated or hostile packet must be rejected whole, the way
@@ -568,23 +580,32 @@ const CatDef kCats[] = {
     // Tab 8 ("Guide": How to Use / How to Gift) is deliberately absent. It sold nothing --
     // in v83 its only members are four 403xxxx manual items -- and a tab of instructions
     // has no place in a window that is already the instructions.
+    // 高级美容(id=98)的三个二级子分类：发型/脸型/肤色。每个对应一个服务端 bucket
+    // (98,0)/(98,1)/(98,2)，目录来自后台 cashshop_window_beauty 表。
+    { 98, 0, "发型" }, { 98, 1, "脸型" }, { 98, 2, "肤色" },
 };
 constexpr int kCatCount = static_cast<int>(_countof(kCats));
 
 // Tab ids in display order, with the labels the stock shop uses for each group.
 struct TabDef { int id; const char* name; };
-// 前 5 个为原生商城分类（服务端目录），后 2 个为本地子页，与 Equip/Use 同级显示于标签条。
+// 前 5 个为原生商城分类（服务端目录）；皮肤幻化与高级美容为本地子页，与 Equip/Use 同级显示于标签条。
+// 高级美容(id=98)不再是指向本地窗口的占位：它下面有"发型/脸型/肤色"三个二级子分类（kCats），
+// 目录由服务端 cashshop_window_beauty 表驱动，复用标准网格 + 购买/应用。
 const TabDef kTabs[] = {
     { 2, "装备" }, { 3, "消耗" }, { 5, "设置" }, { 6, "宠物" }, { 7, "活动" },
-    { -1, "皮肤幻化" }, { -2, "高级美容" },
+    { -1, "皮肤幻化" }, { 98, "高级美容" },
 };
 constexpr int kTabCount = static_cast<int>(_countof(kTabs));
 constexpr int kTabAnime  = 5;   // kTabs 下标：动漫皮肤子页
-constexpr int kTabBeauty = 6;   // kTabs 下标：美发沙龙子页
+constexpr int kTabBeauty = 6;   // kTabs 下标：高级美容子页
 // 动漫皮肤目录的服务端 bucket：后台 cashshop_window_anime 表 →
 // CashShopWindowCatalog ANIME_TAB/ANIME_CAT。客户端动漫 tab 从这里读目录。
 constexpr int kAnimeTab = 99;   // CashShopWindowCatalog.ANIME_TAB
 constexpr int kAnimeCat = 0;    // CashShopWindowCatalog.ANIME_CAT
+// 美发外观目录的服务端 bucket：后台 cashshop_window_beauty 表 →
+// CashShopWindowCatalog BEAUTY_TAB=98，cat 0/1/2 = 发型/脸型/肤色。客户端靠 kCats 里的
+// {98,0/1/2} 三项让高级美容 tab 自动显示三个二级子分类并请求对应 bucket。
+constexpr int kBeautyTab = 98;  // CashShopWindowCatalog.BEAUTY_TAB
 
 // =====================================================
 // LAYOUT
@@ -1062,7 +1083,7 @@ struct Entry {
     int tab = 0;
     int cat = 0;
     std::string name;
-    int priceType = 0;   // 0=NX_PREPAID 1=点券 2=指定道具
+    int priceType = 0;   // 0=点券(NX_CREDIT) 1=抵用券(MAPLE_POINT) 2=指定道具
     int payItem = 0;     // priceType=2 时消耗的道具 id
     int payQty = 0;      // priceType=2 时消耗的道具数量
     int gender = 2;      // 0=男 1=女 2=通用
@@ -1141,6 +1162,23 @@ void SendRequestCategory(int tab, int cat) {
 void SendBuy(int itemId) {
     COutPacket p(kCashShopActionOpcode);
     p.Encode1(kAction_Buy);
+    p.Encode4(itemId);
+    Send(p);
+}
+
+// 应用已购买的美发外观（发型/脸型/肤色）：发 itemId，服务端校验拥有后 setHair/setFace/setSkinColor。
+void SendApplyOwned(int itemId) {
+    COutPacket p(kCashShopActionOpcode);
+    p.Encode1(kAction_ApplyOwned);
+    p.Encode4(itemId);
+    Send(p);
+}
+
+// 应用/还原动漫皮肤（幻化）：发 itemId（0=还原），服务端校验拥有后 setAnimeCapOverlay + 广播。
+// 替代原 0x174 ACTION_APPLY_ANIME（美容院窗口已废弃，动漫皮肤全部走商城通道）。
+void SendApplyAnime(int itemId) {
+    COutPacket p(kCashShopActionOpcode);
+    p.Encode1(kAction_ApplyAnime);
     p.Encode4(itemId);
     Send(p);
 }
@@ -1726,7 +1764,6 @@ public:
     unsigned int m_avatarRef[2];
     void* m_pAvatar;
 
-    void DrawBeautyTab(IWzCanvasPtr c);
     // A HASH of the look currently baked into the preview, not a single id: the cart can
     // hold several items and the dirty test has to notice any of them changing.
     unsigned int m_hAvatarLook;
@@ -2133,6 +2170,21 @@ public:
             for (const Entry& src : it->second) {
                 Entry e = src;
                 e.name  = ResolveItemName(e.itemId);   // 服务端只下发 id/排序/上下架，名字按 itemId 走本地 WZ
+                e.owned = (g_ownedAnimeSkins.count(e.itemId) > 0);
+                out.push_back(e);
+            }
+            return;
+        }
+        // 高级美容子页：目录由后台 cashshop_window_beauty 驱动，按当前二级子分类
+        // m_nCat 对应的 (kBeautyTab, sub) 读 bucket。名字用服务端下发的后台录入名称
+        // （发型/脸型/肤色 ID 不是现金物品，本地 WZ 解析不到）。
+        if (m_nTab == kTabBeauty) {
+            if (m_nCat < 0 || m_nCat >= kCatCount) return;
+            const CatDef& c = kCats[m_nCat];
+            auto it = g_buckets.find(BucketKey(c.tab, c.sub));
+            if (it == g_buckets.end()) return;         // 目录未到达 -> 空（显示 Loading）
+            for (const Entry& src : it->second) {
+                Entry e = src;
                 e.owned = (g_ownedAnimeSkins.count(e.itemId) > 0);
                 out.push_back(e);
             }
@@ -3301,7 +3353,7 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
                 }
             } else {
                 char pr[40];
-                if (e.priceType == 1)       _snprintf(pr, sizeof(pr), "%d 点券", e.price);
+                if (e.priceType == 1)       _snprintf(pr, sizeof(pr), "%d 抵用券", e.price);
                 else if (e.priceType == 2)  _snprintf(pr, sizeof(pr), "%d 点券 + %d*%d", e.price, e.payQty, e.payItem);
                 else                        _snprintf(pr, sizeof(pr), "%d 点券", e.price);
                 pr[sizeof(pr) - 1] = 0;
@@ -3479,26 +3531,31 @@ void CUICashShop::DrawBuyBar(IWzCanvasPtr c) {
         Str(c, kF_Sel, kFrameX + 11, kStatusY, st);
     }
 
-    const bool anime = (m_nTab == kTabAnime);
-    // Anime skins: not owned -> BUY (purchase), owned -> APPLY (already have it).
+    const bool anime  = (m_nTab == kTabAnime);
+    const bool beauty = (m_nTab == kTabBeauty);
+    // 动漫皮肤 / 美发外观：未拥有 -> BUY（购买），已拥有 -> APPLY（应用）。
     bool selOwned = false;
-    if (anime && m_nSelItemId) {
+    if ((anime || beauty) && m_nSelItemId) {
         std::lock_guard<std::mutex> lk(g_mtx);
         selOwned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0);
     }
-    // 普通按钮与动漫按钮完全一致：一律运行时画字（DrawButton），弃用英文烤字贴图 BtBuy/BtCart。
+    // 普通按钮与动漫/美发按钮完全一致：一律运行时画字（DrawButton），弃用英文烤字贴图 BtBuy/BtCart。
     // 动漫 BUY 的 m_pBtBuyAnime 在 WZ 中不存在 → art 空 → DrawVanillaButton 自动回退画字；“还原”贴 m_pBtCart 叠字。
-    if (!anime) {
+    if (!anime && !beauty) {
         DrawButton(c, kBuyX, kBtnY, kBtnW, kBtnArtH, "购买",
                    m_nSelItemId != 0, m_nBuyPressed != 0, m_nBuyHover != 0);
         DrawButton(c, kCartBuyX, kBtnY, kBtnW, kBtnArtH, "结算购物车",
                    m_nCartCount > 0, m_nBuyCartPressed != 0, m_nBuyCartHover != 0);
         return;
     }
-    DrawVanillaButton(c, kBuyX, kBtnY, kBtnW, selOwned ? "应用皮肤" : "购买皮肤",
+    // 已拥有 -> 应用（动漫应用叠加 / 美发应用 setHair/setFace/setSkinColor）；未拥有 -> 购买。
+    const char* buyLabel = beauty ? (selOwned ? "应用外观" : "购买外观")
+                                  : (selOwned ? "应用皮肤" : "购买皮肤");
+    DrawVanillaButton(c, kBuyX, kBtnY, kBtnW, buyLabel,
                       m_nSelItemId != 0, m_nBuyPressed != 0, m_nBuyHover != 0, m_pBtBuyAnime);
+    // 动漫保留"还原"（清除叠加）；美发是真实改角色外观，无还原，右侧按钮保持禁用。
     DrawButton(c, kCartBuyX, kBtnY, kBtnW, kBtnArtH, "还原",
-               true, m_nBuyCartPressed != 0, m_nBuyCartHover != 0);
+               anime ? true : false, m_nBuyCartPressed != 0, m_nBuyCartHover != 0);
 }
 
 // Background to foreground, one pass, no dirty regions.
@@ -3517,29 +3574,14 @@ void CUICashShop::Draw(const RECT* pRect) {
     }
 
     DrawFrame(c);
-    if (m_nTab == kTabBeauty) {
-        DrawTabs(c);                 // 标签条仍需绘制，便于切回其它页
-        DrawBeautyTab(c);            // 内容区：打开独立美发窗口的入口，无购买栏
-        return;
-    }
-    // 普通分类与动漫子页共用标准绘制路径；动漫由 CollectLocked 注入皮肤条目。
+    // 普通分类 / 动漫子页 / 高级美容共用标准绘制路径；动漫与高级美容由 CollectLocked
+    // 注入对应服务端 bucket（动漫=99/0，美发=98/0/1/2 由 kCats 子分类决定）。
     DrawTabs(c);
     DrawCategories(c);
     DrawGrid(c, vis);
     DrawScrollbar(c, static_cast<int>(vis.size()));
     DrawPreview(c, vis);
     DrawBuyBar(c);        // buttons and the status line; no selection info
-}
-
-// 动漫皮肤子页已改为复用标准商品网格（由 CollectLocked 注入皮肤条目），不再单独绘制。
-// 美发沙龙子页保留：入口内嵌于商城窗口，点击打开独立美发窗口（逻辑不变）。
-
-// 美发沙龙子页：入口内嵌于商城窗口，点击打开独立美发窗口（逻辑不变）。
-void CUICashShop::DrawBeautyTab(IWzCanvasPtr c) {
-    constexpr int bw = 160, bh = 28;
-    const int bx = (kWndW - bw) / 2, by = (kWndH - bh) / 2;
-    DrawTab(c, bx, by, bw, bh, false, false);
-    StrCenter(c, kF_Text, bx + bw / 2, by + 6, "Open Beauty Shop");
 }
 
 // ---------------------------------------------------------------------------
@@ -3693,16 +3735,6 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
     }
 
     if (msg == WM_LBUTTONDOWN) {
-        if (m_nTab == kTabBeauty) {
-            constexpr int bw = 160, bh = 28;
-            const int bx = (kWndW - bw) / 2, by = (kWndH - bh) / 2;
-            if (In(rx, ry, bx, by, bw, bh)) {
-                OpenBeautyShopWindow();
-                InvalidateRect(nullptr);
-                return;
-            }
-        }
-
         if (In(rx, ry, kCloseX, kCloseY, kCloseSize, kCloseSize)) { m_nClosePressed = 1; return; }
         if (In(rx, ry, kBuyX, kBtnY, kBtnW, kBtnH))               { m_nBuyPressed = 1;   return; }
         if (In(rx, ry, kCartBuyX, kBtnY, kBtnW, kBtnH))           { m_nBuyCartPressed = 1; return; }
@@ -3786,23 +3818,29 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
         if (m_nBuyPressed) {
             m_nBuyPressed = 0;
             if (m_nSelItemId && In(rx, ry, kBuyX, kBtnY, kBtnW, kBtnH)) {
-                if (m_nTab == kTabAnime) {
+                if (m_nTab == kTabAnime || m_nTab == kTabBeauty) {
                     play_ui_sound(L"BtMouseClick");
                     bool owned = false;
                     { std::lock_guard<std::mutex> lk(g_mtx); owned = (g_ownedAnimeSkins.count(m_nSelItemId) > 0); }
                     if (owned) {
-                        ApplyAnimeSkin(m_nSelItemId);   // owned: apply directly
-                        _snprintf(g_szStatus, sizeof(g_szStatus), "已应用动漫皮肤　%s", RealNameFor(m_nSelItemId).c_str());
+                        if (m_nTab == kTabAnime) {
+                            ApplyAnimeToPlayerAvatar(m_nSelItemId);   // 动漫：本地立即叠加
+                            SendApplyAnime(m_nSelItemId);             // 上报服务端持久化（setAnimeCapOverlay + 广播）
+                            _snprintf(g_szStatus, sizeof(g_szStatus), "已应用动漫皮肤　%s", RealNameFor(m_nSelItemId).c_str());
+                        } else {
+                            SendApplyOwned(m_nSelItemId);   // 美发：发应用封包，服务端 setHair/setFace/setSkinColor
+                            _snprintf(g_szStatus, sizeof(g_szStatus), "正在应用外观　%s ...", RealNameFor(m_nSelItemId).c_str());
+                        }
                     } else {
                         SendBuy(m_nSelItemId);          // not owned: buy (server charges 1x 4300020)
-                        _snprintf(g_szStatus, sizeof(g_szStatus), "正在购买动漫皮肤　%s ...", RealNameFor(m_nSelItemId).c_str());
+                        _snprintf(g_szStatus, sizeof(g_szStatus), "正在购买外观　%s ...", RealNameFor(m_nSelItemId).c_str());
                     }
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
                     InvalidateRect(nullptr);
                     return;
                 }
                 play_ui_sound(L"BtMouseClick");
-                // 本地预校验：NX_PREPAID 类商品余额不足直接拦截，省一次网络往返。
+                // 本地预校验：点券(NX_CREDIT)类商品余额不足直接拦截，省一次网络往返。
                 Entry sel;
                 {
                     std::lock_guard<std::mutex> lk(g_mtx);
@@ -3812,7 +3850,7 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                         }
                     }
                 }
-                if (sel.priceType == 0 && g_cash[2] < sel.price) {
+                if (sel.priceType == 0 && g_cash[0] < sel.price) {
                     _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（需要 %d 点券）", sel.price);
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
                     InvalidateRect(nullptr);
@@ -3828,7 +3866,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
             if (In(rx, ry, kCartBuyX, kBtnY, kBtnW, kBtnH)) {
                 if (m_nTab == kTabAnime) {
                     play_ui_sound(L"BtMouseClick");
-                    ApplyAnimeSkin(0);             // 还原：清除动漫皮肤叠加
+                    ApplyAnimeToPlayerAvatar(0);  // 还原：本地清除动漫皮肤叠加
+                    SendApplyAnime(0);            // 上报服务端清除（setAnimeCapOverlay=0 + 广播）
                     _snprintf(g_szStatus, sizeof(g_szStatus), "已还原动漫皮肤");
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
                     InvalidateRect(nullptr);
@@ -3836,7 +3875,7 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                 }
                 if (m_nCartCount > 0) {
                 play_ui_sound(L"BtMouseClick");
-                // 本地预校验：购物车中 NX_PREPAID 类商品总价超过余额则拦截。
+                // 本地预校验：购物车中点券(NX_CREDIT)类商品总价超过余额则拦截。
                 {
                     std::lock_guard<std::mutex> lk(g_mtx);
                     int needNx = 0;
@@ -3848,7 +3887,7 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                             }
                         }
                     }
-                    if (needNx > 0 && g_cash[2] < needNx) {
+                    if (needNx > 0 && g_cash[0] < needNx) {
                         _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（购物车需 %d 点券）", needNx);
                         g_szStatus[sizeof(g_szStatus) - 1] = 0;
                         InvalidateRect(nullptr);
@@ -4078,6 +4117,39 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
             std::set<int> tmp;
             for (int i = 0; i < n; ++i) { const int id = r.Decode4(); if (r.bad) break; tmp.insert(id); }
             { std::lock_guard<std::mutex> lk(g_mtx); g_ownedAnimeSkins.swap(tmp); }
+            g_bCatalogDirty.store(true);
+            break;
+        }
+        case kResp_ApplyOwned: {   // 美发外观应用结果（0成功 1未拥有 2非法 3性别不符）
+            const unsigned char code = r.Decode1();
+            const int itemId = r.Decode4();
+            if (r.bad) break;
+            if (code == 0) {
+                _snprintf(g_szStatus, sizeof(g_szStatus), "已应用外观　%s", RealNameFor(itemId).c_str());
+            } else {
+                const char* m = (code == 1) ? "尚未拥有该外观" :
+                                (code == 3) ? "性别与该外观不符" : "该外观无效";
+                _snprintf(g_szStatus, sizeof(g_szStatus), "应用失败：%s", m);
+            }
+            g_szStatus[sizeof(g_szStatus) - 1] = 0;
+            g_bCatalogDirty.store(true);
+            break;
+        }
+        case kResp_ApplyAnime: {   // 动漫皮肤应用结果（0成功 1未拥有 2非法）
+            const unsigned char code = r.Decode1();
+            const int itemId = r.Decode4();
+            if (r.bad) break;
+            if (code == 0) {
+                if (itemId == 0) {
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "已还原动漫皮肤");
+                } else {
+                    _snprintf(g_szStatus, sizeof(g_szStatus), "已应用动漫皮肤　%s", RealNameFor(itemId).c_str());
+                }
+            } else {
+                const char* m = (code == 1) ? "尚未拥有该皮肤" : "该皮肤无效";
+                _snprintf(g_szStatus, sizeof(g_szStatus), "应用失败：%s", m);
+            }
+            g_szStatus[sizeof(g_szStatus) - 1] = 0;
             g_bCatalogDirty.store(true);
             break;
         }
