@@ -1,9 +1,9 @@
 // ============================================================
-// hudbuttons.cpp  ¡ª  Ç©µ½°´Å¥£¨Gr2DÖ±½¨Í¼²ã°æ±¾£©
+// hudbuttons.cpp  â€”  ç­¾åˆ°æŒ‰é’®ï¼ˆGr2Dç›´å»ºå›¾å±‚ç‰ˆæœ¬ï¼‰
 //
-// ²»Ê¹ÓÃ CWnd£¬Ö±½Ó´´½¨ Gr2D Í¼²ã£¬z=-500¡£
-// ÓÅÏÈ´Ó Wz ¼ÓÔØÌùÍ¼£¨Copy ·½Ê½£¬²Î¿¼ tempstat.cpp£©£¬
-// ÌùÍ¼²»´æÔÚÔò»ØÍËµ½³ÌĞò»¯»æÖÆ¡£
+// ä¸ä½¿ç”¨ CWndï¼Œç›´æ¥åˆ›å»º Gr2D å›¾å±‚ï¼Œz=-500ã€‚
+// ä¼˜å…ˆä» Wz åŠ è½½è´´å›¾ï¼ˆCopy æ–¹å¼ï¼Œå‚è€ƒ tempstat.cppï¼‰ï¼Œ
+// è´´å›¾ä¸å­˜åœ¨åˆ™å›é€€åˆ°ç¨‹åºåŒ–ç»˜åˆ¶ã€‚
 // ============================================================
 
 #include "pch.h"
@@ -20,15 +20,16 @@
 
 #include <windows.h>
 #include <cmath>
+#include <algorithm>
 #include <vector>
 
-// ---- ÒıÇæ UI ÒôĞ§£¨0x00989588£¬Óë dailycheckin.cpp / uiDamageRank.cpp Ò»ÖÂ£© ----
+// ---- å¼•æ“ UI éŸ³æ•ˆï¼ˆ0x00989588ï¼Œä¸ dailycheckin.cpp / uiDamageRank.cpp ä¸€è‡´ï¼‰ ----
 static auto play_ui_sound = reinterpret_cast<void(__cdecl*)(const wchar_t*)>(0x00989588);
 
 // ------------------------------------------------------------------
 static constexpr int kBtnW        = 36;
 static constexpr int kBtnH        = 36;
-// normal/0 Éı¼¶¿ª³¡ÓÃ 136x136 ´ó»­²¼£¨Í¼Æ¬¾ÓÖĞÏÔÊ¾£©£¬²¥ÍêºóËõ»Ø 36x36 ³£Ì¬°´Å¥
+// normal/0 å‡çº§å¼€åœºç”¨ 136x136 å¤§ç”»å¸ƒï¼ˆå›¾ç‰‡å±…ä¸­æ˜¾ç¤ºï¼‰ï¼Œæ’­å®Œåç¼©å› 36x36 å¸¸æ€æŒ‰é’®
 static constexpr int kLvUpW       = 136;
 static constexpr int kLvUpH       = 136;
 // Below statusbar layer z 0xC00615D0 (-1073343024) so the expanded chat
@@ -36,6 +37,19 @@ static constexpr int kLvUpH       = 136;
 static constexpr int kLayerZ      = -1073343500;
 static constexpr int kDefPadX     = 10;
 static constexpr int kAnimPeriod  = 1200;
+// ---- å·¦ä¾§æŒ‰é’®å®¹å™¨ï¼ˆçˆ¶çª—å£ï¼‰æ¨¡å‹ ----
+// æ‰€æœ‰å·¦ä¾§æŒ‰é’®æŒ‚é åœ¨åŒä¸€å®¹å™¨ä¸Šï¼šå®¹å™¨ x å›ºå®šå·¦ä¾§(kDefPadX)ï¼›y éšåˆ†è¾¨ç‡(sh)ä¸å®¹å™¨é«˜åº¦(H)å˜åŒ–ï¼ˆå‚ç›´å±…ä¸­ï¼‰ï¼›
+// å®¹å™¨é«˜åº¦éšæŒ‰é’®æ•°é‡å˜åŒ– = ä¸Šä¸‹å†…è¾¹è· + å„æŒ‰é’®é«˜åº¦ + æŒ‰é’®é—´é—´è·ã€‚
+static constexpr int kCSBtnW     = 45;              // å•†åŸæŒ‰é’®å°ºå¯¸ï¼ˆå®¹å™¨æˆå‘˜ï¼Œå…ˆäºå®¹å™¨é«˜åº¦å®šä¹‰ï¼‰
+static constexpr int kCSBtnH     = 45;
+static constexpr int kBarPadY    = 5;               // å®¹å™¨ä¸Šä¸‹å†…è¾¹è·
+static constexpr int kBtnGap     = 8;               // æŒ‰é’®é—´å›ºå®šé—´è·ï¼ˆä¸éšåˆ†è¾¨ç‡å˜åŒ–ï¼‰
+static constexpr int kBarH       = kBarPadY + kBtnH + kBtnGap + kCSBtnH + kBarPadY;  // å®¹å™¨é«˜ï¼ˆéšæŒ‰é’®æ•°é‡å˜åŒ–ï¼‰
+static constexpr int kBarOff     = 0;               // å®¹å™¨ç›¸å¯¹å±å¹•ä¸­çº¿çš„é¢å¤–å‚ç›´åç§»ï¼ˆæ­£=ä¸‹ç§»ï¼Œå¾®è°ƒç”¨ï¼‰
+static inline int BarY(int sh)   { return sh / 2 - kBarH / 2 + kBarOff; }  // å®¹å™¨ y
+// æŒ‰é’®ç›¸å¯¹å®¹å™¨é¡¶éƒ¨çš„æŒ‚é åç§»ï¼ˆæ–°å¢æŒ‰é’®æ—¶ï¼škBarH å…¬å¼ä¸è¿™é‡Œå„åŠ ä¸€é¡¹ï¼‰
+static constexpr int kSigninOff  = kBarPadY;                    // ç­¾åˆ°ï¼šå®¹å™¨é¡¶ + ä¸Šè¾¹è·
+static constexpr int kCSBtnCYOff = kBarPadY + kBtnH + kBtnGap;  // å•†åŸï¼šç­¾åˆ°ä¸‹æ–¹å›ºå®šé—´è·
 
 static constexpr unsigned int COL_BG_NORMAL  = 0xD0202020;
 static constexpr unsigned int COL_BG_HOVER   = 0xD8303038;
@@ -46,46 +60,46 @@ static constexpr unsigned int COL_BORDER_HI  = 0xFFFFD200;
 static constexpr unsigned int COL_BORDER_G2  = 0xFFFFE873;
 static constexpr unsigned int COL_CHECK      = 0xFF3FB24A;
 
-// ---- WZ ¶¯»­£ºÔ¤¼ÓÔØÃ¿Ì× Animation µÄËùÓĞµ¥Ö¡ canvas + Ã¿Ö¡ delay ----
-// normal/{0,1,2} ÏÂÃ¿Ö¡ normal/{a}/{i} ÊÇµ¥ÕÅ canvas£¬get_unknown ¿ÉÈ¡£»
-// ÖğÖ¡ InsertCanvas µ½ s_layer Ö÷²ã£¬°´ WZ delay ÊÖ¶¯ÍÆ½ø£¨²»ÒÀÀµ CreateAnimLayer overlay£©¡£
+// ---- WZ åŠ¨ç”»ï¼šé¢„åŠ è½½æ¯å¥— Animation çš„æ‰€æœ‰å•å¸§ canvas + æ¯å¸§ delay ----
+// normal/{0,1,2} ä¸‹æ¯å¸§ normal/{a}/{i} æ˜¯å•å¼  canvasï¼Œget_unknown å¯å–ï¼›
+// é€å¸§ InsertCanvas åˆ° s_layer ä¸»å±‚ï¼ŒæŒ‰ WZ delay æ‰‹åŠ¨æ¨è¿›ï¼ˆä¸ä¾èµ– CreateAnimLayer overlayï¼‰ã€‚
 struct AnimClip {
     std::vector<IWzCanvasPtr> frames;
-    std::vector<int>          delays; // Ã¿Ö¡ delay(ms)
+    std::vector<int>          delays; // æ¯å¸§ delay(ms)
     bool empty() const { return frames.empty(); }
 };
-static AnimClip s_clipLvUp;   // normal/0 Éı¼¶¿ª³¡£¬²¥·ÅÒ»´Î
-static AnimClip s_clipIdle;   // normal/1 ³£×¤Ñ­»·
-static AnimClip s_clipReady;  // normal/2 ¿ÉÇ©µ½Ñ­»·
-// normal/0 Ö¡Í¼ÖØ»æµ½ 136x136 »­²¼£¨Í¼Æ¬¾ÓÖĞ£©£¬ÓÃÓÚ¿ª³¡·Å´óÏÔÊ¾
+static AnimClip s_clipLvUp;   // normal/0 å‡çº§å¼€åœºï¼Œæ’­æ”¾ä¸€æ¬¡
+static AnimClip s_clipIdle;   // normal/1 å¸¸é©»å¾ªç¯
+static AnimClip s_clipReady;  // normal/2 å¯ç­¾åˆ°å¾ªç¯
+// normal/0 å¸§å›¾é‡ç»˜åˆ° 136x136 ç”»å¸ƒï¼ˆå›¾ç‰‡å±…ä¸­ï¼‰ï¼Œç”¨äºå¼€åœºæ”¾å¤§æ˜¾ç¤º
 static AnimClip s_clipLvUpCentered;
 static bool     s_animTried = false;
-static bool     s_levelReadyNotified = false; // Éı¼¶¿ª³¡ÊÇ·ñÒÑ²¥¹ı
-static DWORD    s_lvUpStartTick = 0;          // ¿ª³¡¶¯»­ÆğÊ¼ tick
-static constexpr DWORD kLvUpMaxMs = 3000;     // ¿ª³¡¶¯»­Ê±³¤¶µµ×(°´ normal/0 delay ×ÜºÍµ÷Õû)
+static bool     s_levelReadyNotified = false; // å‡çº§å¼€åœºæ˜¯å¦å·²æ’­è¿‡
+static DWORD    s_lvUpStartTick = 0;          // å¼€åœºåŠ¨ç”»èµ·å§‹ tick
+static constexpr DWORD kLvUpMaxMs = 3000;     // å¼€åœºåŠ¨ç”»æ—¶é•¿å…œåº•(æŒ‰ normal/0 delay æ€»å’Œè°ƒæ•´)
 
-// µ±Ç°²¥·Å×´Ì¬
+// å½“å‰æ’­æ”¾çŠ¶æ€
 static AnimClip* s_playClip   = nullptr;
 static int       s_playFrame  = 0;
 static DWORD     s_playFrameTick = 0;
 static bool      s_playRepeat = true;
 
-// ---- Í¼²ã / ×´Ì¬ ----
+// ---- å›¾å±‚ / çŠ¶æ€ ----
 static IWzGr2DLayerPtr s_layer;
 static IWzCanvasPtr     s_canvas;
-static int  s_posX       = 0;   // Í¼²ã×óÉÏ½Ç£¨ÓÉÖĞĞÄÍÆµ¼£¬½ö×÷Âäµã¼ÇÂ¼£©
+static int  s_posX       = 0;   // å›¾å±‚å·¦ä¸Šè§’ï¼ˆç”±ä¸­å¿ƒæ¨å¯¼ï¼Œä»…ä½œè½ç‚¹è®°å½•ï¼‰
 static int  s_posY       = 0;
-static int  s_centerX    = 0;    // °´Å¥¼¸ºÎÖĞĞÄ£¨Ëõ·ÅÃªµã£¬136?36 ÇĞ»»Ê±²»¶¯£©
+static int  s_centerX    = 0;    // æŒ‰é’®å‡ ä½•ä¸­å¿ƒï¼ˆç¼©æ”¾é”šç‚¹ï¼Œ136?36 åˆ‡æ¢æ—¶ä¸åŠ¨ï¼‰
 static int  s_centerY    = 0;
-static int  s_btnW       = 36;   // Êµ¼Ê°´Å¥³ß´ç£¨°´Ö¡Í¼×ÔÊÊÓ¦£¬ÓÃÓÚÃüÖĞÇø£©
+static int  s_btnW       = 36;   // å®é™…æŒ‰é’®å°ºå¯¸ï¼ˆæŒ‰å¸§å›¾è‡ªé€‚åº”ï¼Œç”¨äºå‘½ä¸­åŒºï¼‰
 static int  s_btnH       = 36;
 static bool s_visible    = true;
 static bool s_hover      = false;
 static bool s_mouseDown  = false;
 static bool s_created    = false;
-static bool s_statusBarReady = false;   // ×´Ì¬À¸¾ÍĞ÷ºó²ÅÔÊĞí³ö¿ò£¨±ÜÃâ¹ıÔç´´½¨£©
+static bool s_statusBarReady = false;   // çŠ¶æ€æ å°±ç»ªåæ‰å…è®¸å‡ºæ¡†ï¼ˆé¿å…è¿‡æ—©åˆ›å»ºï¼‰
 
-// ---- WZ ÖğÖ¡¼ÓÔØ ----
+// ---- WZ é€å¸§åŠ è½½ ----
 static void LoadAnimFrames(const wchar_t* prefix, AnimClip& clip) {
     for (int i = 0; i < 64; ++i) {
         wchar_t path[160];
@@ -120,7 +134,7 @@ static void EnsureTextures() {
         s_animTried = false;
         ++s_animRetry;
     }
-    // °Ñ normal/0 ¸÷Ö¡ÖØ»æµ½ 136x136 »­²¼²¢¾ÓÖĞ£¨ÈôÖ¡Í¼±È 136 ´óÔòµÈ±ÈËõµ½ 136 ÄÚ£©
+    // æŠŠ normal/0 å„å¸§é‡ç»˜åˆ° 136x136 ç”»å¸ƒå¹¶å±…ä¸­ï¼ˆè‹¥å¸§å›¾æ¯” 136 å¤§åˆ™ç­‰æ¯”ç¼©åˆ° 136 å†…ï¼‰
     if (!s_clipLvUp.empty() && s_clipLvUpCentered.empty()) {
         for (size_t i = 0; i < s_clipLvUp.frames.size(); ++i) {
             IWzCanvasPtr src = s_clipLvUp.frames[i];
@@ -131,7 +145,7 @@ static void EnsureTextures() {
             UINT sw = 0, sh = 0;
             try { sw = src->width; sh = src->height; } catch (...) {}
             if (sw > 0 && sh > 0) {
-                // µÈ±ÈËõ·ÅÊ¹×î³¤±ß²»³¬¹ı 136£¬È»ºó¾ÓÖĞ
+                // ç­‰æ¯”ç¼©æ”¾ä½¿æœ€é•¿è¾¹ä¸è¶…è¿‡ 136ï¼Œç„¶åå±…ä¸­
                 int nw = (int)sw, nh = (int)sh;
                 if (nw > kLvUpW || nh > kLvUpH) {
                     double r = (double)kLvUpW / (nw >= nh ? nw : nh);
@@ -150,7 +164,7 @@ static void EnsureTextures() {
     }
 }
 
-// µ±Ç°¿ª³¡/³£Ì¬²¥·ÅÊ±Í¼²ãÓ¦Ê¹ÓÃµÄ³ß´ç
+// å½“å‰å¼€åœº/å¸¸æ€æ’­æ”¾æ—¶å›¾å±‚åº”ä½¿ç”¨çš„å°ºå¯¸
 static inline int PlayCanvasW(AnimClip* clip) {
     return (clip == &s_clipLvUp || clip == &s_clipLvUpCentered) ? kLvUpW : kBtnW;
 }
@@ -161,7 +175,7 @@ static inline bool IsPlayingIntro() {
     return s_playClip == &s_clipLvUp || s_playClip == &s_clipLvUpCentered;
 }
 
-// ---- ¼«¼ò»ØÍË£ºÈıÌ×¶¯»­¶¼¼ÓÔØÊ§°ÜÊ±²Å»­Õ¼Î»·½¿é ----
+// ---- æç®€å›é€€ï¼šä¸‰å¥—åŠ¨ç”»éƒ½åŠ è½½å¤±è´¥æ—¶æ‰ç”»å ä½æ–¹å— ----
 static IWzCanvasPtr BuildFallbackCanvas() {
     IWzCanvasPtr canvas;
     PcCreateObject<IWzCanvasPtr>(L"Canvas", canvas, nullptr);
@@ -171,7 +185,7 @@ static IWzCanvasPtr BuildFallbackCanvas() {
     return canvas;
 }
 
-// ---- ÒÔ°´Å¥ÖĞĞÄÎªÃªµãÖØ¶¨Î»Í¼²ã£º±£³Ö s_centerX/Y ¼¸ºÎÖĞĞÄ²»¶¯£¬Ëõ·ÅÊ±Ô­µØ·Å´ó/ËõĞ¡ ----
+// ---- ä»¥æŒ‰é’®ä¸­å¿ƒä¸ºé”šç‚¹é‡å®šä½å›¾å±‚ï¼šä¿æŒ s_centerX/Y å‡ ä½•ä¸­å¿ƒä¸åŠ¨ï¼Œç¼©æ”¾æ—¶åŸåœ°æ”¾å¤§/ç¼©å° ----
 static void RelMoveCentered(int pw, int ph) {
     if (!s_layer) return;
     s_posX = s_centerX - pw / 2;
@@ -179,13 +193,13 @@ static void RelMoveCentered(int pw, int ph) {
     try { s_layer->RelMove(s_posX, s_posY); } catch (...) {}
 }
 
-// ---- ²¥·Å¿ØÖÆ£ºÇĞ»»¶¯»­ clip£¨repeat=false=GA_FIRST ²¥µ½Ä©Ö¡Í££© ----
+// ---- æ’­æ”¾æ§åˆ¶ï¼šåˆ‡æ¢åŠ¨ç”» clipï¼ˆrepeat=false=GA_FIRST æ’­åˆ°æœ«å¸§åœï¼‰ ----
 static void PlayAnim(AnimClip* clip, bool repeat) {
     if (!s_layer || !clip || clip->empty()) return;
-    // ¿ª³¡¶¯»­Ê¹ÓÃ 136x136 ¾ÓÖĞ°æ±¾
+    // å¼€åœºåŠ¨ç”»ä½¿ç”¨ 136x136 å±…ä¸­ç‰ˆæœ¬
     AnimClip* useClip = clip;
     if (clip == &s_clipLvUp && !s_clipLvUpCentered.empty()) useClip = &s_clipLvUpCentered;
-    if (useClip == s_playClip && s_playRepeat == repeat) return; // Í¬ clip ²»ÖØÆô
+    if (useClip == s_playClip && s_playRepeat == repeat) return; // åŒ clip ä¸é‡å¯
     s_playClip    = useClip;
     s_playRepeat  = repeat;
     s_playFrame   = 0;
@@ -193,8 +207,8 @@ static void PlayAnim(AnimClip* clip, bool repeat) {
     try {
         s_layer->RemoveCanvas(0);
         s_layer->InsertCanvas(useClip->frames[0], 0, 255, 255, 100, 100);
-        // Í¼²ã³ß´çÌùºÏµ±Ç°²¥·Å»­²¼£¨¿ª³¡ 136x136£¬³£Ì¬ 36x36£©£»
-        // ÒÔ°´Å¥ÖĞĞÄÎªÃªµãÖØ¶¨Î»£¬Ê¹ 136->36 ÇĞ»»Ê±ÖĞĞÄ²»¶¯£¨Ïû³ı"Ïò×óÉÏËõ"µÄÒÆ¶¯¸Ğ£©¡£
+        // å›¾å±‚å°ºå¯¸è´´åˆå½“å‰æ’­æ”¾ç”»å¸ƒï¼ˆå¼€åœº 136x136ï¼Œå¸¸æ€ 36x36ï¼‰ï¼›
+        // ä»¥æŒ‰é’®ä¸­å¿ƒä¸ºé”šç‚¹é‡å®šä½ï¼Œä½¿ 136->36 åˆ‡æ¢æ—¶ä¸­å¿ƒä¸åŠ¨ï¼ˆæ¶ˆé™¤"å‘å·¦ä¸Šç¼©"çš„ç§»åŠ¨æ„Ÿï¼‰ã€‚
         int pw = PlayCanvasW(useClip), ph = PlayCanvasH(useClip);
         s_btnW = pw; s_btnH = ph;
         s_layer->width = pw; s_layer->height = ph;
@@ -202,7 +216,7 @@ static void PlayAnim(AnimClip* clip, bool repeat) {
     } catch (...) {}
 }
 
-// ---- °´ delay ÍÆ½øÖ¡£¨Ã¿Ö¡ Update µ÷Ò»´Î£¬½öÔÚ delay µ½ÆÚÊ±»» InsertCanvas£© ----
+// ---- æŒ‰ delay æ¨è¿›å¸§ï¼ˆæ¯å¸§ Update è°ƒä¸€æ¬¡ï¼Œä»…åœ¨ delay åˆ°æœŸæ—¶æ¢ InsertCanvasï¼‰ ----
 static void AdvancePlayback() {
     if (!s_layer || !s_playClip || s_playClip->empty()) return;
     DWORD now = GetTickCount();
@@ -215,8 +229,8 @@ static void AdvancePlayback() {
         if (s_playFrame + 1 < (int)s_playClip->frames.size()) {
             s_playFrame++;
         } else {
-            if (s_playRepeat) s_playFrame = 0;          // Ñ­»·
-            else { s_playFrame = (int)s_playClip->frames.size() - 1; break; } // GA_FIRST Í£Ä©Ö¡
+            if (s_playRepeat) s_playFrame = 0;          // å¾ªç¯
+            else { s_playFrame = (int)s_playClip->frames.size() - 1; break; } // GA_FIRST åœæœ«å¸§
         }
         changed = true;
     }
@@ -238,13 +252,14 @@ static void EnsureCreated() {
 
     int sw = get_screen_width(), sh = get_screen_height();
     s_posX = kDefPadX;
-    s_posY = sh / 2 + 50;
-    // °´Å¥¼¸ºÎÖĞĞÄ£ºÒÔ 36x36 ³£Ì¬°´Å¥µÄÖĞĞÄÎª¹Ì¶¨Ãªµã£¬136->36 Ëõ·ÅÊ±ÖĞĞÄ²»¶¯
+    s_posY = BarY(sh) + kSigninOff;   // æŒ‚é å®¹å™¨é¡¶éƒ¨å†…ï¼ˆä¸Šè¾¹è· kBarPadYï¼‰
+    // æŒ‰é’®å‡ ä½•ä¸­å¿ƒï¼šä»¥ 36x36 å¸¸æ€æŒ‰é’®çš„ä¸­å¿ƒä¸ºå›ºå®šé”šç‚¹ï¼Œ136->36 ç¼©æ”¾æ—¶ä¸­å¿ƒä¸åŠ¨
     s_centerX = kDefPadX + kBtnW / 2;
-    s_centerY = sh / 2 + 50 + kBtnH / 2;
+    s_centerY = BarY(sh) + kSigninOff + kBtnH / 2;
+    LOG_INFO("[HUD] signin centerY=%d kSigninOff=%d  cashshop posY=%d", s_centerY, kSigninOff, BarY(sh) + kCSBtnCYOff);
 
-    // ³õÊ¼»­ÃæÓÅÏÈÓÃ³£Ì¬ idle µÚÒ»Ö¡£¨Õı³£°´Å¥Í¼±ê£©£¬±ÜÃâÎ´ ready Ê±Â¶³öºÚ¿òÕ¼Î»£»
-    // Èô¶¯»­ÉĞÎ´¼ÓÔØ£¨Òì³£¶µµ×£©²Å±£ÁôºÚ¿ò¡£
+    // åˆå§‹ç”»é¢ä¼˜å…ˆç”¨å¸¸æ€ idle ç¬¬ä¸€å¸§ï¼ˆæ­£å¸¸æŒ‰é’®å›¾æ ‡ï¼‰ï¼Œé¿å…æœª ready æ—¶éœ²å‡ºé»‘æ¡†å ä½ï¼›
+    // è‹¥åŠ¨ç”»å°šæœªåŠ è½½ï¼ˆå¼‚å¸¸å…œåº•ï¼‰æ‰ä¿ç•™é»‘æ¡†ã€‚
     IWzCanvasPtr initialCanvas;
     if (!s_clipIdle.empty()) initialCanvas = s_clipIdle.frames[0];
     else initialCanvas = BuildFallbackCanvas();
@@ -255,7 +270,7 @@ static void EnsureCreated() {
                               vtMissing);
     if (!s_layer) return;
 
-    // °ó¶¨ HUD origin ¡ª Gr2D ±ØĞëÉèÖÃ origin ²ÅÄÜäÖÈ¾
+    // ç»‘å®š HUD origin â€” Gr2D å¿…é¡»è®¾ç½® origin æ‰èƒ½æ¸²æŸ“
     {
         IUnknownPtr hudOrigin;
         if (CWndMan::IsInstantiated()) {
@@ -277,12 +292,12 @@ static void EnsureCreated() {
     s_canvas  = initialCanvas;
     s_created = true;
 
-    // Ô¤ÈÈÒıÇæÒôĞ§»º´æ£ºÊ×´Îµ÷ÓÃ»á´Ó Sound.wz ¼ÓÔØµ½ÄÚ´æ£¬Ö®ºó hover Ê±ÁãÑÓ³Ù
-    // ³õÊ¼»¯Ê±²¥·ÅÒ»´ÎÎŞ·¨±ÜÃâ£¬µ«Ö®ºóÃ¿´ÎÊó±ê»¬Èë¶¼ÊÇÖ±½Ó´Ó»º´æÈ¡³ö
+    // é¢„çƒ­å¼•æ“éŸ³æ•ˆç¼“å­˜ï¼šé¦–æ¬¡è°ƒç”¨ä¼šä» Sound.wz åŠ è½½åˆ°å†…å­˜ï¼Œä¹‹å hover æ—¶é›¶å»¶è¿Ÿ
+    // åˆå§‹åŒ–æ—¶æ’­æ”¾ä¸€æ¬¡æ— æ³•é¿å…ï¼Œä½†ä¹‹åæ¯æ¬¡é¼ æ ‡æ»‘å…¥éƒ½æ˜¯ç›´æ¥ä»ç¼“å­˜å–å‡º
     play_ui_sound(L"BtMouseOver");
 }
 
-// ---- ¹â±êÂÖÑ¯£¨²»ÒÀÀµ TranslateMessage ÏûÏ¢Á´Â·£»µØÍ¼ÉÏ MOUSEMOVE ²»µ½´ï°´Å¥£© ----
+// ---- å…‰æ ‡è½®è¯¢ï¼ˆä¸ä¾èµ– TranslateMessage æ¶ˆæ¯é“¾è·¯ï¼›åœ°å›¾ä¸Š MOUSEMOVE ä¸åˆ°è¾¾æŒ‰é’®ï¼‰ ----
 static bool CSGetGameCursor(POINT& pt) {
     void* pInput = *reinterpret_cast<void**>(0x00BEC33C);
     if (!pInput) return false;
@@ -293,10 +308,10 @@ static bool CSGetGameCursor(POINT& pt) {
     return true;
 }
 
-// ---- ÊäÈë´¦Àí ----
+// ---- è¾“å…¥å¤„ç† ----
 static bool HitTest(int screenX, int screenY) {
     if (!s_visible || !s_layer) return false;
-    // ÒÔ°´Å¥ÖĞĞÄÎªÃªµãÅĞ¶¨ÃüÖĞÇø£¨Óë RelMoveCentered Ò»ÖÂ£©
+    // ä»¥æŒ‰é’®ä¸­å¿ƒä¸ºé”šç‚¹åˆ¤å®šå‘½ä¸­åŒºï¼ˆä¸ RelMoveCentered ä¸€è‡´ï¼‰
     int left   = s_centerX - s_btnW / 2;
     int top    = s_centerY - s_btnH / 2;
     if (screenX < left  || screenY < top ||
@@ -312,7 +327,7 @@ bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
     int screenX = static_cast<short>(lParam & 0xFFFF);
     int screenY = static_cast<short>((lParam >> 16) & 0xFFFF);
 
-    // ·½°¸ B£ºhover ²»»»¶¯»­£¬½ö²¥·ÅĞüÍ£ÒôĞ§£¬²»´¥·¢ Redraw£¨±ÜÃâÖØÆôÑ­»·¶¯»­£©
+    // æ–¹æ¡ˆ Bï¼šhover ä¸æ¢åŠ¨ç”»ï¼Œä»…æ’­æ”¾æ‚¬åœéŸ³æ•ˆï¼Œä¸è§¦å‘ Redrawï¼ˆé¿å…é‡å¯å¾ªç¯åŠ¨ç”»ï¼‰
     if (msg == WM_MOUSEMOVE) {
         bool inside = HitTest(screenX, screenY);
         if (inside && !s_hover) play_ui_sound(L"BtMouseOver");
@@ -336,8 +351,8 @@ bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
     return false;
 }
 
-// ---- ¸üĞÂÑ­»· ----
-// ÓÉ·şÎñ¶Ë dailyCheckinClose °üµ÷ÓÃ£ºÏÂ¼Ü/Î´¿ª·ÅÊ±Òş²Ø×ó²à°´Å¥£¨Óë ready ½âñî£¬´¿ÏÔÒş£©¡£
+// ---- æ›´æ–°å¾ªç¯ ----
+// ç”±æœåŠ¡ç«¯ dailyCheckinClose åŒ…è°ƒç”¨ï¼šä¸‹æ¶/æœªå¼€æ”¾æ—¶éšè—å·¦ä¾§æŒ‰é’®ï¼ˆä¸ ready è§£è€¦ï¼Œçº¯æ˜¾éšï¼‰ã€‚
 void CheckinButton_SetVisible(bool v) {
     s_visible = v;
     if (s_layer) { try { s_layer->visible = v ? 1 : 0; } catch (...) {} }
@@ -347,7 +362,7 @@ void CheckinButton_Update() {
 
     EnsureTextures();
 
-    // ĞüÍ£ÒôĞ§ÂÖÑ¯£ºTranslateMessage Á´Â·ÔÚµØÍ¼ÉÏ¿ÉÄÜÊÕ²»µ½ MOUSEMOVE
+    // æ‚¬åœéŸ³æ•ˆè½®è¯¢ï¼šTranslateMessage é“¾è·¯åœ¨åœ°å›¾ä¸Šå¯èƒ½æ”¶ä¸åˆ° MOUSEMOVE
     {
         POINT pt{};
         if (CSGetGameCursor(pt)) {
@@ -363,11 +378,11 @@ void CheckinButton_Update() {
         if (sw != lastSW || sh != lastSH) {
             lastSW = sw;  lastSH = sh;
             s_posX = kDefPadX;
-            s_posY = sh / 2 + 50;
-            // °´Å¥¼¸ºÎÖĞĞÄËæ·Ö±æÂÊ¸üĞÂ£¨ÒÔ 36x36 ³£Ì¬°´Å¥ÖĞĞÄÎªÃªµã£©
+            s_posY = BarY(sh) + kSigninOff;   // æŒ‚é å®¹å™¨é¡¶éƒ¨å†…ï¼ˆä¸Šè¾¹è· kBarPadYï¼‰
+            // æŒ‰é’®å‡ ä½•ä¸­å¿ƒéšåˆ†è¾¨ç‡æ›´æ–°ï¼ˆä»¥ 36x36 å¸¸æ€æŒ‰é’®ä¸­å¿ƒä¸ºé”šç‚¹ï¼‰
             s_centerX = kDefPadX + kBtnW / 2;
-            s_centerY = sh / 2 + 50 + kBtnH / 2;
-            // ÒÔÖĞĞÄÎªÃªµãÖØ¶¨Î»£¨±£³Öµ±Ç°²¥·Å»­²¼³ß´ç£¬ÖĞĞÄ²»¶¯£©
+            s_centerY = BarY(sh) + kSigninOff + kBtnH / 2;
+            // ä»¥ä¸­å¿ƒä¸ºé”šç‚¹é‡å®šä½ï¼ˆä¿æŒå½“å‰æ’­æ”¾ç”»å¸ƒå°ºå¯¸ï¼Œä¸­å¿ƒä¸åŠ¨ï¼‰
             if (s_layer) RelMoveCentered(s_btnW, s_btnH);
         }
     }
@@ -375,61 +390,61 @@ void CheckinButton_Update() {
     bool ready = IsDailyCheckinReady();
     bool claimable = (GetDailyCheckinClaimableDay() >= 1);
 
-    // ÏÈÈ·±£Í¼²ãÒÑ´´½¨²¢¿É¼û¡£ready=false£¨Î´ÊÕµ½¿ìÕÕ/Î´µ½¿ªÆôµÈ¼¶£©Ê±ÈÔ±£³Ö¿É¼û¿Éµã£¬
-    // µã»÷·¢ OPEN ÇëÇóÈ¥Ì½²â¿ìÕÕ£»·ñÔò»áÏİÈë¡¸²»ÏÔÊ¾->µã²»µ½->·¢²»³ö OPEN->ÊÕ²»µ½¿ìÕÕ->ÓÀ²» ready¡¹ËÀËø¡£
-    // ×´Ì¬À¸¾ÍĞ÷ºó°´Å¥¼´Ê¼ÖÕ¿É¼û£¬ready ½ö¿ØÖÆ³£Ì¬¶¯»­(idle/ready)Óë claimable£¬²»ÔÙ¾ö¶¨ÊÇ·ñÏÔÊ¾¡£
+    // å…ˆç¡®ä¿å›¾å±‚å·²åˆ›å»ºå¹¶å¯è§ã€‚ready=falseï¼ˆæœªæ”¶åˆ°å¿«ç…§/æœªåˆ°å¼€å¯ç­‰çº§ï¼‰æ—¶ä»ä¿æŒå¯è§å¯ç‚¹ï¼Œ
+    // ç‚¹å‡»å‘ OPEN è¯·æ±‚å»æ¢æµ‹å¿«ç…§ï¼›å¦åˆ™ä¼šé™·å…¥ã€Œä¸æ˜¾ç¤º->ç‚¹ä¸åˆ°->å‘ä¸å‡º OPEN->æ”¶ä¸åˆ°å¿«ç…§->æ°¸ä¸ readyã€æ­»é”ã€‚
+    // çŠ¶æ€æ å°±ç»ªåæŒ‰é’®å³å§‹ç»ˆå¯è§ï¼Œready ä»…æ§åˆ¶å¸¸æ€åŠ¨ç”»(idle/ready)ä¸ claimableï¼Œä¸å†å†³å®šæ˜¯å¦æ˜¾ç¤ºã€‚
     if (!s_created) EnsureCreated();
     if (!s_layer) return;
     if (s_layer->visible != 1) s_layer->visible = 1;
 
-    // Î´ÊÕµ½¿ìÕÕ£¨ready=false£©£ºÓÃ³£Ì¬ idle Í¼±êÏÔÊ¾£¨Ìæ´úºÚ¿òÕ¼Î»£©£¬±£³ÖÍ¼²ã¿É¼û¿Éµã£»
-    // Íæ¼Òµã»÷»á·¢ OPEN ÇëÇóÌ½²â¿ìÕÕ£¬ÊÕµ½¿ìÕÕºó ready ±ä true ÔÙ²¥¿ª³¡/³£Ì¬¡£²»Òş²Ø¡£
+    // æœªæ”¶åˆ°å¿«ç…§ï¼ˆready=falseï¼‰ï¼šç”¨å¸¸æ€ idle å›¾æ ‡æ˜¾ç¤ºï¼ˆæ›¿ä»£é»‘æ¡†å ä½ï¼‰ï¼Œä¿æŒå›¾å±‚å¯è§å¯ç‚¹ï¼›
+    // ç©å®¶ç‚¹å‡»ä¼šå‘ OPEN è¯·æ±‚æ¢æµ‹å¿«ç…§ï¼Œæ”¶åˆ°å¿«ç…§å ready å˜ true å†æ’­å¼€åœº/å¸¸æ€ã€‚ä¸éšè—ã€‚
     if (!ready) {
         s_levelReadyNotified = false;
         if (!s_clipIdle.empty() && s_playClip != &s_clipIdle) {
-            PlayAnim(&s_clipIdle, true); // ³£Ì¬³£×¤¶¯»­
+            PlayAnim(&s_clipIdle, true); // å¸¸æ€å¸¸é©»åŠ¨ç”»
         }
         AdvancePlayback();
         return;
     }
 
-    // Éı¼¶¿ª³¡£ºready Ê×´Î³ÉÁ¢Ê±²¥·Å normal/0 Ò»´Î(GA_FIRST)
+    // å‡çº§å¼€åœºï¼šready é¦–æ¬¡æˆç«‹æ—¶æ’­æ”¾ normal/0 ä¸€æ¬¡(GA_FIRST)
     if (!s_levelReadyNotified) {
         s_levelReadyNotified = true;
         if (!s_clipLvUp.empty()) {
             PlayAnim(&s_clipLvUp, false);
             s_lvUpStartTick = GetTickCount();
             AdvancePlayback();
-            return; // ¿ª³¡ÆÚ¼ä²»´¦Àí³£Ì¬ÇĞ»»
+            return; // å¼€åœºæœŸé—´ä¸å¤„ç†å¸¸æ€åˆ‡æ¢
         }
-        // ÎŞ¿ª³¡¶¯»­ÔòÖ±½Ó½øÈë³£Ì¬
+        // æ— å¼€åœºåŠ¨ç”»åˆ™ç›´æ¥è¿›å…¥å¸¸æ€
     }
 
-    // ¿ª³¡¶¯»­½øĞĞÖĞ£º²¥ÍêÄ©Ö¡£¨GA_FIRST Í£Ä©Ö¡£©»ò³¬Ê±(¶µµ×)ºó°´¿ÉÁìÓë·ñ·ÖÁ÷
+    // å¼€åœºåŠ¨ç”»è¿›è¡Œä¸­ï¼šæ’­å®Œæœ«å¸§ï¼ˆGA_FIRST åœæœ«å¸§ï¼‰æˆ–è¶…æ—¶(å…œåº•)åæŒ‰å¯é¢†ä¸å¦åˆ†æµ
     if (IsPlayingIntro()) {
         DWORD now = GetTickCount();
         bool introDone = (s_playFrame >= (int)s_playClip->frames.size() - 1)
                          || (now - s_lvUpStartTick >= kLvUpMaxMs);
         if (introDone) {
             AnimClip* t = claimable ? &s_clipReady : &s_clipIdle;
-            if (!t->empty()) PlayAnim(t, true); // GA_REPEAT£¬Í¼²ãËõ»Ø 36x36£¬×ø±ê²»¶¯
+            if (!t->empty()) PlayAnim(t, true); // GA_REPEATï¼Œå›¾å±‚ç¼©å› 36x36ï¼Œåæ ‡ä¸åŠ¨
         }
         AdvancePlayback();
-        return; // ¿ª³¡ÆÚ¼äËø¶¨£¬²»ÏìÓ¦³£Ì¬ÇĞ»»
+        return; // å¼€åœºæœŸé—´é”å®šï¼Œä¸å“åº”å¸¸æ€åˆ‡æ¢
     }
 
-    // ³£Ì¬£º°´ claimable ÔÚ normal/2(¿ÉÁì) Óë normal/1(³£×¤) ¼äÇĞ»»
-    // Ç©µ½Íê³Éºó claimable ±ä false »á×Ô¶¯ÇĞ»Ø normal/1
+    // å¸¸æ€ï¼šæŒ‰ claimable åœ¨ normal/2(å¯é¢†) ä¸ normal/1(å¸¸é©») é—´åˆ‡æ¢
+    // ç­¾åˆ°å®Œæˆå claimable å˜ false ä¼šè‡ªåŠ¨åˆ‡å› normal/1
     AnimClip* t = claimable ? &s_clipReady : &s_clipIdle;
     if (!t->empty() && t != s_playClip) PlayAnim(t, true); // GA_REPEAT
     AdvancePlayback();
 }
 
-// ---- ³õÊ¼»¯ Hook ----
+// ---- åˆå§‹åŒ– Hook ----
 static void OnStatusBarReady() {
     if (s_statusBarReady) return;
     s_statusBarReady = true;
-    EnsureTextures();   // ½öÔ¤ÈÈÌùÍ¼£»ÕæÕıµÄÍ¼²ã½»ÓÉ CheckinButton_Update ÔÚÅĞ¶¨¡¸ÓĞ¿ÉÇ©µ½¡¹Ê±²Å´´½¨
+    EnsureTextures();   // ä»…é¢„çƒ­è´´å›¾ï¼›çœŸæ­£çš„å›¾å±‚äº¤ç”± CheckinButton_Update åœ¨åˆ¤å®šã€Œæœ‰å¯ç­¾åˆ°ã€æ—¶æ‰åˆ›å»º
 }
 
 using t_StatusBarOnCreate = void(__thiscall*)(void*, void*);
@@ -445,47 +460,93 @@ void AttachCheckinBtnMod() {
     ATTACH_HOOK(StatusBarOnCreate_orig, StatusBarOnCreate_hook);
 }
 // ============================================================
-// ÉÌ³Ç×ó²à°´Å¥£¨ºÏ²¢×Ô cashshopbtn.cpp£©
+// å•†åŸå·¦ä¾§æŒ‰é’®ï¼ˆåˆå¹¶è‡ª cashshopbtn.cppï¼‰
 //
-// ²»Ê¹ÓÃ CWnd£¬Ö±½Ó´´½¨ Gr2D Í¼²ã£¬ÓÉ bypass.cpp µÄ
-// CWndMan::TranslateMessage_hook ×ª·¢Êó±ê£¬¾ø²»ÇÀ¼üÅÌ½¹µã¡£
-// ĞĞÎª£º
-//  1. ÆÁÄ»×ó²à¹Ì¶¨Ò»¸ö°´Å¥£»µã»÷´ò¿ªÉÌ³Ç´°¿Ú(SendOpenRequest)¡£
-//  2. Êó±êĞüÍ£°´Å¥Ê±£¬ÔÚ°´Å¥ÓÒ²àÕ¹¿ªÒ»¸ö»ÒÉ«°ëÍ¸Ã÷Ô²½Ç¾ØĞÎ¸¡´°£¬
-//     ¸¡´°ÄÚ»æÖÆ¡°µ±Ç°ÒÑÓ¦ÓÃÉËº¦Æ¤·ô¡±µÄÍ¼±ê£»¸¡´°´ø»º¶¯(´Ó¿í+µ­Èë)¡£
-//  3. µã»÷¸¡´°ÄÚµÄÆ¤·ôÍ¼±ê£¬Ö±½Ó´ò¿ªÉÌ³Ç²¢Ìøµ½¡°ÉËº¦Æ¤·ô¡±×ÓÒ³(tab99/cat1)¡£
+// ä¸ä½¿ç”¨ CWndï¼Œç›´æ¥åˆ›å»º Gr2D å›¾å±‚ï¼Œç”± bypass.cpp çš„
+// CWndMan::TranslateMessage_hook è½¬å‘é¼ æ ‡ï¼Œç»ä¸æŠ¢é”®ç›˜ç„¦ç‚¹ã€‚
+// è¡Œä¸ºï¼š
+//  1. å±å¹•å·¦ä¾§å›ºå®šä¸€ä¸ªæŒ‰é’®ï¼›ç‚¹å‡»æ‰“å¼€å•†åŸçª—å£(SendOpenRequest)ã€‚
+//  2. é¼ æ ‡æ‚¬åœæŒ‰é’®æ—¶ï¼Œåœ¨æŒ‰é’®å³ä¾§å±•å¼€ä¸€ä¸ªç°è‰²åŠé€æ˜åœ†è§’çŸ©å½¢æµ®çª—ï¼Œ
+//     æµ®çª—å†…ç»˜åˆ¶â€œå½“å‰å·²åº”ç”¨ä¼¤å®³çš®è‚¤â€çš„å›¾æ ‡ï¼›æµ®çª—å¸¦ç¼“åŠ¨(ä»å®½+æ·¡å…¥)ã€‚
+//  3. ç‚¹å‡»æµ®çª—å†…çš„çš®è‚¤å›¾æ ‡ï¼Œç›´æ¥æ‰“å¼€å•†åŸå¹¶è·³åˆ°â€œä¼¤å®³çš®è‚¤â€å­é¡µ(tab99/cat1)ã€‚
 // ============================================================
 
-// ÉÌ³Ç°´Å¥×¨Êô³£Á¿£¨²»ÓëÇ©µ½°´Å¥Í¬Ãû¾²Ì¬Á¿³åÍ»£©
-static constexpr int kCSBtnCYOff  = 50 + kBtnH + 8;   // Î»ÓÚÇ©µ½°´Å¥ÕıÏÂ·½
-static constexpr int kCSPanelW    = 170;
-static constexpr int kCSPanelH    = 56;
-static constexpr int kCSPanelGap  = 6;                // ¸¡´°µ½°´Å¥ÓÒ²àµÄ¼ä¾à
-static constexpr unsigned int kCSPanelCol = 0xAA202028; // ÉîÉ«°ëÍ¸Ã÷Ô²½ÇÃæ°å
-static constexpr int kCSPanelR    = 8;                // Ô²½Ç°ë¾¶
-static constexpr DWORD kCSAnimMs  = 220;              // »º¶¯Ê±³¤(ms)
-static constexpr int kCSIconPad   = 4;                // Í¼±êÄÚ±ß¾à
+// å•†åŸæŒ‰é’®ä¸“å±å¸¸é‡ï¼ˆå°ºå¯¸ kCSBtnW/H ä¸æŒ‚é åç§» kCSBtnCYOff å·²ç»Ÿä¸€ä¸Šç§»åˆ°"å·¦ä¾§æŒ‰é’®å®¹å™¨æ¨¡å‹"å¤„å®šä¹‰ï¼‰
+static constexpr int kCSPanelWDef = 150;             // é¢æ¿å›ºå®šå®½ï¼ˆç”±æ‚¨æŒ‡å®šï¼‰
+static constexpr int kCSPanelHDef = 38;              // é¢æ¿å›ºå®šé«˜
+static constexpr DWORD kCSAnimMs  = 340;              // ç¼“åŠ¨æ—¶é•¿(ms)ï¼Œç¨æ…¢ä¸€ç‚¹çš„æ»‘å‡º
+static constexpr DWORD kCSHoverDelayMs = 1000;         // æ‚¬åœ 1s åæ‰å¼¹å‡ºæµ®çª—
+static constexpr int kCSPanelZ = kLayerZ - 100;        // æµ®çª— z æ¯”æŒ‰é’®æ›´ä½ï¼Œæ¸²æŸ“åœ¨æŒ‰é’®å›¾å±‚ä¹‹ä¸‹
+static const wchar_t* kCSBtnWzPrefix   = L"UI/CashShop.img/Base/btCheckin/normal/1"; // æŒ‰é’®åºåˆ—å¸§æ ¹ï¼ˆåŒæ¯æ—¥ç­¾åˆ°æœºåˆ¶ï¼‰
+static const wchar_t* kCSPanelBgPath   = L"UI/CashShop.img/Base/btCheckin/backgrnd"; // æ‚¬åœå¼¹å‡ºåŒºåŸŸèƒŒæ™¯ï¼ˆé™æ€è´´å›¾ï¼‰
 
-// ÉÌ³Ç°´Å¥×´Ì¬£¨cs_ Ç°×º£¬±ÜÃâÓëÇ©µ½°´Å¥Í¬Ãû¾²Ì¬±äÁ¿³åÍ»£©
+// å•†åŸæŒ‰é’®çŠ¶æ€ï¼ˆcs_ å‰ç¼€ï¼Œé¿å…ä¸ç­¾åˆ°æŒ‰é’®åŒåé™æ€å˜é‡å†²çªï¼‰
 static IWzGr2DLayerPtr cs_btnLayer;
 static IWzCanvasPtr     cs_btnCanvas;
 static IWzGr2DLayerPtr cs_panelLayer;
 static IWzCanvasPtr     cs_panelCanvas;
+static IUnknown*        cs_hudOrigin = nullptr;   // HUD originï¼ŒæŒ‰é’®/é¢æ¿/å­æŒ‰é’®å…±ç”¨
 static int  cs_centerX = 0, cs_centerY = 0;
 static int  cs_posX = 0, cs_posY = 0;
+static int  cs_panelW = kCSPanelWDef;   // é¢æ¿å®é™…å®½åº¦ï¼ˆå– backgrnd è´´å›¾å®½ï¼Œå¤±è´¥å›é€€é»˜è®¤ï¼‰
+static int  cs_panelH = kCSPanelHDef;   // é¢æ¿å®é™…é«˜åº¦
 static bool cs_created = false;
 static bool cs_visible = true;
 static bool cs_hover = false;
 static bool cs_panelShownLog = false;
 static bool cs_mouseDown = false;
+static DWORD cs_hoverStart = 0;                       // è¿›å…¥æŒ‰é’®çš„æ—¶é—´æˆ³ï¼ˆç”¨äº 1s å»¶è¿Ÿï¼‰
 
-// ¸¡´°¶¯»­£ºcs_panelAnim 0..1£¬Ä¿±ê¿É¼ûĞÔ cs_panelTarget
+// å•†åŸæŒ‰é’®åºåˆ—å¸§åŠ¨ç”»ï¼ˆä¸æ¯æ—¥ç­¾åˆ°åŒä¸€å¥— WZ åŠ è½½æœºåˆ¶ï¼‰
+static AnimClip  cs_clip;            // åŸå§‹åºåˆ—å¸§
+static AnimClip  cs_clipCentered;    // æ¯å¸§é‡ç»˜åˆ° 45x45 å±…ä¸­åçš„æ’­æ”¾ç”¨ clip
+static bool      cs_animTried = false;
+static int       cs_animRetry = 0;
+static int       cs_playFrame = 0;
+static DWORD     cs_playFrameTick = 0;
+
+// æµ®çª—åŠ¨ç”»ï¼šcs_panelAnim 0..1ï¼Œç›®æ ‡å¯è§æ€§ cs_panelTarget
 static bool  cs_panelTarget = false;
 static float cs_panelAnim = 0.0f;
 static bool  cs_panelBuilt = false;
+static int   cs_panelCurX = 0;        // é¢æ¿å½“å‰å®é™… xï¼ˆåŠ¨ç”»æ»‘åŠ¨ä¸­å®æ—¶æ›´æ–°ï¼Œå‘½ä¸­æµ‹è¯•ç”¨ï¼‰
+static int   cs_panelTopY = 0;        // é¢æ¿é¡¶éƒ¨ yï¼ˆä¸å•†åŸæŒ‰é’®åº•è¾¹å¯¹é½ï¼‰
 static int   cs_panelSkin = -1;
 
-// Ô²½Ç¾ØĞÎÌî³ä£¨ÖğĞĞ»­£¬ËÄ½ÇÁôÍ¸Ã÷£©
+// ---- é¢æ¿ä¸Šçš„å­æŒ‰é’®ï¼ˆé…ç½®è¡¨ï¼›åæ ‡ç›¸å¯¹é¢æ¿å·¦ä¸Šè§’ï¼‰ ----
+// action: ç‚¹å‡»åæ‰§è¡Œçš„è¡Œä¸ºæ ‡è¯†
+enum class CSBtnAction : int {
+    None = 0,
+    OpenDamageSkin = 1,   // æ‰“å¼€å•†åŸå¹¶è·³ä¼¤å®³çš®è‚¤é¡µ
+    // å…¶ä½™åŠŸèƒ½æŒ‰é’®çš„è¡Œä¸ºåœ¨æ­¤æ‰©å±•
+};
+struct CSPanelBtn {
+    int   x = 0, y = 0, w = 0, h = 0;   // ç›¸å¯¹é¢æ¿å·¦ä¸Šè§’
+    const wchar_t* wzNormal = nullptr;  // å¸¸æ€è´´å›¾ï¼ˆWZ canvas è·¯å¾„ï¼‰
+    const wchar_t* wzOver   = nullptr;  // æ‚¬åœè´´å›¾ï¼ˆå¯ä¸ºç©ºï¼‰
+    CSBtnAction   action   = CSBtnAction::None;
+    bool  hover = false;
+    IWzGr2DLayerPtr layer;              // å­æŒ‰é’®å›¾å±‚ï¼ˆå åœ¨é¢æ¿ä¸Šï¼‰
+    IWzCanvasPtr   canvasNormal;
+    IWzCanvasPtr   canvasOver;
+};
+static std::vector<CSPanelBtn> cs_panelBtns;
+static bool cs_panelBtnsBuilt = false;
+
+// å½“å‰å·²çŸ¥çš„å­æŒ‰é’®ï¼ˆå«"é€‰æ‹©"â†’è·³ä¼¤å®³çš®è‚¤é¡µï¼‰ã€‚åæ ‡/å°ºå¯¸å¾…æ‚¨æä¾›åå¡«å†™ï¼Œ
+// æ­¤å¤„å…ˆæ”¾å ä½ï¼ˆ0,0,0,0 ä¸ä¼šå‘½ä¸­ï¼Œä¸å½±å“å¼¹å‡ºæ•ˆæœï¼‰ã€‚
+static void CSInitPanelBtns() {
+    cs_panelBtns.clear();
+    CSPanelBtn sel;
+    sel.x = 0; sel.y = 0; sel.w = 0; sel.h = 0;
+    sel.wzNormal = L"UI/CashShop.img/Base/btCheckin/btSelect/normal/0"; // TODO: ç”±æ‚¨ç¡®è®¤å®é™…è·¯å¾„
+    sel.wzOver   = L"UI/CashShop.img/Base/btCheckin/btSelect/mouseOver/0";
+    sel.action   = CSBtnAction::OpenDamageSkin;
+    cs_panelBtns.push_back(sel);
+    cs_panelBtnsBuilt = true;
+}
+
+// åœ†è§’çŸ©å½¢å¡«å……ï¼ˆé€è¡Œç”»ï¼Œå››è§’ç•™é€æ˜ï¼‰
 // solid ellipse fill (row by row; IWzCanvas has no DrawEllipse)
 static void CSDrawDisc(IWzCanvasPtr c, int x, int y, int w, int h, unsigned int color) {
     if (!c || w <= 0 || h <= 0) return;
@@ -507,11 +568,11 @@ static void CSFillRounded(IWzCanvasPtr c, int x0, int y0, int x1, int y1, unsign
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
     if (r <= 0) { c->DrawRectangle(x0, y0, w, h, color); return; }
-    // ÈıÌõÖ±±ß
+    // ä¸‰æ¡ç›´è¾¹
     c->DrawRectangle(x0 + r, y0, w - 2 * r, r, color);
     c->DrawRectangle(x0, y0 + r, w, h - 2 * r, color);
     c->DrawRectangle(x0 + r, y1 - r, w - 2 * r, r, color);
-    // ËÄ¸öÔ²½Ç£ºÖğĞĞ»­ÖĞ¼ä¶Î
+    // å››ä¸ªåœ†è§’ï¼šé€è¡Œç”»ä¸­é—´æ®µ
     for (int i = 0; i < r; ++i) {
         int len = (int)(r - std::sqrt((double)(r * r - (i + 0.5) * (i + 0.5))));
         c->DrawRectangle(x0 + len, y0 + i, w - 2 * len, 1, color);
@@ -519,31 +580,89 @@ static void CSFillRounded(IWzCanvasPtr c, int x0, int y0, int x1, int y1, unsign
     }
 }
 
-// ³ÌĞò»¯»æÖÆ°´Å¥£ºÓÅÏÈÏÔÊ¾µ±Ç°ÉËº¦Æ¤·ôËõÂÔÍ¼£¬ÎŞÍ¼Ê±»ØÍË½ğ±Ò
-static IWzCanvasPtr CSBuildButtonCanvas() {
+// ---- å•†åŸæŒ‰é’®åºåˆ—å¸§ï¼šä¸æ¯æ—¥ç­¾åˆ°åŒä¸€å¥— WZ åŠ è½½æœºåˆ¶ï¼ˆnormal/{0,1,2..} é€å¸§ + delayï¼‰ ----
+static void CSEnsureTextures() {
+    if (cs_animTried) return;
+    cs_animTried = true;
+
+    LoadAnimFrames(kCSBtnWzPrefix, cs_clip);
+    // æŠŠæ¯å¸§é‡ç»˜åˆ° 45x45 ç”»å¸ƒå¹¶å±…ä¸­ï¼ˆå¸§å›¾å¯èƒ½æ¯” 45 å¤§ï¼Œç­‰æ¯”ç¼©åˆ° 45 å†…ï¼‰
+    if (!cs_clip.empty() && cs_clipCentered.empty()) {
+        for (size_t i = 0; i < cs_clip.frames.size(); ++i) {
+            IWzCanvasPtr src = cs_clip.frames[i];
+            IWzCanvasPtr dst;
+            PcCreateObject<IWzCanvasPtr>(L"Canvas", dst, nullptr);
+            if (!dst) { cs_clipCentered = AnimClip(); break; }
+            dst->Create(kCSBtnW, kCSBtnH, vtMissing, vtMissing);
+            UINT sw = 0, sh = 0;
+            try { sw = src->width; sh = src->height; } catch (...) {}
+            if (sw > 0 && sh > 0) {
+                int nw = (int)sw, nh = (int)sh;
+                if (nw > kCSBtnW || nh > kCSBtnH) {
+                    double r = (double)kCSBtnW / (nw >= nh ? nw : nh);
+                    nw = (int)(nw * r); nh = (int)(nh * r);
+                }
+                int ox = (kCSBtnW - nw) / 2;
+                int oy = (kCSBtnH - nh) / 2;
+                try {
+                    dst->CopyEx(ox, oy, src, CANVAS_ALPHATYPE::CA_REMOVEALPHA,
+                                nw, nh, 0, 0, (int)sw, (int)sh, vtMissing);
+                } catch (...) {}
+            }
+            cs_clipCentered.frames.push_back(dst);
+            cs_clipCentered.delays.push_back(cs_clip.delays[i]);
+        }
+    }
+
+    // WZ å¯èƒ½å°šæœªå°±ç»ªï¼šè‹¥åºåˆ—å¸§ä¸ºç©ºï¼Œå…è®¸ä¸‹ä¸€å¸§é‡è¯•ï¼ˆæœ€å¤š 600 æ¬¡ï¼‰
+    if (cs_clipCentered.empty() && cs_animRetry < 600) {
+        cs_animTried = false;
+        ++cs_animRetry;
+    }
+}
+
+// WZ åºåˆ—å¸§å…¨å¤±è´¥æ—¶ä½¿ç”¨çš„ç¨‹åºåŒ–å›é€€ï¼ˆé‡‘å¸ï¼‰
+static IWzCanvasPtr CSBuildFallbackCanvas() {
     IWzCanvasPtr canvas;
     PcCreateObject<IWzCanvasPtr>(L"Canvas", canvas, nullptr);
     if (!canvas) return IWzCanvasPtr();
-    canvas->Create(kBtnW, kBtnH, vtMissing, vtMissing);
-    bool drew = false;
+    canvas->Create(kCSBtnW, kCSBtnH, vtMissing, vtMissing);
     try {
-        const int skinId = DamageSkinShare::GetActiveSkin();
-        if (skinId != 0)
-            drew = DamageSkinShare::DrawThumb(canvas, skinId, 2, 2, kBtnW - 4, kBtnH - 4);
+        CSFillRounded(canvas, 0, 0, kCSBtnW, kCSBtnH, 0xCC3A3A3A, 6);   // æ·±ç°åº•
+        CSDrawDisc(canvas, 9, 8, 9, 9, 0xFFE0B020);          // é‡‘å¸å¤–åœˆ
+        CSDrawDisc(canvas, 11, 10, 5, 5, 0xFFF4D860);        // é‡‘å¸å†…äº®
     } catch (...) {}
-    if (!drew) {
-        try {
-            CSFillRounded(canvas, 0, 0, kBtnW, kBtnH, 0xCC3A3A3A, 6);   // Éî»Òµ×
-            CSDrawDisc(canvas, 9, 8, 9, 9, 0xFFE0B020);          // ½ğ±ÒÍâÈ¦
-            CSDrawDisc(canvas, 11, 10, 5, 5, 0xFFF4D860);        // ½ğ±ÒÄÚÁÁ
-        } catch (...) {}
-    }
     return canvas;
 }
 
-// ---- Ãæ°å×ÖÌå ----
-static IWzFontPtr cs_fontTitle;   // ½ğÉ«±êÌâ
-static IWzFontPtr cs_fontBody;    // °×É«ÕıÎÄ
+// æŒ‰ delay æ¨è¿›å¸§ï¼ˆå¾ªç¯æ’­æ”¾ï¼‰
+static void CSAdvancePlayback() {
+    AnimClip* clip = cs_clipCentered.empty() ? nullptr : &cs_clipCentered;
+    if (!cs_btnLayer || !clip || clip->empty()) return;
+    DWORD now = GetTickCount();
+    bool changed = false;
+    while (true) {
+        int d = clip->delays[cs_playFrame];
+        DWORD elapsed = now - cs_playFrameTick;
+        if (elapsed < (DWORD)d) break;
+        cs_playFrameTick += d;
+        if (cs_playFrame + 1 < (int)clip->frames.size())
+            cs_playFrame++;
+        else
+            cs_playFrame = 0;   // å¾ªç¯
+        changed = true;
+    }
+    if (changed) {
+        try {
+            cs_btnLayer->RemoveCanvas(0);
+            cs_btnLayer->InsertCanvas(clip->frames[cs_playFrame], 0, 255, 255, 100, 100);
+        } catch (...) {}
+    }
+}
+
+// ---- é¢æ¿å­—ä½“ ----
+static IWzFontPtr cs_fontTitle;   // é‡‘è‰²æ ‡é¢˜
+static IWzFontPtr cs_fontBody;    // ç™½è‰²æ­£æ–‡
 static constexpr uintptr_t kCSAddr_SetFont = 0x0046341A;  // IWzFont::SetFont(name,size,color,..)
 static bool CSMakeFont(IWzFontPtr& out, unsigned long color, int size) {
     if (out) return true;
@@ -560,41 +679,96 @@ static void CSEnsureFonts() {
     CSMakeFont(cs_fontBody,  0xFFFFFFFF, 11);
 }
 
-// ¹¹½¨¸¡´°Ãæ°å£º×ó²àµ±Ç°Æ¤·ôËõÂÔÍ¼ + ÓÒ²àÁ½ĞĞÌáÊ¾ÎÄ×Ö
-static void CSBuildPanelCanvas(int skinId) {
-    // ÖØ½¨»­²¼ÒÔÇå¿ÕÉÏÒ»Ö¡ÄÚÈİ£¨±ÜÃâÔ²½Ç¾ØĞÎ alpha µş¼ÓÀÛ»ı£©
+// ä» WZ å–ä¸€å¼  canvasï¼ˆä¸ LoadAnimFrames åŒæ¬¾å–å›¾æ–¹å¼ï¼‰
+static IWzCanvasPtr CSLoadCanvas(const wchar_t* path) {
+    if (!path) return IWzCanvasPtr();
+    try { return get_unknown(get_rm()->GetObjectA(path)); } catch (...) { return IWzCanvasPtr(); }
+}
+
+// æ„å»ºæµ®çª—é¢æ¿ï¼šä»¥ backgrnd è´´å›¾ä½œèƒŒæ™¯ï¼Œå¹¶åœ¨å…¶ä¸Šæ‘†æ”¾å­æŒ‰é’®å›¾å±‚
+static void CSBuildPanelCanvas() {
+    if (!cs_panelBtnsBuilt) CSInitPanelBtns();
+
+    // åŠ è½½èƒŒæ™¯è´´å›¾ï¼›é¢æ¿å°ºå¯¸å›ºå®šä¸º 150x38ï¼Œä¸éšè´´å›¾å˜åŒ–
+    IWzCanvasPtr bg = CSLoadCanvas(kCSPanelBgPath);
+    cs_panelW = kCSPanelWDef;
+    cs_panelH = kCSPanelHDef;
+
+    // é¢æ¿ç”»å¸ƒï¼šè´´èƒŒæ™¯å›¾ï¼ˆæ— èƒŒæ™¯åˆ™ç•™ç©ºï¼Œç”±å­å›¾å±‚å…œåº•ï¼‰
     PcCreateObject<IWzCanvasPtr>(L"Canvas", cs_panelCanvas, nullptr);
     if (!cs_panelCanvas) return;
-    cs_panelCanvas->Create(kCSPanelW, kCSPanelH, vtMissing, vtMissing);
-    try {
-        CSFillRounded(cs_panelCanvas, 0, 0, kCSPanelW, kCSPanelH, kCSPanelCol, kCSPanelR);
-        // ×ó²à£ºµ±Ç°Æ¤·ôËõÂÔÍ¼£¨Ô¼ 48x48£¬´¹Ö±¾ÓÖĞ£©
-        int thumb = kCSPanelH - 2 * kCSIconPad;
-        int bx = kCSIconPad;
-        int by = (kCSPanelH - thumb) / 2;
-        if (thumb > 0)
-            DamageSkinShare::DrawThumb(cs_panelCanvas, skinId, bx, by, thumb, thumb);
-        // ÓÒ²à£º±êÌâ + ÌáÊ¾
-        CSEnsureFonts();
-        int tx = bx + thumb + 8;
-        if (cs_fontTitle && cs_fontBody) {
+    cs_panelCanvas->Create(cs_panelW, cs_panelH, vtMissing, vtMissing);
+    if (bg) {
+        // ç­‰æ¯”ç¼©æ”¾è´´å›¾å®Œæ•´å¡è¿› 150x38 æ¡†å†…å¹¶å±…ä¸­
+        int sw = 0, sh = 0;
+        try { sw = (int)bg->width; sh = (int)bg->height; } catch (...) {}
+        if (sw > 0 && sh > 0) {
+            double scale = (std::min)((double)cs_panelW / sw, (double)cs_panelH / sh);
+            int dw = (int)(sw * scale + 0.5);
+            int dh = (int)(sh * scale + 0.5);
+            int dx = (cs_panelW - dw) / 2;
+            int dy = (cs_panelH - dh) / 2;
             try {
-                cs_panelCanvas->DrawTextA(tx, 12, Ztl_bstr_t("ÉËº¦Æ¤·ô"), cs_fontTitle,
-                                          Ztl_variant_t(), Ztl_variant_t());
-                cs_panelCanvas->DrawTextA(tx, 30, Ztl_bstr_t("µã»÷½øÈëÑ¡Ôñ"), cs_fontBody,
-                                          Ztl_variant_t(), Ztl_variant_t());
+                cs_panelCanvas->CopyEx(dx, dy, bg, CA_REMOVEALPHA, dw, dh, 0, 0, sw, sh);
             } catch (...) {}
         }
-    } catch (...) {}
-    // ÖØĞÂ¹Òµ½¸¡´°Í¼²ã£¨»­²¼¶ÔÏóÒÑÌæ»»£©
+    }
+
+    // é‡æ–°æŒ‚åˆ°æµ®çª—å›¾å±‚ï¼ˆç”»å¸ƒå¯¹è±¡å·²æ›¿æ¢ï¼‰
     if (cs_panelLayer) {
         try {
             cs_panelLayer->RemoveCanvas(0);
             cs_panelLayer->InsertCanvas(cs_panelCanvas, 0, 255, 255, 100, 100);
         } catch (...) {}
+        // é¢æ¿å°ºå¯¸éšè´´å›¾
+        try { cs_panelLayer->width = cs_panelW; cs_panelLayer->height = cs_panelH; } catch (...) {}
+    }
+
+    // å­æŒ‰é’®å›¾å±‚ï¼ˆæ¯ä¸ªç‹¬ç«‹ Gr2D å±‚ï¼Œå åœ¨é¢æ¿ä¹‹ä¸Šï¼Œå‘½ä¸­ç”±æˆ‘ä»¬æ‰‹åŠ¨åˆ†å‘ï¼‰
+    auto gr = get_gr();
+    if (gr) {
+        for (auto& b : cs_panelBtns) {
+            b.canvasNormal = CSLoadCanvas(b.wzNormal);
+            b.canvasOver   = CSLoadCanvas(b.wzOver);
+            int bw2 = b.w, bh2 = b.h;
+            if (!bw2 && b.canvasNormal) { try { bw2 = (int)b.canvasNormal->width; } catch (...) {} }
+            if (!bh2 && b.canvasNormal) { try { bh2 = (int)b.canvasNormal->height; } catch (...) {} }
+            b.w = bw2; b.h = bh2;
+            // å°ºå¯¸éæ³•ï¼ˆæœªé…ç½®æˆ–è´´å›¾ç¼ºå¤±ï¼‰åˆ™ä¸åˆ›å»ºå›¾å±‚ï¼Œé¿å…æ®‹ç•™ 1x1 åƒç´ 
+            if (b.w <= 0 || b.h <= 0) { b.layer = nullptr; continue; }
+            try {
+                b.layer = gr->CreateLayer(0, 0, b.w, b.h,
+                                          kCSPanelZ + 10, vtMissing, vtMissing);
+            } catch (...) { b.layer = nullptr; }
+            if (b.layer) {
+                if (cs_hudOrigin) b.layer->origin = cs_hudOrigin;
+                b.layer->color = 0xFFFFFFFF;
+                b.layer->visible = 0;
+                IWzCanvasPtr c = b.canvasNormal ? b.canvasNormal : b.canvasOver;
+                if (c) {
+                    try { b.layer->InsertCanvas(c, 0, 255, 255, 100, 100); } catch (...) {}
+                }
+                // å­æŒ‰é’®ç›¸å¯¹é¢æ¿å·¦ä¸Šè§’å®šä½
+                int px = cs_panelCurX + b.x;
+                int py = cs_panelTopY + b.y;
+                try { b.layer->RelMove(px, py); } catch (...) {}
+            }
+        }
     }
     cs_panelBuilt = true;
-    cs_panelSkin = skinId;
+}
+
+// å‘½ä¸­é¢æ¿ä¸ŠæŸä¸ªå­æŒ‰é’®ï¼ˆè¿”å›å…¶ç´¢å¼•ï¼Œæœªå‘½ä¸­è¿”å› -1ï¼‰
+static int CSHitTestPanelBtn(int x, int y) {
+    int px0 = cs_panelCurX;
+    int py0 = cs_panelTopY;
+    for (size_t i = 0; i < cs_panelBtns.size(); ++i) {
+        const auto& b = cs_panelBtns[i];
+        if (b.w <= 0 || b.h <= 0) continue;
+        int bx = px0 + b.x, by = py0 + b.y;
+        if (x >= bx && y >= by && x < bx + b.w && y < by + b.h) return (int)i;
+    }
+    return -1;
 }
 
 static bool CSEnsureCreated() {
@@ -605,112 +779,135 @@ static bool CSEnsureCreated() {
 
     int sh = get_screen_height();
     cs_posX = kDefPadX;
-    cs_posY = sh / 2 + kCSBtnCYOff;
-    cs_centerX = kDefPadX + kBtnW / 2;
-    cs_centerY = cs_posY + kBtnH / 2;
+    cs_posY = BarY(sh) + kCSBtnCYOff;   // æŒ‚é å®¹å™¨ï¼šå•†åŸåœ¨ç­¾åˆ°ä¸‹æ–¹å›ºå®šé—´è·
+    cs_centerX = kDefPadX + kCSBtnW / 2;
+    cs_centerY = cs_posY + kCSBtnH / 2;
+    cs_panelCurX = cs_posX + kCSBtnW;   // é¢æ¿é»˜è®¤è½åœ¨æŒ‰é’®å³ç¼˜
+    cs_panelTopY = cs_posY + kCSBtnH - cs_panelH - 2;  // é¢æ¿åº•è¾¹ä¸å•†åŸæŒ‰é’®åº•è¾¹å¯¹é½ï¼Œå†ä¸Šæ2px
 
-    cs_btnCanvas = CSBuildButtonCanvas();
-    if (!cs_btnCanvas) return false;
+    CSEnsureTextures();
+
+    // æŒ‰é’®é¦–å¸§ï¼šä¼˜å…ˆåºåˆ—å¸§é¦–å¸§ï¼ˆå±…ä¸­ 45x45ï¼‰ï¼Œå…¨å¤±è´¥åˆ™ç”¨ç¨‹åºåŒ–å›é€€
+    IWzCanvasPtr firstCanvas;
+    if (!cs_clipCentered.empty()) firstCanvas = cs_clipCentered.frames[0];
+    if (!firstCanvas) firstCanvas = CSBuildFallbackCanvas();
+    if (!firstCanvas) return false;
 
     try {
-        cs_btnLayer = gr->CreateLayer(0, 0, kBtnW, kBtnH, kLayerZ,
-                                       static_cast<IUnknown*>(cs_btnCanvas), vtMissing);
+        cs_btnLayer = gr->CreateLayer(0, 0, kCSBtnW, kCSBtnH, kLayerZ, vtMissing, vtMissing);
     } catch (...) { cs_btnLayer = nullptr; }
     if (!cs_btnLayer) return false;
+    cs_btnCanvas = firstCanvas;
+    cs_playFrame = 0;
+    cs_playFrameTick = GetTickCount();
 
-    // °ó¶¨ HUD origin£¨Gr2D ±ØĞëÉèÖÃ origin ²ÅÄÜäÖÈ¾£©
-    {
-        IUnknownPtr hudOrigin;
-        if (CWndMan::IsInstantiated()) {
-            auto wndMan = CWndMan::GetInstance();
-            if (wndMan) hudOrigin = static_cast<IUnknown*>(wndMan->GetOrgWindowEx(CWnd::Origin_LT));
-        }
-        if (hudOrigin) cs_btnLayer->origin = static_cast<IUnknown*>(hudOrigin);
+    // è·å– HUD originï¼ˆGr2D å›¾å±‚å¿…é¡»è®¾ç½® origin æ‰èƒ½æ¸²æŸ“ï¼‰ï¼ŒæŒ‰é’®ä¸æµ®çª—å…±ç”¨
+    IUnknownPtr hudOrigin;
+    if (CWndMan::IsInstantiated()) {
+        auto wndMan = CWndMan::GetInstance();
+        if (wndMan) hudOrigin = static_cast<IUnknown*>(wndMan->GetOrgWindowEx(CWnd::Origin_LT));
     }
-    cs_btnLayer->width = kBtnW;
-    cs_btnLayer->height = kBtnH;
+    if (hudOrigin) {
+        cs_hudOrigin = static_cast<IUnknown*>(hudOrigin);
+        cs_btnLayer->origin = static_cast<IUnknown*>(hudOrigin);
+    } else {
+        cs_hudOrigin = nullptr;
+    }
+    cs_btnLayer->width = kCSBtnW;
+    cs_btnLayer->height = kCSBtnH;
     cs_btnLayer->color = 0xFFFFFFFF;
     cs_btnLayer->visible = 1;
+    try { cs_btnLayer->InsertCanvas(firstCanvas, 0, 255, 255, 100, 100); } catch (...) {}
     try { cs_btnLayer->RelMove(cs_posX, cs_posY); } catch (...) {}
 
-    // ¸¡´°Í¼²ã£¨Ä¬ÈÏÒş²Ø£¬³ß´ç¼«Ğ¡£¬´ıĞüÍ£ÔÙÕ¹¿ª£©
+    // æµ®çª—å›¾å±‚ï¼ˆé»˜è®¤éšè—ï¼Œå°ºå¯¸æå°ï¼Œå¾…æ‚¬åœå†å±•å¼€ï¼‰ã€‚z ä½äºæŒ‰é’®å›¾å±‚ï¼Œæ¸²æŸ“åœ¨æŒ‰é’®ä¹‹ä¸‹ã€‚
+    // é¢æ¿å°ºå¯¸å…ˆç»™é»˜è®¤å ä½ï¼ŒCSBuildPanelCanvas åŠ è½½ backgrnd åä¼šæŒ‰è´´å›¾çœŸå®å®½é«˜ä¿®æ­£ã€‚
     try {
-        cs_panelLayer = gr->CreateLayer(0, 0, 1, kCSPanelH, kLayerZ, vtMissing, vtMissing);
+        cs_panelLayer = gr->CreateLayer(0, 0, 1, kCSPanelHDef, kCSPanelZ, vtMissing, vtMissing);
     } catch (...) { cs_panelLayer = nullptr; }
     if (cs_panelLayer) {
+        // åŒæ ·å¿…é¡»ç»‘å®š HUD originï¼Œå¦åˆ™å›¾å±‚ä¸ä¼šæ¸²æŸ“ï¼ˆæŒ‰é’®å›¾å±‚å·²ç»‘ï¼Œæµ®çª—ä¹‹å‰æ¼ç»‘å¯¼è‡´æ‚¬åœä¸æ˜¾ç¤ºï¼‰
+        if (hudOrigin) cs_panelLayer->origin = static_cast<IUnknown*>(hudOrigin);
         cs_panelLayer->width = 1;
-        cs_panelLayer->height = kCSPanelH;
+        cs_panelLayer->height = kCSPanelHDef;
         cs_panelLayer->color = 0xFFFFFFFF;
         cs_panelLayer->visible = 0;
-        int px = cs_posX + kBtnW + kCSPanelGap;
-        int py = cs_centerY - kCSPanelH / 2;
+        int px = cs_posX + kCSBtnW;
+        int py = cs_panelTopY;
         try { cs_panelLayer->RelMove(px, py); } catch (...) {}
     }
 
     cs_created = true;
-    play_ui_sound(L"BtMouseOver");   // Ô¤ÈÈÒôĞ§»º´æ
+    play_ui_sound(L"BtMouseOver");   // é¢„çƒ­éŸ³æ•ˆç¼“å­˜
     return true;
 }
 
-// ---- ÃüÖĞ ----
+// ---- å‘½ä¸­ ----
 static bool CSHitTestButton(int x, int y) {
     if (!cs_visible || !cs_btnLayer) return false;
-    int left = cs_centerX - kBtnW / 2;
-    int top  = cs_centerY - kBtnH / 2;
-    if (x < left || y < top || x >= left + kBtnW || y >= top + kBtnH) return false;
+    int left = cs_centerX - kCSBtnW / 2;
+    int top  = cs_centerY - kCSBtnH / 2;
+    if (x < left || y < top || x >= left + kCSBtnW || y >= top + kCSBtnH) return false;
     return true;
 }
-// ¸¡´°ÃüÖĞÇø°´¡°µ±Ç°ÒÑÕ¹¿ª¿í¶È¡±¼ÆËã£¨¶¯»­Í¾ÖĞÖ»ÃüÖĞÒÑÕ¹¿ª²¿·Ö£©
+// æµ®çª—å‘½ä¸­åŒºæŒ‰â€œå½“å‰å·²å±•å¼€å®½åº¦â€è®¡ç®—ï¼ˆåŠ¨ç”»é€”ä¸­åªå‘½ä¸­å·²å±•å¼€éƒ¨åˆ†ï¼‰
 static bool CSHitTestPanel(int x, int y) {
     if (!cs_panelLayer || cs_panelLayer->visible != 1) return false;
-    int px = cs_posX + kBtnW + kCSPanelGap;
-    int py = cs_centerY - kCSPanelH / 2;
+    int px = cs_panelCurX;
+    int py = cs_panelTopY;
     int pw = (int)cs_panelLayer->width;
-    if (x < px || y < py || x >= px + pw || y >= py + kCSPanelH) return false;
+    if (x < px || y < py || x >= px + pw || y >= py + cs_panelH) return false;
     return true;
 }
 
-// ---- Ã¿Ö¡ ----
+// ---- æ¯å¸§ ----
 void CashShopButton_Update() {
     if (!cs_visible) return;
     if (!CSEnsureCreated()) return;
 
-    // ĞüÍ£¼ì²âÂÖÑ¯£ºTranslateMessage Á´Â·ÔÚµØÍ¼ÉÏ¿ÉÄÜÊÕ²»µ½ MOUSEMOVE£¬
-    // ¸ÄÎªÃ¿Ö¡¶ÁÓÎÏ·¹â±êÖ÷¶¯ÃüÖĞ£¬È·±£Ãæ°åÄÜÕ¹¿ª¡£
+    // åˆ†è¾¨ç‡å˜åŒ–æ—¶é‡å®šä½å•†åŸæŒ‰é’®/é¢æ¿ï¼ˆä¸ç­¾åˆ°æŒ‰é’®çš„ lastSW/lastSH æ£€æµ‹ä¸€è‡´ï¼‰ï¼Œ
+    // ä¿è¯ä¸¤æŒ‰é’®ä¸Šä¸‹é¡ºåºã€é—´è·å›ºå®šï¼Œä¸”æ•´ç»„éšåˆ†è¾¨ç‡ä¸€èµ·ç§»åŠ¨ã€‚
+    {
+        static int lastSW = 0, lastSH = 0;
+        int sw = get_screen_width(), sh = get_screen_height();
+        if (sw != lastSW || sh != lastSH) {
+            lastSW = sw;  lastSH = sh;
+            cs_posY = BarY(sh) + kCSBtnCYOff;   // æŒ‚é å®¹å™¨ï¼šå•†åŸåœ¨ç­¾åˆ°ä¸‹æ–¹å›ºå®šé—´è·
+            cs_centerY = cs_posY + kCSBtnH / 2;
+            cs_panelCurX = cs_posX + kCSBtnW;
+            cs_panelTopY = cs_posY + kCSBtnH - cs_panelH - 2;  // é¢æ¿åº•è¾¹å¯¹é½å•†åŸæŒ‰é’®åº•è¾¹ï¼Œå†ä¸Šæ2px
+            try { cs_btnLayer->RelMove(cs_posX, cs_posY); } catch (...) {}
+        }
+    }
+
+    // æ‚¬åœæ£€æµ‹è½®è¯¢ï¼šTranslateMessage é“¾è·¯åœ¨åœ°å›¾ä¸Šå¯èƒ½æ”¶ä¸åˆ° MOUSEMOVEï¼Œ
+    // æ”¹ä¸ºæ¯å¸§è¯»æ¸¸æˆå…‰æ ‡ä¸»åŠ¨å‘½ä¸­ï¼›è¿›å…¥æŒ‰é’® 1s åæ‰å¼¹å‡ºæµ®çª—ã€‚
     {
         POINT pt{};
         if (CSGetGameCursor(pt)) {
-            LOG_INFO("[HUD] cursor=(%d,%d) btnPos=(%d,%d) center=(%d,%d)",
-                     pt.x, pt.y, cs_posX, cs_posY, cs_centerX, cs_centerY);
             const bool inside = CSHitTestButton(pt.x, pt.y) || CSHitTestPanel(pt.x, pt.y);
-            if (inside && !cs_hover) {
-                cs_hover = true;
-                cs_panelTarget = true;
-                play_ui_sound(L"BtMouseOver");
-                LOG_INFO("[HUD] panel target=ON (cursor hit)");
-            } else if (!inside && cs_hover) {
+            if (inside) {
+                if (!cs_hover) {
+                    cs_hover = true;
+                    cs_hoverStart = GetTickCount();
+                    play_ui_sound(L"BtMouseOver");
+                }
+                // æ‚¬åœæ»¡ 1s æ‰è§¦å‘æµ®çª—å¼¹å‡º
+                if (!cs_panelTarget && GetTickCount() - cs_hoverStart >= kCSHoverDelayMs)
+                    cs_panelTarget = true;
+            } else if (cs_hover) {
                 cs_hover = false;
+                cs_hoverStart = 0;
                 cs_panelTarget = false;
-                LOG_INFO("[HUD] panel target=OFF");
             }
         }
     }
 
-    // µ±Ç°ÉËº¦Æ¤·ô±ä¸üÊ±Ë¢ĞÂ°´Å¥Í¼±ê
-    {
-        static int s_lastBtnSkin = -1;
-        const int skin = DamageSkinShare::GetActiveSkin();
-        if (skin != s_lastBtnSkin) {
-            s_lastBtnSkin = skin;
-            IWzCanvasPtr c = CSBuildButtonCanvas();
-            if (c && cs_btnLayer) {
-                try {
-                    cs_btnLayer->RemoveCanvas(0);
-                    cs_btnLayer->InsertCanvas(c, 0, 255, 255, 100, 100);
-                } catch (...) {}
-            }
-        }
-    }
+    // åºåˆ—å¸§çº¹ç†å¯èƒ½æ™šäºåˆ›å»ºå°±ç»ªï¼Œæ¯å¸§å°è¯•è¡¥å…¨ï¼ˆæœ€å¤šé‡è¯•è‹¥å¹²æ¬¡ï¼‰
+    CSEnsureTextures();
+
+    // æŒ‰ delay å¾ªç¯æ¨è¿›æŒ‰é’®åºåˆ—å¸§åŠ¨ç”»
+    CSAdvancePlayback();
 
     DWORD now = GetTickCount();
     static DWORD s_lastTick = 0;
@@ -718,7 +915,7 @@ void CashShopButton_Update() {
     s_lastTick = now;
     if (dt > 100) dt = 100;
 
-    // »º¶¯½ø¶ÈÍÆ½ø
+    // ç¼“åŠ¨è¿›åº¦æ¨è¿›
     if (cs_panelTarget && cs_panelAnim < 1.0f) {
         cs_panelAnim += (float)dt / (float)kCSAnimMs;
         if (cs_panelAnim > 1.0f) cs_panelAnim = 1.0f;
@@ -731,29 +928,61 @@ void CashShopButton_Update() {
     if (cs_panelAnim > 0.001f) {
         // ease-out cubic
         float e = 1.0f - (1.0f - cs_panelAnim) * (1.0f - cs_panelAnim) * (1.0f - cs_panelAnim);
-        int w = (int)((float)kCSPanelW * e);
-        if (w < 1) w = 1;
-        // Æ¤·ôÍ¼±ê±ä¸üÔòÖØ½¨»­²¼
-        int curSkin = DamageSkinShare::GetActiveSkin();
-        if (!cs_panelBuilt || curSkin != cs_panelSkin) CSBuildPanelCanvas(curSkin);
+        // æ•´å—æ·¡å…¥ + å‘å³æ»‘å‡ºï¼šèµ·ç‚¹è—åœ¨æŒ‰é’®å³ç¼˜ä»¥å†…(kSlidePx)ï¼Œ
+        // ç»ˆç‚¹æ»‘åˆ°æŒ‰é’®å³ç¼˜å³ä¾§(cs_posX+kCSBtnW)ï¼Œe:0â†’1 æ—¶ x ç”±å†…å‘å¤–æ»‘å‡º
+        constexpr int kSlidePx = 24;
+        int panelX = cs_posX + kCSBtnW + (int)((1.0f - e) * -kSlidePx);  // èµ·ç‚¹=å³ç¼˜-24ï¼Œç»ˆç‚¹=å³ç¼˜+0
+        cs_panelCurX = panelX;   // è®°å½•å®é™… xï¼Œä¾›å‘½ä¸­æµ‹è¯•ä½¿ç”¨
+        if (!cs_panelBuilt) CSBuildPanelCanvas();
         try {
-            cs_panelLayer->width = w;
-            // ÕûÌåÍ¸Ã÷¶ÈËæ»º¶¯µ­Èë
+            cs_panelLayer->width = cs_panelW;
+            cs_panelLayer->RelMove(panelX, cs_panelTopY);
+            if (!cs_panelShownLog) {
+                LOG_INFO("[HUD] panel pos=(%d,%d) btnBottom=%d", panelX, cs_panelTopY, cs_posY + kCSBtnH);
+            }
+            // æ•´ä½“é€æ˜åº¦éšç¼“åŠ¨æ·¡å…¥
             unsigned int a = (unsigned int)(e * 255.0f);
             cs_panelLayer->color = (a << 24) | 0x00FFFFFF;
         } catch (...) {}
         cs_panelLayer->visible = 1;
+
+        // å­æŒ‰é’®å›¾å±‚éšé¢æ¿å¯è§ï¼›æŒ‰å…‰æ ‡ä½ç½®åˆ‡æ¢ normal/over è´´å›¾
+        POINT pt{};
+        bool haveCursor = CSGetGameCursor(pt);
+        int hitBtn = haveCursor ? CSHitTestPanelBtn(pt.x, pt.y) : -1;
+        int px0 = panelX;
+        int py0 = cs_panelTopY;
+        for (size_t i = 0; i < cs_panelBtns.size(); ++i) {
+            auto& b = cs_panelBtns[i];
+            if (!b.layer) continue;
+            // å­æŒ‰é’®å›¾å±‚éšé¢æ¿æ•´ä½“åŒæ­¥æ»‘åŠ¨ï¼ˆç›¸å¯¹é¢æ¿å·¦ä¸Šè§’åç§» b.x/b.yï¼‰
+            try { b.layer->RelMove(panelX + b.x, cs_panelTopY + b.y); } catch (...) {}
+            b.layer->visible = 1;
+            bool hov = ((int)i == hitBtn);
+            if (hov != b.hover) {
+                b.hover = hov;
+                IWzCanvasPtr c = (hov && b.canvasOver) ? b.canvasOver
+                                : (b.canvasNormal ? b.canvasNormal : b.canvasOver);
+                if (c) {
+                    try { b.layer->RemoveCanvas(0); b.layer->InsertCanvas(c, 0, 255, 255, 100, 100); } catch (...) {}
+                }
+                if (hov) play_ui_sound(L"BtMouseOver");
+            }
+        }
         if (!cs_panelShownLog) {
             cs_panelShownLog = true;
-            LOG_INFO("[HUD] panel VISIBLE w=%d anim=%.2f", w, cs_panelAnim);
+            LOG_INFO("[HUD] panel VISIBLE w=%d anim=%.2f", cs_panelW, cs_panelAnim);
         }
     } else {
         cs_panelLayer->visible = 0;
+        for (auto& b : cs_panelBtns) {
+            if (b.layer) { b.layer->visible = 0; b.hover = false; }
+        }
         cs_panelShownLog = false;
     }
 }
 
-// ---- Êó±ê ----
+// ---- é¼ æ ‡ ----
 bool CashShopButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* /*plResult*/) {
     if (!cs_created || !cs_visible || !cs_btnLayer || cs_btnLayer->visible != 1) return false;
 
@@ -762,15 +991,20 @@ bool CashShopButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, L
 
     if (msg == WM_MOUSEMOVE) {
         bool inside = CSHitTestButton(screenX, screenY) || CSHitTestPanel(screenX, screenY);
-        if (inside && !cs_hover) {
-            cs_hover = true;
-            cs_panelTarget = true;
-            play_ui_sound(L"BtMouseOver");
-        } else if (!inside && cs_hover) {
+        if (inside) {
+            if (!cs_hover) {
+                cs_hover = true;
+                cs_hoverStart = GetTickCount();
+                play_ui_sound(L"BtMouseOver");
+            }
+            if (!cs_panelTarget && GetTickCount() - cs_hoverStart >= kCSHoverDelayMs)
+                cs_panelTarget = true;
+        } else if (cs_hover) {
             cs_hover = false;
+            cs_hoverStart = 0;
             cs_panelTarget = false;
         }
-        return false;   // ²»À¹½Ø£¬Ô­Éú UI ÕÕ³£ÊÕµã»÷
+        return false;   // ä¸æ‹¦æˆªï¼ŒåŸç”Ÿ UI ç…§å¸¸æ”¶ç‚¹å‡»
     }
     if (msg == WM_LBUTTONDOWN) {
         if (CSHitTestButton(screenX, screenY) || CSHitTestPanel(screenX, screenY))
@@ -780,11 +1014,20 @@ bool CashShopButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, L
     if (msg == WM_LBUTTONUP) {
         if (cs_mouseDown) {
             cs_mouseDown = false;
-            if (CSHitTestPanel(screenX, screenY)) {
-                OpenToDamageSkin();          // Ö±½Ó´ò¿ª²¢ÌøÉËº¦Æ¤·ô×ÓÒ³
+            // ä¼˜å…ˆåˆ¤å®šé¢æ¿ä¸Šçš„å­æŒ‰é’®
+            int btn = CSHitTestPanelBtn(screenX, screenY);
+            if (btn >= 0) {
+                switch (cs_panelBtns[btn].action) {
+                case CSBtnAction::OpenDamageSkin:
+                    OpenToDamageSkin();          // ç›´æ¥æ‰“å¼€å¹¶è·³ä¼¤å®³çš®è‚¤å­é¡µ
+                    break;
+                default:
+                    break;   // å…¶ä½™ action å¾…æ‰©å±•
+                }
             } else if (CSHitTestButton(screenX, screenY)) {
-                CashShopWnd::SendOpenRequest(); // ´ò¿ªÉÌ³Ç£¨Ä¬ÈÏÒ³£©
+                CashShopWnd::SendOpenRequest(); // æ‰“å¼€å•†åŸï¼ˆé»˜è®¤é¡µï¼‰
             }
+            // å‘½ä¸­é¢æ¿ç©ºç™½åŒºï¼šä¸åŠ¨ä½œï¼ˆä¸å†æ•´å—è·³é¡µï¼‰
         }
         return false;
     }
@@ -792,6 +1035,6 @@ bool CashShopButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, L
 }
 
 void AttachCashShopBtnMod() {
-    // ÎŞĞè×´Ì¬À¸ hook£º°´Å¥Í¼²ãÔÚ CashShopButton_Update ÖĞ°´Ğè´´½¨
-    // £¨Gr2D Éè±¸¾ÍĞ÷ºóÔÙ½¨£¬±ÜÃâ¹ıÔç´´½¨Ê§°Ü£©¡£
+    // æ— éœ€çŠ¶æ€æ  hookï¼šæŒ‰é’®å›¾å±‚åœ¨ CashShopButton_Update ä¸­æŒ‰éœ€åˆ›å»º
+    // ï¼ˆGr2D è®¾å¤‡å°±ç»ªåå†å»ºï¼Œé¿å…è¿‡æ—©åˆ›å»ºå¤±è´¥ï¼‰ã€‚
 }
