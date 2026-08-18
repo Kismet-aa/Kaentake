@@ -459,6 +459,18 @@ static std::string GetItemSlot(int nItemID) {
     return sResult;
 }
 
+// 中英混排估宽（零 COM / 零分配 / 零 map，热路径安全）：
+// GBK 中文每字 2 字节，Arial 12 粗体中文约 12px、ASCII 约 7px。
+static int EstimateTextWidth(const char* s) {
+    if (!s) return 0;
+    int w = 0;
+    for (const unsigned char* p = (const unsigned char*)s; *p; ) {
+        if (*p >= 0x81 && *p <= 0xFE) { w += 12; p += 2; } // GBK 中文
+        else                           { w += 7;  ++p; }   // ASCII
+    }
+    return w;
+}
+
 void BlitCanvas(IWzCanvasPtr dst, IWzCanvasPtr src, int x, int y) {
     if (!dst || !src) return;
     try {
@@ -466,20 +478,19 @@ void BlitCanvas(IWzCanvasPtr dst, IWzCanvasPtr src, int x, int y) {
     } catch (...) {}
 }
 
-// 计算 incSkillLevel 应显示的文字（按设计三条件判定）：
-//   1) WZ 存在 incSkillLevel 节点（hasIncSkillLevel）
-//   2) 该节点值为空（占位档）
-//   3) 服务端 0x176 下发了文字（角色换装触发）
-// 三者同时满足 -> 返回服务端文字；若节点有真实内容 -> 原样返回（保留原有行为）；
-// 节点不存在 -> 返回空串（不显示）。
+// 计算 incSkillLevel 应显示的文字（服务端优先）：
+//   WZ 不存在 incSkillLevel 节点 -> 不显示。
+//   服务端 0x176 文本优先：服务端 buildSetSkillText 已按角色职业转换技能 id（convertSkillIdByJob），
+//   多个技能也按当前职业匹配后拼接，下发即为对应职业的终文。
+//   服务端未下发时回退 WZ 原文（首次悬停的临时展示）。
 static std::string ResolveSkillBonusText(const SetEffectTier& tier, int setId) {
     // NOTE: this runs on the tooltip draw hot path (called per tier in both
     // CalculateHeight and Draw, potentially every frame). Do NOT log here --
     // per-frame disk I/O was the cause of the set-panel frame drops.
-    if (!tier.hasIncSkillLevel) return std::string();            // 条件1 不满足
-    if (!tier.incSkillLevel.empty()) return tier.incSkillLevel;   // WZ 真实内容，原样显示
-    const std::string& srv = GetSetItemSkillBonusText(setId);     // 条件2 满足 -> 看条件3
-    return srv;                                                   // 空则三条件不全，不显示
+    if (!tier.hasIncSkillLevel) return std::string();            // WZ 无节点，不显示
+    const std::string& srv = GetSetItemSkillBonusText(setId);     // 服务端（按职业转换后）优先
+    if (!srv.empty()) return srv;
+    return tier.incSkillLevel;                                   // 服务端未下发时回退 WZ 原文
 }
 
 int CalculateHeight(const SetItemData* pSet) {
@@ -538,8 +549,14 @@ void RedrawText(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* 
     // 套装名称（居中，绿色加粗）
     {
         const char* pName = pSet->name.c_str();
-        int len = static_cast<int>(strlen(pName));
-        int approxW = len * 8;
+        // 纯算术估宽（零 COM / 零分配 / 零 map 查找，热路径安全）：
+        // GBK 中文每字 2 字节，Arial 12 粗体中文约 12px、ASCII 约 7px。
+        int approxW = 0;
+        for (const char* p = pName; *p; ) {
+            const unsigned char uc = (unsigned char)*p;
+            if (uc >= 0x81 && uc <= 0xFE) { approxW += 12; p += 2; } // GBK 中文字符
+            else                         { approxW += 7;  ++p; }     // ASCII
+        }
         int x = xStart + PANEL_W / 2 - approxW / 2;
         canvas->DrawTextA(x, y, pName, g_fonts[FONT_TITLE]);
     }
@@ -559,8 +576,8 @@ void RedrawText(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* 
         std::string sSlot = GetItemSlot(itemId);
         if (!sSlot.empty()) {
             std::string sSlotText = "(" + sSlot + ")";
-            int nSlotW = static_cast<int>(sSlotText.size()) * 8;
-            int xSlot = xStart + PANEL_W - LEFT_PAD - nSlotW - 2;
+            int nSlotW = EstimateTextWidth(sSlotText.c_str());
+            int xSlot = xStart + PANEL_W - LEFT_PAD - nSlotW;  // 右对齐到与名称相同的边距（去掉 -2）
             canvas->DrawTextA(xSlot, y, sSlotText.c_str(), itemFont);
         }
         y += LINE_H;
@@ -569,7 +586,7 @@ void RedrawText(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* 
 
     // ---------- 分隔线 ----------
     y += 2;
-    canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, 0xFFFFFF); // white divider
+    canvas->DrawRectangle(xText - 2, y, PANEL_W - LEFT_PAD * 2 + 4, 1, 0xFFFFFFFF); // white divider
     y += 8;
 
     // ---------- 效果层级 ----------
@@ -632,7 +649,7 @@ void RedrawText(IWzCanvasPtr canvas, int xStart, int height, const SetItemData* 
     // ---------- 套装描述 ----------
     if (!pSet->description.empty()) {
         y += 8;
-        canvas->DrawRectangle(xText, y, PANEL_W - LEFT_PAD * 2, 1, 0xFFFFFF); // white divider
+        canvas->DrawRectangle(xText - 2, y, PANEL_W - LEFT_PAD * 2 + 4, 1, 0xFFFFFFFF); // white divider
         y += 8;
 
         std::string sDesc = pSet->description;

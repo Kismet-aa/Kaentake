@@ -631,6 +631,9 @@ static void DoMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
                 PcCreateObject<IWzCanvasPtr>(L"Canvas", newCanvas, nullptr);
                 if (newCanvas) {
                     newCanvas->Create(nNewWidth, nNewHeight, vtMissing, vtMissing);
+                    // 透明清底：新画布创建后默认底色不透明（白），
+                    // tooltip 半透明 icon 区叠加后泛白，先全透明填充再 Blit。
+                    newCanvas->DrawRectangle(0, 0, nNewWidth, nNewHeight, 0x00000000);
                     // 先复制原始装备信息到新画布左上??
                     setpanel::BlitCanvas(newCanvas, oldCanvas, 0, 0);
                     // 把套装面板绘制到右侧扩展??

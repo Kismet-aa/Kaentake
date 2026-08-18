@@ -227,6 +227,15 @@ using t_SetMoveAction   = void(__thiscall*)(void*, int, int);
 using t_SetActionCode   = void(__thiscall*)(void*, int);
 // CODE -> NAME. The out param is caller-owned, which is what makes it safe to call.
 using t_GetActionName   = Ztl_bstr_t*(__cdecl*)(Ztl_bstr_t*, int);
+// void __thiscall CAvatar::SetAvatarLook(CAvatar*, const AvatarLook*)  0x004515A1
+// (= AvatarLook::operator= 0x451541  +  NotifyAvatarModified(0) 0x4515BD). This is what the
+// native preview (CCSWnd_Char::OnWear 0x4AC3DE) uses to swap a look in place -- it only
+// copies the look and notifies, it does NOT rebuild the avatar, so the current action,
+// walk-cycle frame and facial expression all survive the change.
+constexpr uintptr_t kAddr_CAvatar_SetAvatarLook = 0x004515A1;
+using t_CAvatar_SetAvatarLook = void(__thiscall*)(void*, void*);
+static auto CAvatar_SetAvatarLook =
+    reinterpret_cast<t_CAvatar_SetAvatarLook>(kAddr_CAvatar_SetAvatarLook);
 
 static auto MakeMoveAction        = reinterpret_cast<t_MakeMoveAction>(kAddr_MakeMoveAction);
 static auto CAvatar_SetMoveAct    = reinterpret_cast<t_SetMoveAction>(kAddr_CAvatar_SetMoveAction);
@@ -328,6 +337,8 @@ constexpr uintptr_t kAddr_CurrentField = 0x00BEBF6C;
 constexpr int kEmotionCount     = 23;
 constexpr int kNoEmotion        = -1;
 constexpr int kExpressionHoldMs = 5000;
+constexpr int kAvatarStepMs     = 30;   // CAvatar animation clock steps 30 per Update call
+constexpr int kAvatarMaxCatchup = 4;    // cap catch-up steps so an alt-tab stall can't spiral
 
 // Etc.wz/Commodity.img tab 5 sub 3 references exactly these 15 ids. 0516.img holds 40
 // nodes, but the ids above 5160014 map to index >= 23 and SetEmotion's own range gate
@@ -1823,6 +1834,7 @@ public:
     // BEFORE any elapsed-time deadline and the pose gets re-pushed -- an endless loop.
     bool  m_bAttackReq;
     DWORD m_tLastStep;
+    DWORD m_tLastAvatarStep;                  // throttle: >= kAvatarStepMs between SehUpdateAvatar
     int   m_nLastMA;                               // last packed move action pushed
     int   m_nLastCode;                             // last +0x4EC override pushed
     int   m_nLastAvX;                              // last integer feet position sent to the avatar,
@@ -1857,6 +1869,20 @@ public:
     IWzCanvasPtr m_pSubTab[2];
     int m_nPrevBg;                      // which one is showing
 
+    // STATIC CACHE (plan A: decouple the heavy grid from per-frame repaint).
+    // m_pStatic holds frame/tabs/categories/grid/scrollbar/buybar rendered ONCE; only
+    // re-rendered when MarkStaticDirty() is flagged by a data/interaction change. Draw()
+    // blits this canvas every frame (1 CopyEx) instead of re-drawing dozens of WZ icons.
+    // The avatar is untouched -- it lives on m_pLayer and composites on its own.
+    // NOTE: this is a FIXED canvas re-painted only on demand, NOT a per-frame shifted layer,
+    // so it does not hit the 2026-08-15 "bare layer locks main thread" regression.
+    IWzCanvasPtr m_pStatic;
+    bool m_bStaticDirty = true;
+    int  m_nStaticW = 0, m_nStaticH = 0;
+    void MarkStaticDirty() { m_bStaticDirty = true; }
+    void RebuildStatic();
+    void DrawGridOverlay(IWzCanvasPtr c, const std::vector<Entry>& vis);
+
     explicit CUICashShop(int nLeft, int nTop);
     virtual ~CUICashShop() override {
         ReleaseEffect();                   // BEFORE the avatar: it holds the avatar's vectors
@@ -1870,6 +1896,8 @@ public:
     virtual int  OnMouseWheel(int, int, int nWheel) override {
         m_nScroll += (nWheel > 0) ? 1 : -1;      // wheel up -> later rows; wheel down -> earlier rows (content slides down)
         ClampScroll();
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
         return 1;
     }
@@ -1900,6 +1928,8 @@ public:
     virtual int OnSetFocus(int bFocus) override {
         m_bFocused = bFocus;
         if (!bFocus) { m_keyL = m_keyR = m_keyU = m_keyD = false; }
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
         return 1;
     }
@@ -1994,12 +2024,16 @@ public:
             m_velY = 0.0f;
         }
         play_ui_sound(L"BtMouseClick");
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
     }
 
     void SearchSetActive(bool on) {
         if (on == m_bSearchActive) return;
         m_bSearchActive = on;
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
     }
     void SearchChanged() {
@@ -2007,6 +2041,8 @@ public:
         m_nSelItemId = 0;
         m_bAvatarDirty = true;
         ClampScroll();
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
     }
     void SearchClear() {
@@ -2496,6 +2532,7 @@ public:
     void DrawScrollbar(IWzCanvasPtr c, int total);
     void DrawPreview(IWzCanvasPtr c, const std::vector<Entry>& vis);
     void DrawBuyBar(IWzCanvasPtr c);
+    void DrawStatusLine(IWzCanvasPtr c);   // dynamic: g_szStatus, drawn over the static cache
     void ThumbRect(RECT& out, int total) const;
     void DragThumbTo(int localY);
 };
@@ -2697,6 +2734,7 @@ CUICashShop::CUICashShop(int nLeft, int nTop)
       m_avX(static_cast<float>(kAvatarHomeX)), m_avY(static_cast<float>(kFloorY)),
       m_velX(0.0f), m_velY(0.0f), m_bAirborne(false), m_bFacingLeft(true), m_bOnLadder(false),
       m_bAttackReq(false), m_tLastStep(GetTickCount()),
+      m_tLastAvatarStep(GetTickCount()),
       m_nLastMA(-1), m_nLastCode(kNoActionCode), m_nPendingEmotion(kNoEmotion),
       m_nLastAvX(0x7FFFFFFF), m_nLastAvY(0x7FFFFFFF),
       m_nSearchLen(0), m_bSearchActive(false),
@@ -2738,6 +2776,8 @@ void CUICashShop::SelectTab(int i) {
     SearchClear();              // a different list makes the old filter meaningless
     EnsureCategoryRequested();
     play_ui_sound(L"Tab");
+    MarkStaticDirty();
+
     InvalidateRect(nullptr);
 }
 
@@ -2750,6 +2790,8 @@ void CUICashShop::SelectCat(int absIndex) {
     SearchClear();
     EnsureCategoryRequested();
     play_ui_sound(L"BtMouseClick");
+    MarkStaticDirty();
+
     InvalidateRect(nullptr);
 }
 
@@ -2762,6 +2804,8 @@ void CUICashShop::SelectItem(int itemId) {
     const int emo = EmotionOfCashItem(itemId);
     if (emo != kNoEmotion) m_nPendingEmotion = emo;
     play_ui_sound(L"BtMouseClick");
+    MarkStaticDirty();
+
     InvalidateRect(nullptr);
 }
 
@@ -2958,6 +3002,8 @@ void CUICashShop::CartToggle(int itemId, int price) {
                       "购物车中包含 %d 个物品", kCartMax);
             g_szStatus[sizeof(g_szStatus) - 1] = 0;
             play_ui_sound(L"BtMouseClick");
+            MarkStaticDirty();
+
             InvalidateRect(nullptr);
             return;
         }
@@ -2967,6 +3013,8 @@ void CUICashShop::CartToggle(int itemId, int price) {
     }
     play_ui_sound(L"DragEnd");
     m_bAvatarDirty = true;
+    MarkStaticDirty();
+
     InvalidateRect(nullptr);
 }
 
@@ -3030,7 +3078,29 @@ void CUICashShop::RebuildAvatar() {
 
     m_hAvatarLook = h;
 
-    // Rebuilt at wherever it currently stands, so trying on an item does not
+    // A live avatar only gets its look swapped in place -- the native preview path
+    // (CCSWnd_Char::OnWear -> CAvatar::SetAvatarLook) never tears the avatar down on a
+    // wardrobe change, and neither should we. Rebuilding here was the reason trying on an
+    // item cancelled a held expression / reset the walk frame and cost a full alloc+Init.
+    // SetAvatarLook keeps the current action, walk-cycle position and expression, and only
+    // re-resolves the equipped slots, which is exactly the native behaviour.
+    if (m_pAvatar) {
+        unsigned char buf[0x210];
+        memset(buf, 0, sizeof(buf));
+        if (charData) AvatarLook_ctor(buf, charData);
+        if (look.hair)   *reinterpret_cast<int*>(buf + kAL_Hair) = look.hair;
+        if (look.face)   *reinterpret_cast<int*>(buf + kAL_Face) = look.face;
+        if (look.sticker) *reinterpret_cast<int*>(buf + kAL_WeaponSticker) = look.sticker;
+        for (int s = 1; s <= kMaxAvatarSlot; ++s) {
+            if (look.slot[s] > 0) *reinterpret_cast<int*>(buf + kAL_HairEquip0 + 4 * s) = look.slot[s];
+            else if (look.slot[s] < 0) *reinterpret_cast<int*>(buf + kAL_HairEquip0 + 4 * s) = 0;
+        }
+        CAvatar_SetAvatarLook(m_pAvatar, buf);
+        return;
+    }
+
+    // No avatar yet -- this is the first build, so Init lays down the initial action layer
+    // and position. Rebuilt at wherever it currently stands, so trying on an item does not
     // teleport the avatar back to the middle of the pane mid-walk.
     const int nMA = PackMoveAction(kPoseStand.moveAction, m_bFacingLeft);
     // CAvatar::Init builds the first action layer, so the tint scope has to be armed
@@ -3062,6 +3132,8 @@ void CUICashShop::Update() {
     if (g_bCatalogDirty.exchange(false)) {
         ClampScroll();
         m_bAvatarDirty = true;
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
     }
 
@@ -3074,6 +3146,8 @@ void CUICashShop::Update() {
     if (m_bAvatarDirty) {
         m_bAvatarDirty = false;
         RebuildAvatar();
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
     }
 
@@ -3093,15 +3167,21 @@ void CUICashShop::Update() {
     if (!m_bDragging) {
         StepPlayground(GetTickCount());
 
+        // Advance the avatar animation at the engine's native cadence. CAvatar::Update
+        // steps its frame clock by a FIXED 30 per call (0x0045275E add [countdown],-0x1E)
+        // and the stock client invokes it once per CUser::Update -- i.e. once per frame,
+        // NOT once per 30ms. Throttling it to 30ms here halved the real animation rate
+        // (~10fps vs the native ~18fps) and desynced the walk frames from the per-frame
+        // RelMove position, which read as a stutter. The native preview calls it every
+        // frame and stays smooth, so mirror that: one step per Update(), in lock-step with
+        // the position integration above. (The old 'idle windows are not pumped at 60fps,
+        // so throttle to 30ms' reasoning was wrong -- the real cost was the full-canvas
+        // InvalidateRect, which is now gone, so per-frame stepping is cheap again.)
         SehUpdateAvatar(m_pAvatar);
-
-        // Resync the override edge-guard from the object. CAvatar::Update clears +0x4EC itself
-        // when the swing ends, so a remembered copy would go stale and ApplyPose would stop
-        // pushing poses.
+        // Resync the override edge-guard from the object. CAvatar::Update clears +0x4EC
+        // itself when a swing ends, so a remembered copy would go stale and ApplyPose
+        // would stop pushing poses.
         m_nLastCode = SehReadActionCode(m_pAvatar);
-
-        // After the pose is settled and the override resynced, so a per-action effect is built
-        // for the pose actually on screen.
         RefreshEffect();
     }
 
@@ -3134,13 +3214,19 @@ void CUICashShop::Update() {
             }
         }
     }
-    // Native windows repaint ONLY what they are asked to, never every frame; the
-    // avatar is redrawn inside the window's own layer, so a standing window costs
-    // nothing.
-    // Every interactive change (hover, selection, scroll, data reply) already raised
-    // InvalidateRect at its own call site; only the scrollbar drag tracks the cursor
-    // here and still needs a per-frame repaint.
-    if (m_bSbDrag) InvalidateRect(nullptr);
+    // The avatar composites on m_pLayer and is only re-blitted when THIS window's
+    // Draw() runs. v83 is dirty-based: CWndMan::RedrawInvalidatedWindows (0x9e4547)
+    // redraws ONLY the windows in the invalidated list (dword_BF1624), and a window
+    // joins that list solely via InvalidateRect -> InsertInvalidatedWindow. So without
+    // a per-frame InvalidateRect the avatar layer is never re-composited and the
+    // preview freezes. (Dropping the per-frame InvalidateRect was the real regression
+    // -- it starved Draw(), not the frame rate.) m_pStatic is rebuilt only on
+    // MarkStaticDirty(), so this just re-blits the cache plus the cheap overlays each
+    // frame, exactly what the native preview pays every frame.
+    if (m_bSbDrag) {
+        MarkStaticDirty();
+    }
+    InvalidateRect(nullptr);
 }
 
 void CUICashShop::OnDestroy() {
@@ -3321,13 +3407,9 @@ void CUICashShop::DrawGrid(IWzCanvasPtr c, const std::vector<Entry>& vis) {
             // separator on the cell's bottom and right edges -- without it a price floats
             // ambiguously between the icon above it and the icon below.
             // The cell face, its separators and the icon well are all painted into the plate.
-            // Only the two states that CHANGE are drawn: the selection, and the hover frame.
-            // 选中/hover 仅描边，不填充（避免覆盖图标）
-            if (sel) {
-                Border(c, x, y, kCellW - 1, kCellH - 1, kColFrame);
-            } else if (has && m_nHoverCell == cell) {
-                Border(c, x, y, kCellW - 1, kCellH - 1, kColLine);
-            }
+            // STATIC CACHE: selection and hover frames are NOT drawn here -- they change every
+            // frame (mouse moves) and would force the whole grid to repaint. They are drawn by
+            // DrawGridOverlay() on top of the cached canvas instead.
 
             // The icon well is the stock inventory cell, drawn on EVERY slot whether it
             // is filled or not: a grid of empty wells reads as "nothing in this
@@ -3446,6 +3528,61 @@ void CUICashShop::ThumbRect(RECT& out, int total) const {
     const int top = trackY + ((maxScroll > 0) ? (travel * m_nScroll / maxScroll) : 0);
     out.left = kScrollX; out.right = kScrollX + kScrollW;
     out.top  = top;      out.bottom = top + span;
+}
+
+void CUICashShop::DrawGridOverlay(IWzCanvasPtr c, const std::vector<Entry>& vis) {
+    // Per-frame dynamic layer over the cached grid: the selection and hover frames.
+    // These move with the mouse so they cannot live in the static cache; drawing just
+    // two 1px borders per frame is trivially cheap versus re-blitting dozens of WZ icons.
+    const int rows  = (int)vis.size();
+    const int total = (rows + kCols - 1) / kCols;
+    const int first = (total <= kRows) ? 0 : m_nScroll;
+    const int last  = first + kRows;
+    for (int row = first; row < last; ++row) {
+        for (int col = 0; col < kCols; ++col) {
+            const int cell = row * kCols + col;
+            if (cell >= rows) continue;
+            const int x = kGridX + col * kCellW;
+            const int y = kPaneTop + (row - first) * kCellH;
+            const bool has = cell < (int)vis.size();
+            const bool sel = has && vis[cell].itemId == m_nSelItemId;
+            if (sel)
+                Border(c, x, y, kCellW - 1, kCellH - 1, kColFrame);
+            else if (has && m_nHoverCell == cell)
+                Border(c, x, y, kCellW - 1, kCellH - 1, kColLine);
+        }
+    }
+}
+
+void CUICashShop::RebuildStatic() {
+    // Re-render the heavy, data-bound chrome (frame/tabs/categories/grid/scrollbar/buybar)
+    // into m_pStatic ONCE. Draw() blits this canvas every frame instead of re-drawing the
+    // grid's dozens of WZ icon blits. Only called when MarkStaticDirty() was flagged.
+    IWzCanvasPtr pCanvas = GetCanvas();
+    if (!pCanvas) { m_bStaticDirty = false; return; }
+    const int w = pCanvas->width;
+    const int h = pCanvas->height;
+    if (!m_pStatic || m_nStaticW != w || m_nStaticH != h) {
+        try {
+            PcCreateObject<IWzCanvasPtr>(L"Canvas", m_pStatic, nullptr);
+            m_pStatic->Create(w, h, vtMissing, vtMissing);
+        } catch (...) { m_bStaticDirty = false; return; }
+        m_nStaticW = w; m_nStaticH = h;
+    }
+    IWzCanvasPtr c = m_pStatic;
+    Fill(c, 0, 0, w, h, kColWhite);   // opaque plate base so the blit fully covers the frame
+    std::vector<Entry> vis;
+    {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        CollectLocked(vis);
+    }
+    DrawFrame(c);
+    DrawTabs(c);
+    DrawCategories(c);
+    DrawGrid(c, vis);
+    DrawScrollbar(c, (int)vis.size());
+    DrawBuyBar(c);
+    m_bStaticDirty = false;
 }
 
 void CUICashShop::DrawScrollbar(IWzCanvasPtr c, int total) {
@@ -3577,13 +3714,8 @@ void CUICashShop::DrawBuyBar(IWzCanvasPtr c) {
 
     // The status message takes the space the item info used to hold, clipped short of the
     // buttons rather than given a fixed reservation now that nothing competes with it.
-    if (g_szStatus[0]) {
-        char st[96];
-        _snprintf(st, sizeof(st), "%s", g_szStatus);
-        st[sizeof(st) - 1] = 0;
-        Clip(kF_Sel, st, kBuyX - (kFrameX + 11) - 12);
-        Str(c, kF_Sel, kFrameX + 11, kStatusY, st);
-    }
+    // The dynamic status line is NOT drawn here -- it changes with g_szStatus every frame
+    // and would force the static cache to repaint. DrawStatusLine() draws it over the cache.
 
     const bool anime  = (m_nTab == kTabAnime);
     const bool beauty = (m_nTab == kTabBeauty);
@@ -3616,7 +3748,18 @@ void CUICashShop::DrawBuyBar(IWzCanvasPtr c) {
                anime ? true : false, m_nBuyCartPressed != 0, m_nBuyCartHover != 0);
 }
 
-// Background to foreground, one pass, no dirty regions.
+void CUICashShop::DrawStatusLine(IWzCanvasPtr c) {
+    // Dynamic text over the cached footer: g_szStatus changes every frame, so it cannot
+    // live in the static cache. Cheap: one clipped text line.
+    if (g_szStatus[0]) {
+        char st[96];
+        _snprintf(st, sizeof(st), "%s", g_szStatus);
+        st[sizeof(st) - 1] = 0;
+        Clip(kF_Sel, st, kBuyX - (kFrameX + 11) - 12);
+        Str(c, kF_Sel, kFrameX + 11, kStatusY, st);
+    }
+}
+
 void CUICashShop::Draw(const RECT* pRect) {
     CWnd::Draw(pRect);
     IWzCanvasPtr c = GetCanvas();
@@ -3631,15 +3774,29 @@ void CUICashShop::Draw(const RECT* pRect) {
         CollectLocked(vis);
     }
 
-    DrawFrame(c);
-    // 普通分类 / 动漫子页 / 高级美容共用标准绘制路径；动漫与高级美容由 CollectLocked
-    // 注入对应服务端 bucket（动漫=99/0，美发=98/0/1/2 由 kCats 子分类决定）。
-    DrawTabs(c);
-    DrawCategories(c);
-    DrawGrid(c, vis);
-    DrawScrollbar(c, static_cast<int>(vis.size()));
-    DrawPreview(c, vis);
-    DrawBuyBar(c);        // buttons and the status line; no selection info
+    // PLAN A: blit the cached static chrome (frame/tabs/categories/grid/scrollbar/buybar
+    // buttons) in ONE CopyEx. The grid's dozens of WZ-icon blits no longer happen per frame;
+    // they live in m_pStatic and are rebuilt only when MarkStaticDirty() is flagged.
+    if (m_bStaticDirty || !m_pStatic) RebuildStatic();
+    if (m_pStatic) {
+        try { c->CopyEx(0, 0, m_pStatic, CANVAS_ALPHATYPE::CA_OVERWRITE, 0, 0, 0, 0, 0, 0); }
+        catch (...) {}
+    } else {
+        // Fallback (cache failed to allocate): draw the heavy path directly.
+        DrawFrame(c);
+        DrawTabs(c);
+        DrawCategories(c);
+        DrawGrid(c, vis);
+        DrawScrollbar(c, static_cast<int>(vis.size()));
+        DrawBuyBar(c);
+    }
+
+    // Per-frame dynamic overlays -- all cheap (a few borders / one text line / the preview
+    // well), none re-blit WZ icons:
+    DrawGridOverlay(c, vis);   // selection + hover frames
+    DrawPreview(c, vis);       // background well + dynamic status; avatar composites on m_pLayer
+    DrawStatusLine(c);         // g_szStatus text
+
 }
 
 // ---------------------------------------------------------------------------
@@ -3748,7 +3905,8 @@ int CUICashShop::OnMouseMove(int rx, int ry) {
     const bool hoverChanged = m_nHoverCell != hHover0 || m_nCloseHover != hClose0
                           || m_nBuyHover != hBuy0 || m_nBuyCartHover != hCartBuy0
                           || m_nCartHover != hCart0;
-    if (hoverChanged && !m_bDragging) InvalidateRect(nullptr);
+    if (hoverChanged && !m_bDragging) MarkStaticDirty();
+ InvalidateRect(nullptr);
     return 1;
 }
 
@@ -3907,6 +4065,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                         }
                     }
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    MarkStaticDirty();
+
                     InvalidateRect(nullptr);
                     return;
                 }
@@ -3924,6 +4084,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                 if (sel.priceType == 0 && g_cash[0] < sel.price) {
                     _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（需要 %d 点券）", sel.price);
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    MarkStaticDirty();
+
                     InvalidateRect(nullptr);
                     return;
                 }
@@ -3940,6 +4102,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                     SendApplyDamage(0);   // 商城通道还原（服务端 setDamageSkinActive=0）
                     _snprintf(g_szStatus, sizeof(g_szStatus), "正在还原伤害皮肤 ...");
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    MarkStaticDirty();
+
                     InvalidateRect(nullptr);
                     return;
                 }
@@ -3949,6 +4113,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                     SendApplyAnime(0);            // 上报服务端清除（setAnimeCapOverlay=0 + 广播）
                     _snprintf(g_szStatus, sizeof(g_szStatus), "已还原动漫皮肤");
                     g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                    MarkStaticDirty();
+
                     InvalidateRect(nullptr);
                     return;
                 }
@@ -3969,6 +4135,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
                     if (needNx > 0 && g_cash[0] < needNx) {
                         _snprintf(g_szStatus, sizeof(g_szStatus), "余额不足（购物车需 %d 点券）", needNx);
                         g_szStatus[sizeof(g_szStatus) - 1] = 0;
+                        MarkStaticDirty();
+
                         InvalidateRect(nullptr);
                         return;
                     }
@@ -3983,6 +4151,8 @@ void CUICashShop::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int r
         }
         m_bDragging = 0;
         m_bSbDrag   = 0;
+        MarkStaticDirty();
+
         InvalidateRect(nullptr);
     }
 }
