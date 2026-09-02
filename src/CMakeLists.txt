@@ -31,6 +31,10 @@ add_library(injector SHARED
     sixrings.cpp
     userinfodetail.cpp
     equipview.cpp
+    dualblade.cpp
+    dualblade_tab.cpp
+    dualblade_action.cpp
+    SkillDispatchFix.cpp
   )
 
 target_precompile_headers(injector PRIVATE pch.h)
@@ -40,8 +44,8 @@ target_link_libraries(injector PRIVATE
     WzLib
 )
 
-# º¯Êı¼¶Á´½Ó + Î´ÓÃ´úÂë/Êı¾İ°şÀë£¬ËõĞ¡ Release DLL Ìå»ı
-# (Detours ¾²Ì¬¿âº¬ÍêÕû·´»ã±àÒıÇæ£¬²»¿ª /Gy+/OPT:REF »áÈ«Á¿±àÈë)
+# å‡½æ•°çº§é“¾æ¥ + æœªç”¨ä»£ç /æ•°æ®å‰¥ç¦»ï¼Œç¼©å° Release DLL ä½“ç§¯
+# (Detours é™æ€åº“å«å®Œæ•´åæ±‡ç¼–å¼•æ“ï¼Œä¸å¼€ /Gy+/OPT:REF ä¼šå…¨é‡ç¼–å…¥)
 target_compile_options(injector PRIVATE /Gy)
 target_link_options(injector PRIVATE /OPT:REF /OPT:ICF)
 

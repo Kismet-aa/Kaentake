@@ -367,6 +367,11 @@ static bool __cdecl hook_is_correct_bodypart(int nItemID, int nBodyPart, int nGe
     if ((nBodyPart == 52 || nBodyPart == 53) && (nItemID / 10000) == 111) {
         return true;
     }
+    // Dual Blade katara (134xxxx): allow SHIELD(10) or WEAPON(11) so the off-hand
+    // katara can sit in the shield slot next to the main-hand kukri.
+    if ((nItemID / 10000) == 134 && (nBodyPart == 10 || nBodyPart == 11)) {
+        return true;
+    }
     return orig_is_correct_bodypart(nItemID, nBodyPart, nGender);
 }
 
@@ -376,6 +381,11 @@ static bool __cdecl hook_is_correct_bodypart(int nItemID, int nBodyPart, int nGe
 typedef int(__cdecl* get_bodypart_from_item_fn)(int, int, int*, int);
 static get_bodypart_from_item_fn orig_get_bodypart_from_item = nullptr;
 static int __cdecl hook_get_bodypart_from_item(int nItemID, int a2_gender, int* a3_bodyParts, int a4_writeAll) {
+    // Dual Blade katara (134xxxx): map to SHIELD(10) so the equip UI targets slot -10.
+    if ((nItemID / 10000) == 134) {
+        if (a3_bodyParts) a3_bodyParts[0] = 10;
+        return 1;
+    }
     // Ring(111xxxx): extend {12,13,15,16} -> {52,53,12,13,15,16}
     if ((nItemID / 10000) != 111)
         return orig_get_bodypart_from_item(nItemID, a2_gender, a3_bodyParts, a4_writeAll);

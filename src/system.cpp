@@ -10,6 +10,7 @@
 #include <ws2tcpip.h>
 #include <intrin.h>
 #include <excpt.h>
+#include <stdarg.h>
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -27,14 +28,109 @@ void FlushVeHDuplicate() {
     s_lastCrashCount = 0;
 }
 
+// ---- [2026-09-01] VEH 诊断增强: 定位 C++ 异常(0xE06D7363) 的抛出点与抛出类型 ----
+// 现象: 双刀普攻闪退, crash_veh.txt 只有 KERNELBASE!RaiseException 一条,
+// 日志停在最后一行 -> 看不出是谁抛的、抛的什么.
+// 根因之一: 未捕获的 C++ 异常走 std::terminate -> abort() -> STATUS_FATAL_APP_EXIT,
+// 该退出码原先不在记录列表里, 于是连第二条记录都没有, 看上去像"没崩".
+// 本段补三件事:
+//   1) 把 abort(0x40000015) / fail-fast(0xC0000409) 纳入记录;
+//   2) 记录线程号与异常标志(判断是否主线程);
+//   3) 从 ThrowInfo 解析抛出类型名, 并做 EBP 链栈回溯(每帧模块名+RVA),
+//      一眼看出抛异常的是游戏 EXE 还是 kaentake.dll, 栈上有没有我们的 naked cave.
+struct VeHThrowInfo {
+    unsigned attributes;
+    unsigned pmfnUnwind;
+    unsigned pForwardCompat;
+    unsigned pCatchableTypeArray;
+};
+
+// 追加格式化输出 (VEH 内只用 strsafe / kernel32, 不做堆分配)
+static void VeHAppend(char* buf, size_t cap, const char* fmt, ...) {
+    size_t len = 0;
+    if (FAILED(StringCchLengthA(buf, cap, &len))) return;
+    va_list args;
+    va_start(args, fmt);
+    StringCchVPrintfA(buf + len, cap - len, fmt, args);
+    va_end(args);
+}
+
+// 地址 -> 所属模块名 + 模块基址 (VirtualQuery + GetModuleFileNameA, VEH 内安全)
+static unsigned long VeHModuleOf(unsigned long addr, char* name, size_t nameCap) {
+    strncpy_s(name, nameCap, "?", _TRUNCATE);
+    MEMORY_BASIC_INFORMATION mbi = {};
+    if (!VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) || !mbi.AllocationBase) return 0;
+    unsigned long base = reinterpret_cast<unsigned long>(mbi.AllocationBase);
+    char full[MAX_PATH];
+    if (GetModuleFileNameA(reinterpret_cast<HMODULE>(base), full, MAX_PATH)) {
+        char* p = strrchr(full, '\\');
+        if (p) p++; else p = full;
+        strncpy_s(name, nameCap, p, _TRUNCATE);
+    }
+    return base;
+}
+
+// EBP 链栈回溯 (x86; 不用 StackWalk, 避免 VEH 内死锁或加载符号)
+static void VeHAppendStack(char* buf, size_t cap, unsigned long ebp) {
+    VeHAppend(buf, cap, "  callstack:\r\n");
+    for (int i = 0; i < 24; i++) {
+        if (!ebp || IsBadReadPtr(reinterpret_cast<const void*>(ebp), 8)) break;
+        unsigned long ret  = *reinterpret_cast<unsigned long*>(ebp + 4);
+        unsigned long next = *reinterpret_cast<unsigned long*>(ebp);
+        if (!ret) break;
+        char mod[MAX_PATH];
+        unsigned long base = VeHModuleOf(ret, mod, sizeof(mod));
+        unsigned long rva = base ? (ret - base) : ret;
+        VeHAppend(buf, cap, "    #%02d %08X %s+0x%X\r\n", i, ret, mod, rva);
+        if (next <= ebp) break;
+        ebp = next;
+    }
+}
+
+// 从 ThrowInfo 解析抛出类型名 (如 ".?AV_com_error@@" -> "_com_error")
+static void VeHAppendThrowType(char* buf, size_t cap, unsigned long pThrowInfo) {
+    if (!pThrowInfo || IsBadReadPtr(reinterpret_cast<const void*>(pThrowInfo), sizeof(VeHThrowInfo))) return;
+    VeHThrowInfo ti = *reinterpret_cast<VeHThrowInfo*>(pThrowInfo);
+    unsigned long arr = ti.pCatchableTypeArray;
+    if (!arr || IsBadReadPtr(reinterpret_cast<const void*>(arr), 8)) return;
+    int nTypes = *reinterpret_cast<int*>(arr);
+    if (nTypes <= 0) return;
+    int off = *reinterpret_cast<int*>(arr + 4);
+    unsigned long ct = arr + static_cast<unsigned long>(off);
+    if (IsBadReadPtr(reinterpret_cast<const void*>(ct), 16)) return;
+    unsigned long pType = *reinterpret_cast<unsigned long*>(ct + 4);   // CatchableType.pType
+    if (!pType || IsBadReadPtr(reinterpret_cast<const void*>(pType), 16)) return;
+    const char* raw = reinterpret_cast<const char*>(pType + 8);        // TypeDescriptor.name
+    char shown[160] = {0};
+    if (raw[0] == '.' && raw[1] == '?') {
+        const char* p = raw + 2;
+        if (p[0] == 'A' && (p[1] == 'V' || p[1] == 'U')) p += 2;
+        strncpy_s(shown, sizeof(shown), p, _TRUNCATE);
+        size_t l = strlen(shown);
+        if (l >= 2 && shown[l - 1] == '@' && shown[l - 2] == '@') shown[l - 2] = '\0';
+    } else {
+        strncpy_s(shown, sizeof(shown), raw, _TRUNCATE);
+    }
+    VeHAppend(buf, cap, "  throwType='%s' raw='%s' throwInfo=0x%08X\r\n", shown, raw, pThrowInfo);
+}
+
 static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
 
     // 只记录崩溃类异常
+    // (0xE06D7363 = MSVC C++ 异常, _com_issue_error 等抛出的未捕获异常会导致进程终止,
+    //  之前 Init 预载双刀动作时 GetItem 失败即此类, crash_veh 无记录难定位)
+    // [2026-09-01] 0x40000015 = STATUS_FATAL_APP_EXIT (abort, 未捕获 C++ 异常的终态)
+    //              0xC0000409 = STATUS_FAIL_FAST (CRT 安全检查 / terminate)
     if (code != EXCEPTION_ACCESS_VIOLATION &&
         code != EXCEPTION_ILLEGAL_INSTRUCTION &&
         code != EXCEPTION_STACK_OVERFLOW &&
-        code != EXCEPTION_INT_DIVIDE_BY_ZERO) {
+        code != EXCEPTION_INT_DIVIDE_BY_ZERO &&
+        // 0xC0000374 = STATUS_HEAP_CORRUPTION (堆被写坏, 裸写/重复释放的典型终态)
+        code != 0x40000015 &&
+        code != 0xC0000409 &&
+        code != 0xC0000374 &&
+        code != 0xE06D7363) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
@@ -47,16 +143,21 @@ static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
 
     // 去重：同一 (addr, code, target) 只打一条 + 尾计数
     uintptr_t fingerprint = addr ^ static_cast<uintptr_t>(code) ^ target;
-    if (fingerprint == s_lastCrashAddr && code == s_lastCrashCode && target == s_lastCrashTarget) {
+    // [2026-09-01] 同指纹最多记 5 条 (分析"每次攻击都抛"这类重复模式需要看到多条)
+    bool bSameFingerprint = (fingerprint == s_lastCrashAddr &&
+                             code == s_lastCrashCode &&
+                             target == s_lastCrashTarget);
+    if (bSameFingerprint) {
         s_lastCrashCount++;
-        return EXCEPTION_CONTINUE_SEARCH;
+        if (s_lastCrashCount > 5) return EXCEPTION_CONTINUE_SEARCH;
+    } else {
+        // 新的崩溃指纹，先刷新上一个的重复计数
+        FlushVeHDuplicate();
+        s_lastCrashAddr  = fingerprint;
+        s_lastCrashCode  = code;
+        s_lastCrashTarget = target;
+        s_lastCrashCount = 1;
     }
-    // 新的崩溃指纹，先刷新上一个的重复计数
-    FlushVeHDuplicate();
-    s_lastCrashAddr  = fingerprint;
-    s_lastCrashCode  = code;
-    s_lastCrashTarget = target;
-    s_lastCrashCount = 1;
 
     const char* codeName = "UNKNOWN";
     switch (code) {
@@ -64,6 +165,10 @@ static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
         case EXCEPTION_ILLEGAL_INSTRUCTION: codeName = "ILLEGAL_INSTRUCTION"; break;
         case EXCEPTION_STACK_OVERFLOW: codeName = "STACK_OVERFLOW"; break;
         case EXCEPTION_INT_DIVIDE_BY_ZERO: codeName = "DIVIDE_BY_ZERO"; break;
+        case 0xE06D7363: codeName = "MSVC_CPP_EXCEPTION"; break;
+        case 0x40000015: codeName = "FATAL_APP_EXIT(abort)"; break;
+        case 0xC0000409: codeName = "FAIL_FAST(terminate)"; break;
+        case 0xC0000374: codeName = "HEAP_CORRUPTION"; break;
     }
 
     // 定位崩溃地址所属模块（VirtualQuery + GetModuleFileNameA，VEH 内安全）
@@ -84,13 +189,81 @@ static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
         }
     }
 
-    char buf[640];
+    // 崩溃现场: 寄存器 + EIP 指令字节 + 栈顶 + SEH 链 (定位野 EIP / 栈破坏)
+    PCONTEXT ctx = ep->ContextRecord;
+    uintptr_t eip = ctx ? ctx->Eip : 0;
+    uintptr_t esp = ctx ? ctx->Esp : 0;
+    unsigned char codeBytes[16] = {0};
+    if (eip && !IsBadReadPtr((const void*)eip, 16)) {
+        memcpy(codeBytes, (const void*)eip, 16);
+    }
+    unsigned long seh[4] = {0};
+    {
+        NT_TIB* tib = (NT_TIB*)__readfsdword(0x18);
+        EXCEPTION_REGISTRATION_RECORD* rec = tib ? tib->ExceptionList : nullptr;
+        for (int i = 0; i < 4 && rec; i++) {
+            if (IsBadReadPtr(rec, sizeof(*rec))) break;
+            seh[i] = (unsigned long)rec->Handler;
+            rec = rec->Next;
+        }
+    }
+    unsigned long stack[16] = {0};
+    if (esp && !IsBadReadPtr((const void*)esp, 64)) {
+        memcpy(stack, (const void*)esp, 64);
+    }
+    // [2026-08-30] MSVC_CPP_EXCEPTION: ExceptionInformation[1] = 抛出对象指针
+    // (_com_error 等), 记录对象地址和 vtable, 定位哪个 COM 操作抛异常.
+    unsigned long excObj = 0, excVtbl = 0;
+    if (code == 0xE06D7363 && ep->ExceptionRecord->NumberParameters >= 2) {
+        excObj = (unsigned long)ep->ExceptionRecord->ExceptionInformation[1];
+        if (excObj && !IsBadReadPtr((const void*)excObj, 4)) {
+            excVtbl = *(unsigned long*)excObj;
+        }
+    }
+    char buf[4096] = {0};   // [2026-09-01] 放大: 需要容纳抛出类型名 + 栈回溯
     uintptr_t rva = (modBase != 0) ? (addr - modBase) : 0;
-    int len = wsprintfA(buf, "[FATAL] VEH: %s code=0x%08X addr=0x%08X(%s+0x%X) target=0x%08X\r\n",
-                        codeName, static_cast<unsigned>(code),
-                        static_cast<unsigned>(addr), modName,
-                        static_cast<unsigned>(rva),
-                        static_cast<unsigned>(target));
+    int len = wsprintfA(buf,
+        "[FATAL] VEH: %s code=0x%08X addr=0x%08X(%s+0x%X) target=0x%08X\r\n"
+        "  eip=0x%08X eax=0x%08X ebx=0x%08X ecx=0x%08X edx=0x%08X esi=0x%08X edi=0x%08X ebp=0x%08X esp=0x%08X\r\n"
+        "  eipbytes=%02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\r\n"
+        "  seh=%08X %08X %08X %08X\r\n"
+        "  excObj=0x%08X excVtbl=0x%08X\r\n"
+        "  stack=%08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X\r\n",
+        codeName, static_cast<unsigned>(code),
+        static_cast<unsigned>(addr), modName,
+        static_cast<unsigned>(rva),
+        static_cast<unsigned>(target),
+        static_cast<unsigned>(eip),
+        ctx ? static_cast<unsigned>(ctx->Eax) : 0,
+        ctx ? static_cast<unsigned>(ctx->Ebx) : 0,
+        ctx ? static_cast<unsigned>(ctx->Ecx) : 0,
+        ctx ? static_cast<unsigned>(ctx->Edx) : 0,
+        ctx ? static_cast<unsigned>(ctx->Esi) : 0,
+        ctx ? static_cast<unsigned>(ctx->Edi) : 0,
+        ctx ? static_cast<unsigned>(ctx->Ebp) : 0,
+        static_cast<unsigned>(esp),
+        codeBytes[0], codeBytes[1], codeBytes[2], codeBytes[3],
+        codeBytes[4], codeBytes[5], codeBytes[6], codeBytes[7],
+        codeBytes[8], codeBytes[9], codeBytes[10], codeBytes[11],
+        codeBytes[12], codeBytes[13], codeBytes[14], codeBytes[15],
+        seh[0], seh[1], seh[2], seh[3],
+        excObj, excVtbl,
+        stack[0], stack[1], stack[2], stack[3], stack[4], stack[5], stack[6], stack[7],
+        stack[8], stack[9], stack[10], stack[11], stack[12], stack[13], stack[14], stack[15]);
+
+    // [2026-09-01] C++ 异常补充信息: 线程号 / 异常标志 / 抛出类型 / 栈回溯
+    VeHAppend(buf, sizeof(buf), "  tid=%u flags=0x%X obj=0x%08X\r\n",
+              GetCurrentThreadId(),
+              static_cast<unsigned>(ep->ExceptionRecord->ExceptionFlags),
+              excObj);
+    if (code == 0xE06D7363) {
+        if (ep->ExceptionRecord->NumberParameters >= 4) {
+            unsigned long pThrowInfo = static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[3]);
+            if (pThrowInfo) VeHAppendThrowType(buf, sizeof(buf), pThrowInfo);
+            else VeHAppend(buf, sizeof(buf), "  throwInfo=<null>\r\n");
+        }
+    }
+    VeHAppendStack(buf, sizeof(buf), static_cast<unsigned long>(ctx ? ctx->Ebp : 0));
 
     OutputDebugStringA(buf);
 

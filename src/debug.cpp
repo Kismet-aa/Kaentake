@@ -48,7 +48,10 @@ void LogMessage(LogLevel level, const char* sFormat, ...) {
     char sBuffer[2048];
     va_list args;
     va_start(args, sFormat);
-    vsprintf_s(sBuffer, sizeof(sBuffer), sFormat, args);
+    // [2026-08-30] _TRUNCATE semantics: truncate when a single log line exceeds
+    //   the buffer, instead of firing the invalid parameter handler and throwing
+    //   a C++ exception (that made the client crash on every startup).
+    vsnprintf_s(sBuffer, sizeof(sBuffer), _TRUNCATE, sFormat, args);
     va_end(args);
 
     time_t now = time(nullptr);
@@ -78,7 +81,7 @@ void ErrorMessage(const char* sFormat, ...) {
     char sBuffer[1024];
     va_list args;
     va_start(args, sFormat);
-    vsprintf_s(sBuffer, sizeof(sBuffer), sFormat, args);
+    vsnprintf_s(sBuffer, sizeof(sBuffer), _TRUNCATE, sFormat, args);
     va_end(args);
 
     LOG_ERROR("%s", sBuffer);
