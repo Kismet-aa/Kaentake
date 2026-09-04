@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "debug.h"
 #include <windows.h>
+#include <intrin.h>
 #include <strsafe.h>
 #include <time.h>
 
@@ -70,6 +71,25 @@ void LogMessage(LogLevel level, const char* sFormat, ...) {
     EnterCriticalSection(&g_csLog);
     if (g_pLogFile != nullptr) {
         fprintf(g_pLogFile, "[%s][%s] %s\n", timeStr, levelStr, sBuffer);
+        // [diag] empty-message probe: identify the caller that produced no output
+        if (sBuffer[0] == '\0') {
+            void* pRA = _ReturnAddress();
+            char sMod[MAX_PATH] = "?";
+            uintptr_t uBase = 0;
+            HMODULE hMod = nullptr;
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                       GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   (LPCSTR)pRA, &hMod) && hMod) {
+                char sFull[MAX_PATH];
+                if (GetModuleFileNameA(hMod, sFull, MAX_PATH)) {
+                    char* pName = strrchr(sFull, '\\');
+                    strncpy_s(sMod, pName ? pName + 1 : sFull, _TRUNCATE);
+                }
+                uBase = (uintptr_t)hMod;
+            }
+            fprintf(g_pLogFile, "[%s][%s] <EMPTY %s+0x%X>\n",
+                    timeStr, levelStr, sMod, (unsigned)((uintptr_t)pRA - uBase));
+        }
         fflush(g_pLogFile);
     }
     LeaveCriticalSection(&g_csLog);

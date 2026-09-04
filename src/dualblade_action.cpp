@@ -82,54 +82,6 @@ static const char* g_dualActionNames[kDualActionCount] = {
     "cyclone_after",       // 龙卷风收尾
 };
 
-// [2026-08-30] 双刀专属命中矩形影子表(动作码 162-194, 每码独立, 不再映射普通短剑9).
-// 数据源(两类):
-//   ① 有对应技能的动作 (162/163/165/166/167/168/169/171/174/175/177/191 共 12 个):
-//      取服务端 wz/Skill.wz/43x.img.xml 该技能最高等级的 lt/rb 攻击范围矩形(权威数据).
-//      lt/rb 是单侧矩形 (lt.x<0 且 rb.x<=0), 角色朝向由客户端按 facing 翻转, 与原版一致.
-//   ② 无对应技能的动作 (普攻 stabD1/swingD1/swingD2、doubleJump、cyclone 等):
-//      保留合理默认值, 待实测微调.
-// katara afterimage WZ 在客户端/服务端/95 资源目录均缺失 (Afterimage 仅 15 个通用武器).
-// [2026-08-31] 残影 (WA) 不再强制返回0: dualblade.cpp WABound_cave 对双刀+katara 改走原生
-// GetWeaponAfterImage, WZ 缺 katara 对应 Afterimage 则自然无刀光(属 WZ 缺失, 非代码问题).
-// GMAR cave 命中时按 nAction-162 索引此表.
-struct DualHitRect { int l, t, r, b; };
-static DualHitRect g_dualHitRect[kDualActionCount] = {
-    {  -100, -110,  -10,    0 },  // 162 tripleStab        lt/rb <- skill 4301001
-    {  -210,  -85,  -10,    0 },  // 163 fatalBlow         lt/rb <- skill 4311002
-    { -90, -40,  90,  40 },  // 164 slashStorm1     旋风斩1(大范围)
-    {  -175,  -70,    0,    0 },  // 165 slashStorm2       lt/rb <- skill 4311003
-    {  -250, -110,    0,    0 },  // 166 bloodyStorm       lt/rb <- skill 4331000
-    {  -160, -110,  122,   20 },  // 167 flashBang         lt/rb <- skill 4321002
-    {  -176,  -81,   23,    0 },  // 168 upperStab         lt/rb <- skill 4331004
-    {  -400, -350,  400,  150 },  // 169 suddenRaid        lt/rb <- skill 4341004
-    { -55, -25,  55,  25 },  // 170 chainPull       链刃拉
-    {  -140, -110,    0,    0 },  // 171 chainAttack       lt/rb <- skill 4341005
-    { -70, -30,  70,  30 },  // 172 owlDead         猫头鹰
-    { -60, -30,  60,  30 },  // 173 monsterBombPrepare
-    {  -220, -150,  220,    0 },  // 174 monsterBombThrow  lt/rb <- skill 4341003
-    {  -350,  -75,    0,    0 },  // 175 finalCut          lt/rb <- skill 4341002
-    { -70, -30,  70,  30 },  // 176 finalCutPrepare
-    {  -250,    0,    0,  120 },  // 177 flyingAssaulter   lt/rb <- skill 4331005
-    { -50, -25,  50,  25 },  // 178 doubleJump      二段跳
-    { -60, -25,  60,  25 },  // 179 stabD1          双刀突刺 (对称默认; 残影 stabO1 窄长, 不缩)
-    { -65, -34,  65,  34 },  // 180 swingD1         双刀挥砍1 (y高对齐 swordOL swingO2 残影高67)
-    { -65, -34,  65,  34 },  // 181 swingD2         双刀挥砍2 (y高对齐 swordOL swingO2 残影高67)
-    { -70, -30,  70,  30 },  // 182 tripleBlow      三连击
-    { -75, -30,  75,  30 },  // 183 quadBlow        四连击
-    { -65, -30,  65,  30 },  // 184 deathBlow       死亡一击
-    { -70, -30,  70,  30 },  // 185 finishBlow      终结一击
-    { -75, -35,  75,  35 },  // 186 finishAttack    终结攻击
-    { -75, -35,  75,  35 },  // 187 finishAttack_link
-    { -75, -35,  75,  35 },  // 188 finishAttack_link2
-    { -85, -35,  85,  35 },  // 189 tornadoDash     旋风冲刺
-    { -85, -35,  85,  35 },  // 190 tornadoDashStop
-    {  -180,  -80,    0,    0 },  // 191 tornadoRush       lt/rb <- skill 4321001
-    { -90, -40,  90,  40 },  // 192 cyclone         龙卷风
-    { -80, -35,  80,  35 },  // 193 cyclone_pre     龙卷风准备
-    { -80, -35,  80,  35 },  // 194 cyclone_after   龙卷风收尾
-};
-extern "C" int* GetDualHitRectTable() { return (int*)g_dualHitRect; }
 
 // 游戏 Ztl_bstr_t::Data_t 布局(IDA 实证): { m_wstr(+0), m_str(+4), m_RefCount(+8) }
 struct ZtlBstrData {
@@ -408,7 +360,7 @@ static bool FillDualBladeFrameArray(int code, int nCharImg) {
         int delay = get_int32(vDelay, 0);
 
         // [2026-08-28] 写影子 delay 表（Update 0x452CCF 按帧索引读）-> 动画节奏对齐 WZ 帧 delay
-        ShadowSetFrameDelay(code, (int)i, delay);
+        // 注: 该 delay 表及读取端已随 SkillFix 框架迁移出本 TU（ShadowSetFrameDelay 无定义），此处留空。
 
         // [2026-09-01] 读 WZ 真实脸锚点。日志实测: 原生动作表项的 [5]/[6] 恒为 0
         // (REF fields=...,0,0,0,0), 直接拷过去脸虽"出现"(field3=1 是可见性标志)但锚点=0
@@ -580,6 +532,159 @@ extern "C" int DualBlade_GetNativeSwingCodes(int* pStab, int* pSwing1, int* pSwi
     if (pSwing1) *pSwing1 = s_sw1;
     if (pSwing2) *pSwing2 = s_sw2;
     return (s_stab != 0 && s_sw1 != 0 && s_sw2 != 0) ? 1 : 0;
+}
+
+// ---- [2026-09-03] Off-hand katara attack-action binding ----
+// Native load_character_action iterates body-part layers 0..51; layer 10 = sub-weapon (shield
+// slot), layer 11 = main weapon. Each layer calls load_item_action(a1=actionCode, a3=itemId)
+// which loads frames from the weapon img by ACTION NAME. Dual-blade attack: main hand uses
+// swingD1/D2/stabD1, but the katara img (Character/Weapon/01342000.img) has only
+// swingO1/O2/O3/stabO1/O2 nodes (no swingD1) -> load_item_action looks up kataraImg["swingD1"]
+// -> not found -> off-hand attack frames empty -> katara static/invisible during attack.
+// Fix: when itemId is a katara (id/10000==134), remap a1 from swingDx/stabDx to the katara's
+// own swingO/stabO node code, so layer 10 draws the off-hand swing frames in sync with main hand.
+// Codes are resolved by scanning the native action table (0xBEC620, 24-byte entries, bsName@+0)
+// by name -> no dependency on the disabled "name->code" hook or the shadow table.
+// Native action table (0xBEC620): entry 24 bytes, bsName (Ztl_bstr_t*) at +0. Used ONLY to resolve
+// the KATARA node codes (swingO1..stabO2), which ARE present. The body's attack action NAMES
+// (swing1/swingD1..) are NOT in this table, so we never look them up here.
+static int DB_FindActionCodeByName(const wchar_t* name) {
+    for (int c = 0; c < 162; c++) {
+        ZtlBstrData** pp = (ZtlBstrData**)(0x00BEC620 + (size_t)c * 24);
+        ZtlBstrData* b = *pp;
+        if (b && b->m_wstr && wcscmp(b->m_wstr, name) == 0) return c;
+    }
+    return -1;
+}
+
+// get_action_name_from_code @ 0x4A8CE6: fills a Ztl_bstr_t with the action name for a code, returns it.
+// (Same call convention as itemeff.cpp:108-110, which uses sActionName.GetBSTR() to read the result.)
+typedef Ztl_bstr_t* (__cdecl* GetActionNameFn)(Ztl_bstr_t*, int);
+static const GetActionNameFn g_pGetActionNameFromCodeRaw = (GetActionNameFn)(0x004A8CE6);
+
+// katara swing node codes (resolved lazily from the native action table)
+static int s_kataraCode[5] = { -1, -1, -1, -1, -1 };   // swingO1, swingO2, swingO3, stabO1, stabO2
+static bool s_bKataraCodesResolved = false;
+static void DB_ResolveKataraCodes() {
+    if (s_bKataraCodesResolved) return;
+    s_bKataraCodesResolved = true;
+    s_kataraCode[0] = DB_FindActionCodeByName(L"swingO1");
+    s_kataraCode[1] = DB_FindActionCodeByName(L"swingO2");
+    s_kataraCode[2] = DB_FindActionCodeByName(L"swingO3");
+    s_kataraCode[3] = DB_FindActionCodeByName(L"stabO1");
+    s_kataraCode[4] = DB_FindActionCodeByName(L"stabO2");
+    LOG_INFO("[DualBladeOffhand] katara node codes: O1=%d O2=%d O3=%d stabO1=%d stabO2=%d",
+        s_kataraCode[0], s_kataraCode[1], s_kataraCode[2], s_kataraCode[3], s_kataraCode[4]);
+}
+
+// map a body attack action NAME to the katara swing node code (or -1 if not an attack action).
+// Handles both v83 native naming (swing1/swing2/swing3/stab1/stab2) and dual-blade custom
+// naming (swingD1..swingD3/stabD1/stabD2).
+static int DB_KataraCodeForBodyName(const wchar_t* name) {
+    if (!name) return -1;
+    DB_ResolveKataraCodes();
+    if (wcsstr(name, L"swingD1") || wcsstr(name, L"swing1")) return s_kataraCode[0];
+    if (wcsstr(name, L"swingD2") || wcsstr(name, L"swing2")) return s_kataraCode[1];
+    if (wcsstr(name, L"swingD3") || wcsstr(name, L"swing3")) return s_kataraCode[2];
+    if (wcsstr(name, L"stabD1")  || wcsstr(name, L"stab1"))  return s_kataraCode[3];
+    if (wcsstr(name, L"stabD2")  || wcsstr(name, L"stab2"))  return s_kataraCode[4];
+    if (wcsstr(name, L"swing")) return s_kataraCode[0];   // generic swing fallback
+    if (wcsstr(name, L"stab"))  return s_kataraCode[3];   // generic stab fallback
+    if (wcsstr(name, L"attack")) return s_kataraCode[0];  // generic attack fallback
+    return -1;
+}
+
+// OFF 2026-09-03: mapping the body's attack action code onto the katara's swingO node set DOES make
+// the off-hand draw, but the off-hand's screen position comes from the BODY action's per-frame
+// sub-weapon anchor, while swingO frames were authored for a different origin convention -> the
+// katara renders at a wrong offset on every frame -> off-hand flies around. Action-code remapping is
+// the wrong layer to fix this. Keep OFF; the correct fix is data-side (give the katara img
+// Character/Weapon/01342000.img its own swingD1/swingD2/swingD3/stabD1/stabD2 nodes aliasing the
+// existing swingO1.. nodes), so load_item_action finds the native node and anchoring stays consistent.
+static bool s_bKataraRemapEnabled = false;
+
+// Resolve the body action's NAME at runtime and map it to a katara swing node code.
+int DB_KataraRemapAction(int nCharAction) {
+    if (!s_bKataraRemapEnabled) return -1;
+    DB_ResolveKataraCodes();
+    Ztl_bstr_t sName;
+    g_pGetActionNameFromCodeRaw(&sName, nCharAction);
+    return DB_KataraCodeForBodyName(sName.GetBSTR());
+}
+
+// ---- [OffhandAction] native dual-blade attack action remap (no shadow table) ----------------
+// v83 natively knows the dual-blade attack action codes 146/147/148 = stabD1/swingD1/swingD2
+// (they are real entries in the 0xBEC620 action table). When the body plays one of them,
+// load_item_action is queried with "swingD1"/"stabD1" for EVERY equipped item -- so both the
+// dagger img and the katara img must carry swingD1/D2/stabD1 nodes (v95 port) and the body img
+// must have the matching swingD animations. When that data is present, the katara layer renders
+// natively with consistent anchoring -- exactly the data-side fix recorded above.
+//
+// Hook point: the call to get_random_melee_attack_action @0x766031 (call site 0x950F11 in
+// CUserLocal::TryDoingMeleeAttack, cdecl 5 args, caller cleans with add esp,0x14 @0x950F16).
+// For the local dual blade on a NORMAL attack (arg3 skill == 0) we replace the picked action
+// (5/6/7/16/17 swingO/stabO) with 147/148/146 so the whole native chain (body anim + weapon
+// frames + katara layer) switches to the swingD family together.
+typedef int (__cdecl* FnGetRandomMeleeAttackAction)(int, int, int, int, int);
+static FnGetRandomMeleeAttackAction g_pGetRandomMeleeAttackAction = (FnGetRandomMeleeAttackAction)0x00766031;
+static const DWORD kDBRandomActionBack = 0x00950F16;
+static volatile int g_nDBSwingSeq = 0;
+extern volatile int g_nDBTwoHit;   // dualblade.cpp: 1 = local player is dual blade holding katara
+
+__declspec(naked) void DualBlade_RandomAction_cave() {
+    __asm {
+        pushad
+        cmp dword ptr [g_nDBTwoHit], 0
+        je dbra_orig
+        mov eax, [esp+32+8]         // arg3 = skill (0 -> normal attack)
+        test eax, eax
+        jnz dbra_orig
+        mov eax, g_nDBSwingSeq
+        inc eax
+        and eax, 3
+        mov g_nDBSwingSeq, eax
+        cmp eax, 1
+        jne dbra_s2
+        mov eax, 148                // swingD2
+        jmp dbra_set
+    dbra_s2:
+        cmp eax, 2
+        jne dbra_s3
+        mov eax, 146                // stabD1
+        jmp dbra_set
+    dbra_s3:
+        mov eax, 147                // swingD1
+    dbra_set:
+        mov [esp+28], eax           // write into pushad saved-eax slot
+        popad
+        jmp kDBRandomActionBack
+    dbra_orig:
+        popad
+        call g_pGetRandomMeleeAttackAction
+        jmp kDBRandomActionBack
+    }
+}
+
+void AttachDualBladeOffhandAction() {
+    // config.ini [dualblade] offhandaction=1 to enable. Requires the v95 data port:
+    // body img + equipped dagger img + katara img (Weapon/01342000.img) all carry
+    // swingD1/swingD2/stabD1(/stabD2) nodes; without them frame lookup fails and attacks hang.
+    if (GetPrivateProfileIntA("dualblade", "offhandaction", 0, ".\\config.ini") == 0) {
+        LOG_INFO("[DualBladeOffhand] offhandaction=0 (config.ini [dualblade]) - swingD remap disabled");
+        return;
+    }
+    unsigned char* p = (unsigned char*)0x00950F11;
+    if (p[0] != 0xE8) {   // must be `call get_random_melee_attack_action`
+        LOG_WARN("[DualBladeOffhand] unexpected opcode @0x950F11 (0x%02X), skip", p[0]);
+        return;
+    }
+    CodeCave((uintptr_t)p, &DualBlade_RandomAction_cave, 5);
+    LOG_INFO("[DualBladeOffhand] random-action cave @0x950F11 (normal attack -> 146/147/148 swingD/stabD)");
+}
+
+void DB_InitKataraOffhand() {
+    DB_ResolveKataraCodes();   // eager resolve + log node codes at attach time
+    AttachDualBladeOffhandAction();
 }
 
 
@@ -794,7 +899,8 @@ void AttachDualBladeActionMod() {
             LOG_WARN("[DualBladeAction] 未找到连续空闲原生槽, 兜底基址 %d (影子区间, 普攻码 146-148 走原生)", g_dualActionBase);
         }
     }
-    RegisterShadowRange(162, 194, L"00002000.img");
+    // RegisterShadowRange / AttachShadowLayerUpdate 已迁至 SkillFix 框架（本 TU 不再持有），留空。
+    // RegisterShadowRange(162, 194, L"00002000.img");
     // [2026-08-31] 原生范围双刀码(≤161)不再需要影子层堆做动作层(层写 this 缓冲, Draw 原生读出,
     // caves 因范围不匹配 162-194 自动休眠走原生)。g_pShadowLayers 仅为路径A帧索引cave 占位用;
     // 分配失败也不阻断模块(数据欺骗层照常生效), 故不再早退。
@@ -802,7 +908,7 @@ void AttachDualBladeActionMod() {
     // 之前用 g_pShadowLayers 判断, 本 TU 符号解析异常恒 null -> AttachShadowLayerUpdate
     // 从未调用 -> Update 对 162-194 整段跳过 -> 帧不推进 -> 卡死在攻击动作。
     
-    AttachShadowLayerUpdate();
+    // AttachShadowLayerUpdate();  // 已迁至 SkillFix 框架，留空
 
     // 4. 初始化影子表(失败=原表未填充/注入过早, 跳过整个模块保游戏原生)
     if (!InitShadowActionTable()) {

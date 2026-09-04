@@ -3,6 +3,8 @@
 #include "wvs/packet.h"
 #include "uiDamageRank.h"
 #include "cashshopwnd.h"
+#include "weather/weather.h"   // Weather_HandleWorldState (LP 0x373D)
+#include "weather/lamps.h"     // Lamp_HandlePreviewPacket (LP 0x373F)
 
 namespace beauty { void HandleResponse(CInPacket* p); }
 static constexpr unsigned short kBeautyShopOpcode = 0x174;    // BEAUTY_ACTION / BEAUTY_RESULT
@@ -75,8 +77,24 @@ static void __fastcall CClientSocketProcessPacket_hook(
         CashShopWnd_HandleSync(iPacket);     // 窗口化商城 (CASHSHOP_WINDOW_SYNC)
         return; // ours - consume
     }
+    if (nType == 0x373D) {
+        Weather_HandleWorldState(iPacket);   // 天气/昼夜世界状态 (handler 内部跳 opcode)
+        return; // ours - consume
+    }
+    if (nType == 0x373F) {
+        Lamp_HandlePreviewPacket(iPacket);    // !lamp 预览/落点
+        return; // ours - consume
+    }
 
     oriCClientSocketProcessPacket(pThis, iPacket); // ours ?? consume
+}
+
+// 天气/昼夜 + 风 + 灯 模块注册（AttachWeatherMod 内部已调 Lamps_Attach）。
+extern void AttachWeatherMod();
+extern void AttachWeatherWindMod();
+void AttachWeatherSystemsMod() {
+    AttachWeatherMod();
+    AttachWeatherWindMod();
 }
 
 void AttachClientSocketProcessMod()

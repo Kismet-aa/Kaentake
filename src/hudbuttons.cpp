@@ -13,6 +13,7 @@
 #include "wvs/clientsocket.h"
 #include "wvs/wndman.h"
 #include "wvs/wnd.h"
+#include "wvs/userlocal.h"
 #include "ztl/ztl.h"
 #include "cashshopwnd.h"
 #include "damageskin_share.h"
@@ -42,14 +43,18 @@ static constexpr int kAnimPeriod  = 1200;
 // 容器高度随按钮数量变化 = 上下内边距 + 各按钮高度 + 按钮间间距。
 static constexpr int kCSBtnW     = 45;              // 商城按钮尺寸（容器成员，先于容器高度定义）
 static constexpr int kCSBtnH     = 45;
+static constexpr int kQABtnW     = 36;              // 任务灯泡按钮尺寸（容器第三位）
+static constexpr int kQABtnH     = 36;
 static constexpr int kBarPadY    = 5;               // 容器上下内边距
 static constexpr int kBtnGap     = 8;               // 按钮间固定间距（不随分辨率变化）
-static constexpr int kBarH       = kBarPadY + kBtnH + kBtnGap + kCSBtnH + kBarPadY;  // 容器高（随按钮数量变化）
+// 容器高随按钮数量变化：上边距 + 签到 + 间距 + 商城 + 间距 + 任务 + 下边距
+static constexpr int kBarH       = kBarPadY + kBtnH + kBtnGap + kCSBtnH + kBtnGap + kQABtnH + kBarPadY;
 static constexpr int kBarOff     = 0;               // 容器相对屏幕中线的额外垂直偏移（正=下移，微调用）
 static inline int BarY(int sh)   { return sh / 2 - kBarH / 2 + kBarOff; }  // 容器 y
 // 按钮相对容器顶部的挂靠偏移（新增按钮时：kBarH 公式与这里各加一项）
 static constexpr int kSigninOff  = kBarPadY;                    // 签到：容器顶 + 上边距
 static constexpr int kCSBtnCYOff = kBarPadY + kBtnH + kBtnGap;  // 商城：签到下方固定间距
+static constexpr int kQAOff      = kBarPadY + kBtnH + kBtnGap + kCSBtnH + kBtnGap; // 任务：商城下方固定间距
 
 static constexpr unsigned int COL_BG_NORMAL  = 0xD0202020;
 static constexpr unsigned int COL_BG_HOVER   = 0xD8303038;
@@ -456,8 +461,26 @@ void __fastcall StatusBarOnCreate_hook(void* pThis, void* /*edx*/, void* pData) 
     OnStatusBarReady();
 }
 
+// --- QuestAlert 任务列表开关：hook CDialog::DoModal 捕获 CUtilDlgEx 窗口指针 ---
+static void* g_pQAListDlg = nullptr;     // currently-topmost task dialog (CUtilDlgEx*) captured via DoModal hook
+static void* g_pQAListDlgPrev = nullptr; // previous top (for nested DoModal, e.g. task detail opened from list)
+static bool  g_bQAOpening = false;      // true only while ShowAutoStartQuestList's DoModal chain is running
+typedef int (__thiscall* t_DoModal)(void*);
+static t_DoModal DoModal_orig = (t_DoModal)0x4EDBA1;
+static int __fastcall DoModal_hook(void* pThis, void* /*edx*/) {
+    if (g_bQAOpening) {                  // push: track the currently-topmost task dialog
+        g_pQAListDlgPrev = g_pQAListDlg;
+        g_pQAListDlg = pThis;
+    }
+    int r = DoModal_orig(pThis);
+    if (g_bQAOpening)                     // pop: restore to the previous (or none) on close
+        g_pQAListDlg = g_pQAListDlgPrev;
+    return r;
+}
+
 void AttachCheckinBtnMod() {
     ATTACH_HOOK(StatusBarOnCreate_orig, StatusBarOnCreate_hook);
+    ATTACH_HOOK(DoModal_orig, DoModal_hook);
 }
 // ============================================================
 // 商城左侧按钮（合并自 cashshopbtn.cpp）
@@ -1025,7 +1048,7 @@ bool CashShopButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, L
                     break;   // 其余 action 待扩展
                 }
             } else if (CSHitTestButton(screenX, screenY)) {
-                CashShopWnd::SendOpenRequest(); // 打开商城（默认页）
+                CashShopWnd::SendOpenRequest();      // 打开商城（默认页）
             }
             // 命中面板空白区：不动作（不再整块跳页）
         }
@@ -1037,4 +1060,321 @@ bool CashShopButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, L
 void AttachCashShopBtnMod() {
     // 无需状态栏 hook：按钮图层在 CashShopButton_Update 中按需创建
     // （Gr2D 设备就绪后再建，避免过早创建失败）。
+}
+
+// ============================================================
+// 任务灯泡左侧按钮（替代原生"跟随玩家头顶的 QuestAlert 图层"）
+//
+// 原生行为：CUser::GetQuest 每帧把 Effect/BasicEff.img/QuestAlert/{0~3}
+// 通过 CUser::LoadLayer 挂到玩家 CAvatar 头顶图层 → 跟随移动。
+// 这里改为屏幕左侧固定按钮（挂靠容器第三位），点击直接弹可自动接取/
+// 可交任务列表（CUserLocal::ShowAutoStartQuestList），不再跟随。
+//
+// 贴图路径：优先用客户端原生节点（无需自建 wz）：
+//   Effect/BasicEff.img/QuestAlert/default = 常驻灯泡动画（可接/可交通用显示）
+//   Effect/BasicEff.img/QuestAlert/appear  = 新出现动画（弹出态优先播放）
+//   Effect/BasicEff.img/QuestAlert/normal/2 = 可交棕书（可选，用户自建；缺失则回退 default）
+//   多帧节点按 default/0, default/1… 加载；若节点为单帧图则单帧回退。
+//   原生节点均缺失时回退 UI/UIWindow.img/QuestIcon 静态图。
+// ============================================================
+// 原生任务态（由 itemeff.cpp 的 CUser::LoadLayer / CUser::GetQuest hook 维护）
+extern bool g_qaAnyQuest;   // 当前有可接/可交任务
+extern bool g_qaReady;      // 其中存在可交任务（图标用棕书）
+extern volatile bool g_qaAppear;   // 一次性"弹出"事件（新任务出现，原生 GetQuest 走 appear 分支）
+
+static IWzGr2DLayerPtr qa_layer;
+static AnimClip qa_clip[4];     // QuestAlert/{0,1,2,3} 原始序列帧
+static AnimClip qa_clipC[4];    // 重绘到 kQABtnW×kQABtnH 居中的播放用 clip
+static AnimClip* qa_appliedClip = nullptr;  // 当前播放的 clip（避免每帧重插）
+static int      qa_playFrame = 0;
+static DWORD    qa_playFrameTick = 0;
+static int  qa_centerX = 0, qa_centerY = 0;
+static int  qa_posX = kDefPadX, qa_posY = 0;
+static bool qa_created = false;
+static bool qa_visible = true;   // 整体开关（如服务端下架）
+static bool qa_hover = false;
+static bool qa_mouseDown = false;
+static bool qa_animTried = false;
+static int  qa_animRetry = 0;
+static DWORD qa_appearUntil = 0;   // 弹出脉冲结束时刻（GetTickCount 基准）
+static int   qa_mag = 100;         // 当前 InsertCanvas 缩放(mag%)，弹出期间放大到 140
+
+// ============================================================
+// 图标源配置（开放可调，后续改图标只动这里或对应 wz，无需改其它逻辑）
+//   优先级：用户自定义节点(kQAIcon*) > 原生回退节点(kQANative*)。
+//   想自定义左侧任务按钮图标：在 wz 里按 kQAIcon* 路径建动画帧即可覆盖；
+//   或直接改这几个常量指向你自己的 wz 路径。多帧节点按 X/0, X/1… 加载，
+//   单帧图自动回退单帧。原生节点均缺失时再回退 UI/UIWindow.img/QuestIcon。
+// ------------------------------------------------------------
+static const wchar_t* kQAIconIdle   = L"Effect/BasicEff.img/QuestAlert/Default"; // 可接/常驻
+static const wchar_t* kQAIconReady  = L"Effect/BasicEff.img/QuestAlert/normal/2"; // 可交（棕书）
+static const wchar_t* kQAIconAppear = L"Effect/BasicEff.img/QuestAlert/Appear"; // 弹出动画
+static const wchar_t* kQANativeDefault = L"Effect/BasicEff.img/QuestAlert/default"; // 原生回退：常驻灯泡
+static const wchar_t* kQANativeAppear  = L"Effect/BasicEff.img/QuestAlert/appear";  // 原生回退：新出现动画
+
+// 把每套帧重绘到 36x36 居中（帧图可能大于 36，等比缩到 36 内）
+static void QAMakeCentered(int idx) {
+    AnimClip& src = qa_clip[idx];
+    AnimClip& dst = qa_clipC[idx];
+    if (src.empty() || !dst.empty()) return;
+    for (size_t i = 0; i < src.frames.size(); ++i) {
+        IWzCanvasPtr s = src.frames[i];
+        IWzCanvasPtr c;
+        PcCreateObject<IWzCanvasPtr>(L"Canvas", c, nullptr);
+        if (!c) { dst = AnimClip(); break; }
+        c->Create(kQABtnW, kQABtnH, vtMissing, vtMissing);
+        UINT sw = 0, sh = 0;
+        try { sw = s->width; sh = s->height; } catch (...) {}
+        if (sw > 0 && sh > 0) {
+            int nw = (int)sw, nh = (int)sh;
+            if (nw > kQABtnW || nh > kQABtnH) {
+                double r = (double)kQABtnW / (nw >= nh ? nw : nh);
+                nw = (int)(nw * r); nh = (int)(nh * r);
+            }
+            int ox = (kQABtnW - nw) / 2, oy = (kQABtnH - nh) / 2;
+            try {
+                c->CopyEx(ox, oy, s, CANVAS_ALPHATYPE::CA_REMOVEALPHA,
+                          nw, nh, 0, 0, (int)sw, (int)sh, vtMissing);
+            } catch (...) {}
+        }
+        dst.frames.push_back(c);
+        dst.delays.push_back(src.delays[i]);
+    }
+}
+
+// 预加载动态帧（与每日签到 btCheckin/normal 同格式：多帧 X/0, X/1… 每帧带 delay）。
+// ---- wz 节点树规格（按此结构建即可覆盖原生；路径见顶部 kQAIcon* 常量）----
+//   Effect/BasicEff.img/QuestAlert/normal
+//          ├─ 0/   可接/常驻动效  → 逐帧 0/0, 0/1, 0/2 ...（覆盖 kQAIconIdle）
+//          ├─ 2/   可交任务动效   → 逐帧 2/0, 2/1, 2/2 ...（覆盖 kQAIconReady，棕书）
+//          └─ 3/   弹出动画       → 逐帧 3/0, 3/1, 3/2 ...（覆盖 kQAIconAppear）
+//   帧路径即 normal/N/{i}；每帧 canvas 下属 item "delay"（毫秒），缺失默认 100ms。
+//   用户未建上述节点时自动回退客户端原生 QuestAlert/default(常驻) 与 /appear(弹出)。
+static void QA_EnsureTextures() {
+    if (qa_animTried) return;
+    qa_animTried = true;
+    // 优先用户自定义节点（kQAIcon*），缺失则回退原生（kQANative*）。
+    auto LoadOne = [](const wchar_t* prefix, int idx) {
+        LoadAnimFrames(prefix, qa_clip[idx]);
+        if (qa_clip[idx].empty()) {
+            try {
+                IWzCanvasPtr c = get_unknown(get_rm()->GetObjectA(prefix));
+                if (c) { qa_clip[idx].frames.push_back(c); qa_clip[idx].delays.push_back(150); }
+            } catch (...) {}
+        }
+    };
+    auto LoadChain = [&](const wchar_t* userPath, const wchar_t* nativePath, int idx) {
+        LoadOne(userPath, idx);
+        if (qa_clip[idx].empty()) LoadOne(nativePath, idx);
+    };
+    LoadChain(kQAIconIdle,    kQANativeDefault, 0); // 可接/常驻
+    LoadChain(kQAIconIdle,    kQANativeDefault, 1); // 进行中（复用 idle）
+    LoadChain(kQAIconReady,   kQANativeDefault, 2); // 可交（棕书，缺失→回退 default）
+    LoadChain(kQAIconAppear,  kQANativeAppear,  3); // 弹出（用户节点或回退原生 appear）
+    for (int i = 0; i < 4; ++i) QAMakeCentered(i);
+    bool any = false;
+    for (int i = 0; i < 4; ++i) if (!qa_clipC[i].empty()) { any = true; break; }
+    if (!any && qa_animRetry < 600) { qa_animTried = false; ++qa_animRetry; }
+}
+
+// 动态帧缺失时的静态回退：用原 UI/UIWindow.img/QuestIcon 单图填充对应 clip，
+// 保证左侧按钮至少有图标（玩家补完 Effect/BasicEff.img/QuestAlert 动态帧后自动覆盖）。
+static void QAFillStatic(int idx, const wchar_t* p) {
+    if (!qa_clipC[idx].empty()) return;
+    try {
+        IWzCanvasPtr c = get_unknown(get_rm()->GetObjectA(p));
+        if (c) { qa_clipC[idx].frames.push_back(c); qa_clipC[idx].delays.push_back(120); }
+    } catch (...) {}
+}
+
+// 按 delay 循环推进帧
+static void QAAdvancePlayback() {
+    if (!qa_layer || !qa_appliedClip || qa_appliedClip->empty()) return;
+    DWORD now = GetTickCount();
+    bool changed = false;
+    while (true) {
+        int d = qa_appliedClip->delays[qa_playFrame];
+        DWORD el = now - qa_playFrameTick;
+        if (el < (DWORD)d) break;
+        qa_playFrameTick += d;
+        if (qa_playFrame + 1 < (int)qa_appliedClip->frames.size()) qa_playFrame++;
+        else qa_playFrame = 0;
+        changed = true;
+    }
+    if (changed) {
+        try {
+            qa_layer->RemoveCanvas(0);
+            qa_layer->InsertCanvas(qa_appliedClip->frames[qa_playFrame], 0, 255, 255, qa_mag, qa_mag);
+        } catch (...) {}
+    }
+}
+
+static void QAEnsureCreated() {
+    if (qa_created) return;
+    QA_EnsureTextures();
+    // 动态帧缺失时回退到原 QuestIcon 静态图，保证左侧有图标
+    QAFillStatic(0, L"UI/UIWindow.img/QuestIcon/0/0");
+    QAFillStatic(2, L"UI/UIWindow.img/QuestIcon/2/0");
+    LOG_INFO("[QA] dynClip0=%d dynClip2=%d anyQuest=%d ready=%d",
+             (int)qa_clipC[0].frames.size(), (int)qa_clipC[2].frames.size(),
+             (int)g_qaAnyQuest, (int)g_qaReady);
+    // 至少要有可接/可交其中一套才建图层（连回退都失败才放弃）
+    if (qa_clipC[0].empty() && qa_clipC[2].empty()) return;
+    auto gr = get_gr();
+    if (!gr) return;
+    int sh = get_screen_height();
+    qa_posX = kDefPadX;
+    qa_posY = BarY(sh) + kQAOff;            // 挂靠容器第三位
+    qa_centerX = kDefPadX + kQABtnW / 2;
+    qa_centerY = qa_posY + kQABtnH / 2;
+
+    // 初始帧：优先可接 /0，缺失则用可交 /2
+    AnimClip* first = qa_clipC[0].empty() ? &qa_clipC[2] : &qa_clipC[0];
+    qa_appliedClip = first;
+    qa_playFrame = 0;
+    qa_playFrameTick = GetTickCount();
+
+    try {
+        qa_layer = gr->CreateLayer(0, 0, kQABtnW, kQABtnH, kLayerZ, vtMissing, vtMissing);
+    } catch (...) { qa_layer = nullptr; }
+    if (!qa_layer) return;
+
+    IUnknownPtr hudOrigin;
+    if (CWndMan::IsInstantiated()) {
+        auto wndMan = CWndMan::GetInstance();
+        if (wndMan) hudOrigin = static_cast<IUnknown*>(wndMan->GetOrgWindowEx(CWnd::Origin_LT));
+    }
+    if (hudOrigin) qa_layer->origin = static_cast<IUnknown*>(hudOrigin);
+    qa_layer->width = kQABtnW;
+    qa_layer->height = kQABtnH;
+    qa_layer->color = 0xFFFFFFFF;
+    qa_layer->visible = 1;
+    try {
+        qa_layer->InsertCanvas(qa_appliedClip->frames[0], 0, 255, 255, qa_mag, qa_mag);
+        qa_layer->RelMove(qa_posX, qa_posY);
+    } catch (...) {}
+    qa_created = true;
+    play_ui_sound(L"BtMouseOver");   // 预热音效缓存
+}
+
+static bool QAHitTest(int x, int y) {
+    if (!qa_visible || !qa_layer) return false;
+    if (qa_layer->visible != 1) return false;   // 动态隐藏（当前无任务）
+    // 4px 命中容差，避免回退静态图视觉比 36 框大、点偏边缘时漏掉
+    int left   = qa_centerX - kQABtnW / 2 - 4;
+    int top    = qa_centerY - kQABtnH / 2 - 4;
+    int right  = left + kQABtnW + 8;
+    int bottom = top + kQABtnH + 8;
+    return !(x < left || y < top || x >= right || y >= bottom);
+}
+
+void QuestAlertButton_Update() {
+    if (!qa_visible) return;
+    if (!qa_created) QAEnsureCreated();
+    if (!qa_layer) return;
+
+    // 消费"弹出"事件：原生 GetQuest 走 appear 分支（新任务出现）时由 LoadLayer hook 置位，
+    // 此处标记一次脉冲放大窗口（约 1.2s），由下方 qa_mag 驱动 InsertCanvas 缩放。
+    if (g_qaAppear) {
+        g_qaAppear = false;
+        qa_appearUntil = GetTickCount() + 1200;
+    }
+
+    // 分辨率变化重定位（与签到/商城按钮一致）
+    static int lastSW = 0, lastSH = 0;
+    int sw = get_screen_width(), sh = get_screen_height();
+    if (sw != lastSW || sh != lastSH) {
+        lastSW = sw; lastSH = sh;
+        qa_posY = BarY(sh) + kQAOff;
+        qa_centerY = qa_posY + kQABtnH / 2;
+        try { qa_layer->RelMove(qa_posX, qa_posY); } catch (...) {}
+    }
+
+    // 动态态：依原生任务判定（g_qaAnyQuest/g_qaReady 由 itemeff.cpp 维护）
+    // 有可接/可交任务才显示；有可交任务用 /2 棕书动效，否则 /0 原生灯泡动效；
+    // 弹出窗口内优先播 /3 appear 动画（更贴近原生"新任务出现"），并放大放大强调。
+    bool show = g_qaAnyQuest;
+    bool appearing = (GetTickCount() < qa_appearUntil);
+    AnimClip* want = nullptr;
+    if (show) {
+        if (appearing && !qa_clipC[3].empty()) want = &qa_clipC[3];      // 弹出动画优先
+        else if (g_qaReady && !qa_clipC[2].empty()) want = &qa_clipC[2]; // 可交棕书
+        else if (!qa_clipC[0].empty())         want = &qa_clipC[0];      // 常驻原生灯泡
+        else if (!qa_clipC[2].empty())         want = &qa_clipC[2];      // 兜底：仅 /2 存在
+    }
+
+    if (qa_layer->visible != (show ? 1 : 0)) {
+        try { qa_layer->visible = show ? 1 : 0; } catch (...) {}
+    }
+    // 切换动画 clip（可接<->可交）时重插首帧
+    if (show && want && qa_appliedClip != want) {
+        qa_appliedClip = want;
+        qa_playFrame = 0;
+        qa_playFrameTick = GetTickCount();
+        try {
+            qa_layer->RemoveCanvas(0);
+            qa_layer->InsertCanvas(want->frames[0], 0, 255, 255, qa_mag, qa_mag);
+        } catch (...) {}
+    }
+    // 弹出脉冲窗口内放大显示（mag 140），否则原始尺寸（mag 100）
+    qa_mag = appearing ? 140 : 100;
+    // 按 delay 循环推进当前动画帧
+    if (show && qa_appliedClip) QAAdvancePlayback();
+
+    // 无任务时不参与命中/悬停
+    if (!show) { qa_hover = false; qa_mouseDown = false; return; }
+
+    // 悬停轮询（地图上 MOUSEMOVE 可能不到达，主动读游戏光标）
+    POINT pt{};
+    if (CSGetGameCursor(pt)) {
+        bool inside = QAHitTest(pt.x, pt.y);
+        if (inside && !qa_hover) { qa_hover = true; play_ui_sound(L"BtMouseOver"); }
+        else if (!inside && qa_hover) qa_hover = false;
+    }
+}
+
+bool QuestAlertButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* /*plResult*/) {
+    if (!qa_created || !qa_visible || !qa_layer || qa_layer->visible != 1) return false;
+    int sx = static_cast<short>(lParam & 0xFFFF);
+    int sy = static_cast<short>((lParam >> 16) & 0xFFFF);
+    if (msg == WM_MOUSEMOVE) {
+        bool inside = QAHitTest(sx, sy);
+        if (inside && !qa_hover) { qa_hover = true; play_ui_sound(L"BtMouseOver"); }
+        else if (!inside && qa_hover) qa_hover = false;
+        return false;
+    }
+    if (msg == WM_LBUTTONDOWN) {
+        bool hit = QAHitTest(sx, sy);
+        LOG_INFO("[QA] DOWN sx=%d sy=%d cx=%d cy=%d hit=%d", sx, sy, qa_centerX, qa_centerY, (int)hit);
+        if (hit && !qa_mouseDown) {            // 开关：按下即弹；窗口已开时再按则关闭（结束对话）
+            qa_mouseDown = true;
+            play_ui_sound(L"BtMouseClick");
+            if (g_pQAListDlg) {
+                // 关闭当前最顶层任务对话框（等价点“结束对话”）；指针由 DoModal hook 在窗口关闭时自动逐层还原/清空
+                typedef void (__thiscall* t_SetRet)(void*, int);
+                ((t_SetRet)0x9AB50A)(g_pQAListDlg, 2);
+            } else {
+                auto* pUser = CUserLocal::GetInstance();
+                LOG_INFO("[QA] call ShowAutoStartQuestList pUser=%p", (void*)pUser);
+                if (pUser) {
+                    g_bQAOpening = true;            // 让 DoModal hook 捕获窗口指针
+                    pUser->ShowAutoStartQuestList();   // 弹可自动接取/可交任务列表（模态阻塞）
+                    g_bQAOpening = false;
+                }
+            }
+        }
+        return false;
+    }
+    if (msg == WM_LBUTTONUP) {
+        bool hit = QAHitTest(sx, sy);
+        LOG_INFO("[QA] UP sx=%d sy=%d hit=%d qa_mouseDown=%d", sx, sy, (int)hit, (int)qa_mouseDown);
+        qa_mouseDown = false;   // 复位，允许下次按下再弹
+        return false;
+    }
+    return false;
+}
+
+void QuestAlertButton_SetVisible(bool v) {
+    qa_visible = v;
+    if (qa_layer) { try { qa_layer->visible = v ? 1 : 0; } catch (...) {} }
 }

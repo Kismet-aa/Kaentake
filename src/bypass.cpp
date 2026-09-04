@@ -205,23 +205,6 @@ void CWvsApp::SetUp_hook() {
     play_ui_sound(L"MenuUp");
     play_ui_sound(L"MenuDown");
 
-    // 暗影双刀专属动作表：首次 Init(0-161) 已完成, 原动作表 bsName(+0) 已就绪。
-    // 建影子表 + patch 表基址。
-    // ★ 注意: 不做"重新 Init"。重新 Init 会用影子表重写 0-161(原生动作)的
-    //   状态数据(+0xC 总delay 等), 实测导致"所有职业技能施放卡住"(不只双刀)。
-    //   162-194 的 CActionMan 帧由 load_item_action 运行时从形象img加载。
-    LOG_INFO("[DualBlade][Diag] post-Init diag: orig bsName[0]=0x%08X elem5+0xC=%d",
-        *(DWORD*)0x00BEC620, *(DWORD*)(0x00BEC620 + 5 * 24 + 12));
-    LOG_INFO("[DualBlade][Diag] SetUp: action-table attach (post-Init) begin");
-    // [2026-08-27] Re-enabled after fixing the transparency root causes:
-    //   1) g_shadowCurAction coupling -> ShadowArray cave is now self-sufficient (GetOneTimeAction).
-    //   2) ShadowArray cave jge +13 -> +14 (OTA>=162 landed mid-instruction -> exception/transparency).
-    //   Character.wz slashStorm nodes are present -> expect real slashStorm animation for 4311003.
-    // [2026-08-28] 修复 Update/PrepareActionLayer guard 物理 patch 偏移错误后重新启用。
-    //   根因：原 patch 偏移错一格（imm32 高位/ModR/M 字节），导致 guard 立即数变极大值、
-    //   jge 未变，所有动作码(含0..161)都不跳过 Update/Prepare 主体 -> 所有职业透明。
-    AttachDualBladeActionMod();
-    LOG_INFO("[DualBlade][Diag] SetUp: action-table attach re-enabled (guard offset fixed)");
 }
 
 void CWvsApp::CallUpdate_hook(int tCurTime) {
@@ -248,6 +231,7 @@ void CWvsApp::CallUpdate_hook(int tCurTime) {
     }
     CheckinButton_Update();
     CashShopButton_Update();
+    QuestAlertButton_Update();
     CashShopWnd_Tick();
 }
 
@@ -400,6 +384,7 @@ int CWndMan::TranslateMessage_hook(
     DamageRank_HandleMouseMessage(msg, wParam, lParam, plResult);
     CheckinButton_HandleMouseMessage(msg, wParam, lParam, plResult);
     CashShopButton_HandleMouseMessage(msg, wParam, lParam, plResult);
+    QuestAlertButton_HandleMouseMessage(msg, wParam, lParam, plResult);
 
     return CWndMan::TranslateMessage(this, msg, wParam, lParam, plResult);
 }

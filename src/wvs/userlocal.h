@@ -11,4 +11,15 @@ public:
     int32_t GetJobCode() {
         return reinterpret_cast<int32_t(__thiscall*)(CUserLocal*)>(0x00908EB0)(this);
     }
+
+    // 弹"可自动接取/可交"任务列表（原头顶 QuestAlert 灯泡点击后调用）。无参。
+    void ShowAutoStartQuestList() {
+        reinterpret_cast<void(__thiscall*)(CUserLocal*)>(0x0095D260)(this);
+    }
+
+    // 单例：本客户端 CUserLocal 实例指针存于 0xBEBF98（解引用），
+    // TSingleton 模板地址 0xC68754 在此 build 未初始化(恒为 0)，GetInstance 会返回 null。
+    static CUserLocal* GetInstance() {
+        return *reinterpret_cast<CUserLocal**>(0x00BEBF98);
+    }
 };

@@ -5,6 +5,7 @@
 #include "wvs/iteminfo.h"
 #include "wvs/util.h"
 #include "wvs/packet.h"
+#include "weather/hairsway.h"   // 头发摆动（合并自 hairswayhost.cpp，避免与同地址 PrepareActionLayer hook 冲突）
 #include "ztl/ztl.h"
 #include <map>
 #include <excpt.h>
@@ -13,20 +14,7 @@
 #include <intrin.h>
 
 #define AVATAR_OFFSET 0x88
-extern volatile int g_shadowCurAction;  // dualblade_action.cpp  dualblade_action.cpp 定义, codecave(0x453B5C/0x40BA8E) 用
-// [FillFrame] 外部 API (dualblade_action.cpp 定义):
-//   g_pShadowTable  -- 影子动作表基址, 元素 24 字节, code ∈ [162,194] 对应偏移 (162+i)*24.
-//   FillDualBladeFrameArray(code) -- 懒填充动作码的帧数组 (从 00002000.img 读 slashStorm1 等引用帧).
-extern unsigned char* g_pShadowTable;
-extern "C" bool SafeFillDualBladeFrameArray(int code, int nCharImg);
-extern "C" const char* DualActionNameByCode(int code);
-// [2026-08-30] 双刀影子处理生效标志(dualblade_action.cpp 提供)注册为 ShadowPrepareActionLayer
-// 在 pLoadCharacterAction 加载影子(162-194)期间置为 true，让 LoadItemAction_hook 对 nAction 162-194 直接判断,
-// 帧节点源取角色基础 img (经 LoadItemAction 传入的 body id), 不再强制 00002006/00012006, 兼容原版 v83 皮肤。
-extern volatile bool g_bShadowLoadContext;
-// [FillFrame] CActionMan 单例指针: GetCharacterImgEntry_hook 第一次被调时缓存, FillFrame 需要.
-// dualblade_action.cpp 用 extern "C" 声明, 定义必须同 linkage.
-extern "C" void* g_pActionManSingleton = nullptr;
+
 
 // 动漫皮肤覆盖 ID（定义于本文件，美容院 beautyshop.cpp 已废弃、动漫皮肤逻辑迁入本文件）。
 // 由 GetCharacterImgEntry hook 在"加载期"替换本机玩家帽子的 img，
@@ -62,6 +50,58 @@ public:
     }
 };
 
+// 任务灯泡原生态（供左侧按钮读取，避免推导 ZArray）：
+//   g_qaAnyQuest = 当前是否有任何可接/可交任务（对应头顶灯泡是否应出现）
+//   g_qaReady    = 其中是否存在"可交"任务（图标用棕书而非白灯泡）
+bool g_qaAnyQuest = false;
+bool g_qaReady    = false;
+volatile bool g_qaAppear = false;
+
+// 禁掉原生"跟随玩家头顶的 QuestAlert 灯泡"：CUser::GetQuest 每次任务状态变化时把
+// Effect/BasicEff.img/QuestAlert/appear（新出现）或 /default（常驻）通过 LoadLayer 挂到
+// 玩家 CAvatar 头顶，导致灯泡跟随玩家移动。此处 hook LoadLayer，拦截 uol 含 "QuestAlert"
+// 的调用，按真实 UOL（appear/default，末位是字母而非数字）取信号并直接返回，改由
+// hudbuttons.cpp 的屏幕左侧固定任务按钮替代（点击 → CUserLocal::ShowAutoStartQuestList）。
+//
+// 原生状态机恢复：原生在 LoadLayer 成功(v40==0)后会写 this[3167]（appear→1 / default→0）作为
+// "本图是否已 appear 过"标志；我们返回 0 会让原生跳过该置位，故此处手动按 UOL 写回，
+// 否则每帧 GetQuest 都会误判为 appear（反复弹音效+横幅）。偏移 3167 为字节标志。
+using t_CUser_LoadLayer = int(__thiscall*)(CUser*, Ztl_bstr_t, int, USERLAYER&, int*);
+static t_CUser_LoadLayer CUser_LoadLayer_orig = reinterpret_cast<t_CUser_LoadLayer>(0x00941417);
+
+int __fastcall CUser_LoadLayer_hook(CUser* pThis, void* /*edx*/, Ztl_bstr_t bsUOL, int bLeft, USERLAYER& l, int* pnRepeatStartIndex) {
+    const wchar_t* bstr = bsUOL.GetBSTR();
+    if (bstr && wcsstr(bstr, L"QuestAlert") != nullptr) {
+        g_qaAnyQuest = true;
+        if (wcsstr(bstr, L"appear") != nullptr) {
+            g_qaAppear = true;   // 触发左侧按钮"弹出"脉冲一次
+            *reinterpret_cast<char*>((char*)pThis + 3167) = 1;   // 恢复原生状态机（新出现标志置位）
+        } else if (wcsstr(bstr, L"default") != nullptr) {
+            *reinterpret_cast<char*>((char*)pThis + 3167) = 0;   // 恢复原生状态机（常驻时清标志）
+        }
+        return 0;   // 不挂 CAvatar 头顶图层，禁掉跟随灯泡
+    }
+    return CUser_LoadLayer_orig(pThis, bsUOL, bLeft, l, pnRepeatStartIndex);
+}
+
+// CUser::GetQuest（0x95CED9, void __thiscall(CUser*)）每次任务状态变化时重算头顶灯泡。
+// 重算前清标志，trampoline 内对当前任务调 LoadLayer(QuestAlert) 时由上面 hook 重新置位，
+// 使 g_qaAnyQuest/g_qaAppear 始终反映"最近一次 GetQuest"的结论（无需每帧、无需读 ZArray）。
+// 可交信号(g_qaReady) 原生 UOL 不含（appear/default 同图），只能从任务计数取：
+//   this[14236] = 可交(preComplete) 计数(dword)，this[14268] = 可接(autoStart) 计数(dword)。
+using t_CUser_GetQuest = void(__thiscall*)(CUser*);
+static t_CUser_GetQuest CUser_GetQuest_orig = reinterpret_cast<t_CUser_GetQuest>(0x0095CED9);
+
+void __fastcall CUser_GetQuest_hook(CUser* pThis, void* /*edx*/) {
+    g_qaAnyQuest = false;
+    g_qaReady    = false;
+    CUser_GetQuest_orig(pThis);
+    // 可交任务计数在 this[14236]（dword 字节偏移）；LoadLayer hook 已按 appear/default 置 g_qaAnyQuest，
+    // 此处补"可交"信号（原生 UOL 不含可交信息），>0 表示存在可交任务（图标用棕书）。
+    int nPreComplete = *reinterpret_cast<int*>((char*)pThis + 14236);
+    if (nPreComplete > 0) g_qaReady = true;
+}
+
 static std::map<int, IWzPropertyPtr> g_mPropItemEffect;
 
 // 动漫皮肤：加载期替换所需的原始函数指针（ATTACH_HOOK 会改写为 trampoline）
@@ -78,6 +118,11 @@ static auto CAvatar__PrepareActionLayerEx = reinterpret_cast<void(__fastcall*)(C
 static auto CAvatar__ClearActionLayer = reinterpret_cast<void(__thiscall*)(CAvatar*, int)>(0x00453A29);
 // CActionMan::GetCharacterImgEntry（0x40A2C7，__thiscall；a3=装备 ID）
 static auto CActionMan__GetCharacterImgEntry = reinterpret_cast<void*(__thiscall*)(void*, void*, int)>(0x0040A2C7);
+
+// [DB-katara diag] cache the img root (IWzProperty*) of the most recently resolved
+// equip id, so the frame-node dump can inspect the tree without extra img loads.
+static volatile int g_dbEntryItemId = 0;
+static volatile void* g_dbEntryImgProp = nullptr;
 
 int __fastcall CItemInfo__IterateItemInfo_hook(CItemInfo* pThis, void* _EDX) {
     return CItemInfo__IterateItemInfo(pThis);
@@ -176,15 +221,13 @@ void RebuildLocalAvatar() {
 }
 
 
-extern int g_dualActionBase;  // 双刀基础动作码(dualblade_action.cpp 启动时扫描确定, 范围 0-161)
-
 void __fastcall CAvatar__PrepareActionLayer_hook(CAvatar* pThis, void* _EDX, int a2, int i, int a4) {
-        // 记录活跃双刀一次性动作码（供下方 ShadowPrepareActionLayer 判定）
-    {
-        int nOTA = -1;
-        __try { nOTA = reinterpret_cast<int(__thiscall*)(void*)>(0x00451B6A)(pThis); } __except (EXCEPTION_EXECUTE_HANDLER) { nOTA = -1; }
-        g_shadowCurAction = (nOTA >= g_dualActionBase && nOTA < g_dualActionBase + 32) ? nOTA : -1;
-    }
+    // --- hair-sway（合并自 hairswayhost.cpp；本地址已被 itemeff 单独 hook，故不重复挂）---
+    int hsHairId = 0;
+    bool bHaveHair = false;
+    __try { hsHairId = pThis->m_avatarLook.anHairEquip[0]; bHaveHair = true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { bHaveHair = false; }
+    bool bSway = bHaveHair && HairSway_Applies(pThis, hsHairId);
     bool bLocal = (reinterpret_cast<uintptr_t>(pThis) == reinterpret_cast<uintptr_t>(GetLocalCAvatar()));
 // 动漫皮肤覆盖加载标志：仅在本机玩家(CUserLocal)的 CAvatar 加载期置位。
     // 选人/预览界面：本机玩家尚未创建(GetLocalCAvatar 为 null)，此时每个角色都应显示
@@ -210,16 +253,12 @@ void __fastcall CAvatar__PrepareActionLayer_hook(CAvatar* pThis, void* _EDX, int
 
     if (bLocal) g_bLocalAvatarLoading = true;
     __try {
-        // [ShadowArray] 双刀一次性动作码 162-194 在 CAvatar 对象内只有 162 层(编译期固定),
-        // 调原函数会读 0xBEC620+code*24 越界 -> 崩. 物理 cave 已因与 hook 冲突关闭.
-        // 现在由 SkillFix 影子框架接管写端：对影子码调用 ShadowPrepareActionLayer
-        // （从 2000.img 加载帧到影子层 ZArray），不碰 this+0x4F0、不越界、不影响 0-161。
-        if (IsShadowActionCode(g_shadowCurAction)) {
-            
-            ShadowPrepareActionLayer(pThis, g_shadowCurAction);
-        } else {
-            CAvatar__PrepareActionLayer(pThis, a2, i, a4);
+        // hair-sway：在原始调用前紧贴执行 BeginLayer（读取当前 WZ 树 canvas 弯曲成 pose bank）
+        if (bSway) {
+            __try { HairSway_BeginLayer(pThis, hsHairId); }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
+        CAvatar__PrepareActionLayer(pThis, a2, i, a4);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         // 吞掉异常，确保下方标志复位（不影响游戏继续运行）
     }
@@ -233,20 +272,17 @@ void __fastcall CAvatar__PrepareActionLayer_hook(CAvatar* pThis, void* _EDX, int
         void* pUserLocal = reinterpret_cast<char*>(pThis) - AVATAR_OFFSET;
         SafeUpdateItemEff(reinterpret_cast<CUser*>(pUserLocal));
     }
+    // hair-sway：函数返回前结束弯曲层（原 HSScope RAII 析构逻辑，为规避 C2712 改为显式调用）
+    if (bSway) HairSway_EndLayer();
 }
 
 // 单一手术点（二）：GetCharacterImgEntry(this, pOut, a3) 的 a3 即装备 ID，
 // 内部按 id 解析并加载 Character/Cap/xxx.img。本机玩家 + 帽子(100xxxx) + 动漫皮肤激活时，
 // 把 a3 换成动漫皮肤帽子 ID，实现"未穿戴也强制显示该 img"。
 void* __fastcall GetCharacterImgEntry_hook(void* pThis, void* _EDX, void* pOut, int a3) {
-    // [FillFrame] 缓存 CActionMan* 单例. GetCharacterImgEntry 是 CActionMan 成员函数 (thiscall, ecx=this=CActionMan*).
-    // 第一次调用时记录 this, FillDualBladeFrameArray 后续用其调 GetCharacterImgEntry(2000) 取双刀动作 img.
-    if (a3 > 0 && !g_pActionManSingleton) {
-        g_pActionManSingleton = pThis;
-        
-    }
-    if (a3 > 0 && a3 < 20000) {
-        
+    // [DB-katara diag] log dagger/katara img lookups while the local avatar layer is being built
+    if (g_bLocalAvatarLoading && a3 > 0 && (a3 / 10000 == 133 || a3 / 10000 == 134)) {
+        LOG_INFO("DB-katara diag: avatar item-img lookup itemId=%d", a3);
     }
     if (g_bAnimeOverlayActive && a3 > 0 && (a3 / 10000) == 100 && g_nCurrentAnimeCapOverlay != 0) {
         // 诊断日志：确认 hook 命中且替换发生（区分"地址错 vs 逻辑错"）
@@ -254,78 +290,247 @@ void* __fastcall GetCharacterImgEntry_hook(void* pThis, void* _EDX, void* pOut, 
                  g_bLocalAvatarLoading ? "local" : "charselect/preview");
         a3 = g_nCurrentAnimeCapOverlay;
     }
-    return CActionMan__GetCharacterImgEntry(pThis, pOut, a3);
+    void* pEntry = CActionMan__GetCharacterImgEntry(pThis, pOut, a3);
+    if (a3 > 0) {
+        g_dbEntryItemId = a3;
+        if (pEntry)
+            g_dbEntryImgProp = *reinterpret_cast<void**>(reinterpret_cast<char*>(pEntry) + 4);
+        else
+            g_dbEntryImgProp = nullptr;
+    }
+    return pEntry;
 }
 
+// ===== [DB-katara diag] count how many animation frames each item really contributes =====
+// Path on local action switch: CAvatar::PrepareActionLayer -> ... ->
+// CActionMan::load_character_action(0x41272C) -> load_item_action(0x412929, __cdecl),
+// once per equipped slot per action. Args of load_item_action: a1 = action code,
+// a3 = item id (133xxxx dagger main-hand, 134xxxx katara off-hand), a4 = out
+// ZArray<CActionFrame> shared by all slots of that action. For every WZ frame node the
+// item owns under that action the engine calls CActionFrame::Merge(0x402442) exactly once.
+// Counting Merge calls while inside a (katara/dagger) load therefore tells us how many
+// animation frames that item contributes -> decides "katara data has no/multi frames".
+//
+// [v2] besides the counter we also record WHICH frame index each Merge wrote to, and we
+// independently enumerate every child node of <item img>.<action> (the real WZ tree, via
+// the img root cached by the actual GetCharacterImgEntry call). Comparing the two lists
+// shows whether any node in the img was skipped / misparsed by the v83 reader.
+static void(__cdecl* DB_Real_load_item_action)(int, unsigned int, int, void*, int, void*, int) =
+    reinterpret_cast<void(__cdecl*)(int, unsigned int, int, void*, int, void*, int)>(0x00412929);
+static void(__thiscall* DB_Real_ActionFrameMerge)(int*, void*, void*, void*) =
+    reinterpret_cast<void(__thiscall*)(int*, void*, void*, void*)>(0x00402442);
 
-// V83 load_item_action @0x412929: 播放动作时按 nID 从对应 img 读帧
-// (nID = nSkin+2000 身体 / nSkin+12000 头 / 装备ID)。签名同 95。
-static auto g_pLoadItemAction = reinterpret_cast<void(__cdecl*)(int, unsigned int, int, void*, int, int, int)>(0x00412929);
-void __cdecl LoadItemAction_hook(int nAction, unsigned int nSkin, int nID, void* aFrame, int nWSS, int nGhost, int bCap) {
-    // [2026-08-28] 双刀专属动作码(162-194): 角色 nSkin 可能 != 0(如 nSkin=1 -> nID=2001/12001),
-    // 但双刀动作节点搬在 00002000.img(身体)/00012000.img(头) -> 强制 nID 指过去, 否则取不到节点.
-    int nIDFix = nID;
-    // [2026-08-31] 取消双刀影子强制映射：身体(2000-2999)/头(12000-12999) 全部按原版角色 img
-    // 从Character/0000<skin>.img / 0000<skin+10000>.img 读取，不再强制 2006/12006。
-    // 之前节点源为角色基础 img (经 LoadItemAction 传入的 body id 取), 强制写死 00002006.img；
-    // 角色皮肤下的 load_item_action 也走原版皮肤加载，语义保持"原版皮肤"不变
-    // 新逻辑仅当 bDual=(nAction 162-194)||g_bShadowLoadContext 时 身体才 2006 / 头才 12006。
-    // [FillFrame] 填充 162-194 元素的帧数组 (复刻 Init 的引用帧填充逻辑)，与 img 来源无关，仅此
-    // 脸/头发为初始化常驻层 + CAvatar::Update 每帧定位(见记忆 92435996 Update 门禁 0x4522F4)，
-    // 不走 load_item_action 强制映射(2006/3006 强制已 2026-08-31 取消, 非正确做法)。
-    if (nAction >= g_dualActionBase && nAction < g_dualActionBase + 32) {
-        // 仅身体(2000-2999)需要懒填充帧数组: 基础体型 img(如 Character/00002001.img)原生缺
-        // 双刀 D 系列帧, 须从 00002000.img 取 slashStorm1/stabD1 等引用帧填影子动作表。
-        // 头部(12000+)及脸/头发由头部 img 自然加载(脸/头发本就跟头部来), 不单独处理——
-        // 之前对头部也调 SafeFillDualBladeFrameArray 反而把身体帧数据填进共享帧数组,
-        // 污染头部姿势、导致脸消失。故头部只走原生 load_item_action。
-        if (nID >= 2000 && nID <= 2999) {
-            SafeFillDualBladeFrameArray(nAction, nID);
+static volatile int g_dbDiagItemId = 0;   // item currently being frame-loaded (0 = n/a)
+static volatile int g_dbDiagAction = 0;
+static volatile int g_dbDiagMerges = 0;
+static int* g_dbDiagZBase = nullptr;  // ZArray<CActionFrame> data base (arg a4)
+static int g_dbDiagMergedIdx[128];
+static int g_dbDiagMergedN = 0;
+static volatile int g_dbNodeStep = 0;  // last completed step inside the WZ-node dump
+
+// sub_406478: engine calls it right after every enumerator Next() to turn the
+// yielded variant into a wide-string name (target string stored at pOutName,
+// readable as wchar_t*). Hooking it shows EVERY node name the engine actually
+// read inside load_item_action, including ones whose read later failed.
+static void*(__cdecl* DB_Real_EnumNameConv)(wchar_t**, VARIANT*) =
+    reinterpret_cast<void*(__cdecl*)(wchar_t**, VARIANT*)>(0x00406478);
+
+void* __cdecl DB_EnumNameConv_hook(wchar_t** pOutName, VARIANT* pVarSrc) {
+    // [2026-09-04] rname logging removed: *pOutName is NOT a plain wchar_t*
+    // (sub_406478 writes a ZXStringData-based object, not a raw BSTR), so the
+    // %ls read produced garbage -> vsnprintf_s emitted 300+ empty log lines.
+    // Node names are now dumped properly by dbactiontrace.cpp [DBDump].
+    return DB_Real_EnumNameConv(pOutName, pVarSrc);
+}
+
+static void DbDiag_LogFrameLoad(int nItem, int nAction, int nMerges, int nTotal) {
+    Ztl_bstr_t bsName;
+    reinterpret_cast<Ztl_bstr_t*(__cdecl*)(Ztl_bstr_t*, int)>(0x004A8CE6)(&bsName, nAction);
+    const wchar_t* wsz = bsName.GetBSTR();
+    LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction,
+        "DB-katara diag: item=%d action=%d(%ls) framesMerged=%d total=%d",
+        nItem, nAction, wsz ? wsz : L"?", nMerges, nTotal);
+}
+
+// SEH 外壳：DbDiag_LogFrameLoad 内含 Ztl_bstr_t（有析构对象），不能内嵌 __try（C2712）。
+// 外壳函数只收 POD int，安全包裹调用；命中异常时降级为不带对象的基础日志。
+static void DbDiag_SafeLogFrameLoad(int nItem, int nAction, int nMerges, int nTotal) {
+    __try { DbDiag_LogFrameLoad(nItem, nAction, nMerges, nTotal); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        LOG_INFO("DB-katara diag: item=%d action=%d framesMerged=%d total=%d",
+                 nItem, nAction, nMerges, nTotal);
+    }
+}
+
+static void DbDiag_LogMergeIdx(int nItem, int nAction) {
+    wchar_t buf[1400];
+    int o = 0;
+    const int n = g_dbDiagMergedN < 128 ? g_dbDiagMergedN : 128;
+    for (int i = 0; i < n; i++) {
+        int w = swprintf(buf + o, 1400 - o, L"%ls%d", i == 0 ? L"" : L",", g_dbDiagMergedIdx[i]);
+        if (w < 0) break;
+        o += w;
+        if (o > 1300) break;
+    }
+    if (g_dbDiagMergedN > n) {
+        int w = swprintf(buf + o, 1400 - o, L",...(%d)", g_dbDiagMergedN);
+        if (w > 0) o += w;
+    }
+    buf[o < 1400 ? o : 1399] = 0;
+    LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x4000,
+        "DB-katara idx: item=%d action=%d mergedIdx=[%ls]",
+        nItem, nAction, buf);
+}
+
+// Enumerate every direct child name of <item img root>.<action name> and log it.
+// Reuses the img property cached by the real GetCharacterImgEntry call that the
+// just finished load_item_action performed -> no extra image load, no ref leak.
+// No __try inside (uses COM smart ptrs): wrapped by DbDiag_SafeLogFrameNodes.
+static void DbDiag_LogFrameNodes(int nItem, int nAction) {
+    g_dbNodeStep = 0;
+    if (g_dbEntryItemId != nItem || !g_dbEntryImgProp) return;
+    g_dbNodeStep = 1;
+    Ztl_bstr_t bsName;
+    reinterpret_cast<Ztl_bstr_t*(__cdecl*)(Ztl_bstr_t*, int)>(0x004A8CE6)(&bsName, nAction);
+    const wchar_t* wszName = bsName.GetBSTR();
+    IWzProperty* root = reinterpret_cast<IWzProperty*>(const_cast<void*>(g_dbEntryImgProp));
+    Ztl_variant_t vAct = root->Getitem(bsName);
+    g_dbNodeStep = 2;
+    if (vAct.vt != VT_UNKNOWN && vAct.vt != VT_DISPATCH) {
+        LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x8000,
+            "DB-katara nodes: item=%d action=%d(%ls) vt=%d <no child tree>",
+            nItem, nAction, wszName ? wszName : L"?", (int)vAct.vt);
+        return;
+    }
+    IUnknown* pNodeRaw = (vAct.vt == VT_UNKNOWN) ? vAct.punkVal : (IUnknown*)vAct.pdispVal;
+    if (!pNodeRaw) return;
+    IWzPropertyPtr pAct;
+    HRESULT hrQI = pNodeRaw->QueryInterface(__uuidof(IWzProperty), reinterpret_cast<void**>(&pAct));
+    g_dbNodeStep = 3;
+    if (FAILED(hrQI) || !pAct) {
+        LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x8000,
+            "DB-katara nodes: item=%d action=%d(%ls) <QI fail hr=0x%08X>",
+            nItem, nAction, wszName ? wszName : L"?", (unsigned int)hrQI);
+        return;
+    }
+    unsigned int dirCount = pAct->Getcount();
+    g_dbNodeStep = 4;
+    wchar_t names[1800];
+    int o = swprintf(names, 1800, L"%u[", dirCount);
+    if (o < 0) o = 0;
+    IUnknownPtr pEnum = pAct->Get_NewEnum();
+    g_dbNodeStep = 5;
+    if (pEnum) {
+        void* e = pEnum.GetInterfacePtr();
+        typedef HRESULT(__stdcall* NextFn)(void*, ULONG, VARIANT*, ULONG*);
+        NextFn next = *reinterpret_cast<NextFn*>(*reinterpret_cast<char**>(e) + 12);
+        for (unsigned int k = 0; k < dirCount && o < 1600; k++) {
+            VARIANT var;
+            VariantInit(&var);
+            ULONG got = 0;
+            if (next(e, 1, &var, &got) != S_OK || got == 0) { VariantClear(&var); break; }
+            // each child: "<name>:ok(<vt>)" - ok means the child resolves to an object,
+            // which is exactly the check the engine performs before merging a frame.
+            bool bReadable = false;
+            int nVt = 0;
+            if (var.vt == VT_BSTR && var.bstrVal) {
+                Ztl_variant_t vChild = pAct->Getitem(Ztl_bstr_t(var.bstrVal));
+                nVt = (int)vChild.vt;
+                bReadable = (vChild.vt == VT_UNKNOWN || vChild.vt == VT_DISPATCH) &&
+                            ((vChild.vt == VT_UNKNOWN) ? (vChild.punkVal != nullptr)
+                                                       : (vChild.pdispVal != nullptr));
+                int w = swprintf(names + o, 1800 - o, L"%ls%ls:%ls%d",
+                                 o > 1 ? L"," : L"", var.bstrVal,
+                                 bReadable ? L"ok(" : L"X(", nVt);
+                if (w > 0) o += w;
+                if (o > 1600) break;
+                o += swprintf(names + o, 1800 - o, L")");
+                if (o > 1650) break;
+            } else {
+                int w = swprintf(names + o, 1800 - o, L"%ls?vt%d",
+                                 o > 1 ? L"," : L"", (int)var.vt);
+                if (w > 0) o += w;
+            }
+            VariantClear(&var);
         }
     }
-    // [节点加载日志] 对双刀动作码(162-194)打印, 低频: 普通动作不触发帧 load 路径, 防止刷屏
-    if (nID > 0 && nID < 40000 && nAction >= 162 && nAction <= 194) {
-        const char* nm = DualActionNameByCode(nAction);
-        
-    }
-    try { g_pLoadItemAction(nAction, nSkin, nIDFix, aFrame, nWSS, nGhost, bCap); }
-    catch (...) {  }
-    if (nAction >= g_dualActionBase && nAction < g_dualActionBase + 32 && nID > 0 && nID < 40000) {
-        int count = -1;
-        if (aFrame) {
-            void* pA = *(void**)aFrame;
-            if (pA) count = (int)*((size_t*)pA - 1);
-        }
-        
+    o += swprintf(names + o, 1800 - o, L"]");
+    names[o < 1800 ? o : 1799] = 0;
+    LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x8000,
+        "DB-katara nodes: item=%d action=%d(%ls) dirCount=%d list=[%ls]",
+        nItem, nAction, wszName ? wszName : L"?", (int)dirCount, names);
+}
+
+static void DbDiag_SafeLogFrameNodes(int nItem, int nAction) {
+    __try { DbDiag_LogFrameNodes(nItem, nAction); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        LOG_INFO("DB-katara nodes: item=%d action=%d <exception code=0x%08X step=%d>",
+                 nItem, nAction, (unsigned int)GetExceptionCode(), (int)g_dbNodeStep);
     }
 }
 
-// V83 CAvatar::GetOneTimeAction @0x451B6A: 一次性动作(攻击中)状态, >-1 表示正在播专属动作
-static auto g_pGetOneTimeAction = reinterpret_cast<int(__thiscall*)(void*)>(0x00451B6A);
-extern unsigned char* g_pShadowLayers;   // SkillDispatchFix.cpp  SkillDispatchFix.cpp 定义 (影子层堆基址)
-extern int g_activeShadowCode;           // SkillDispatchFix.cpp 定义 (活跃影子动作码)
-extern void ShadowCountdown2_cave();     // SkillDispatchFix.cpp (naked cave @0x45275E)
-extern void ShadowUpdateFrame_cave();    // SkillDispatchFix.cpp (naked cave @0x45278C)
-static int __fastcall GetOneTimeAction_hook(void* pThis, void* _EDX) {
-    int ret = g_pGetOneTimeAction(pThis);
-    if (ret >= 160) {
-        g_activeShadowCode = ret;
-        unsigned char* pLayer = ShadowLayerBase(ret);
-        if (!pLayer) return ret;
+void __cdecl DB_LoadItemAction_hook(int aAction, unsigned int a2, int aItemId, void* aFrames, int a5, void* a6, int a7) {
+    const bool bWatch = (aItemId > 0 && (aItemId / 10000 == 133 || aItemId / 10000 == 134));
+    if (bWatch) {
+        g_dbDiagItemId = aItemId;
+        g_dbDiagAction = aAction;
+        g_dbDiagMerges = 0;
+        g_dbDiagZBase = aFrames ? *reinterpret_cast<int**>(aFrames) : nullptr;
+        g_dbDiagMergedN = 0;
     }
-    return ret;
+    DB_Real_load_item_action(aAction, a2, aItemId, aFrames, a5, a6, a7);
+    if (bWatch) {
+        const int nItem = g_dbDiagItemId;
+        const int nAction = g_dbDiagAction;
+        const int nMerges = g_dbDiagMerges;
+        g_dbDiagItemId = 0;
+        g_dbDiagZBase = nullptr;
+        int nTotal = 0;
+        __try {
+            void* pData = aFrames ? *reinterpret_cast<void**>(aFrames) : nullptr;
+            if (pData) nTotal = *reinterpret_cast<int*>(reinterpret_cast<char*>(pData) - 16);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            nTotal = 0;
+        }
+        DbDiag_SafeLogFrameLoad(nItem, nAction, nMerges, nTotal);
+        DbDiag_LogMergeIdx(nItem, nAction);
+        // [2026-09-04] DbDiag_SafeLogFrameNodes REMOVED: it calls Getitem on the
+        // cached img property after the load has finished -- the property can be
+        // stale/freed, so it fired hundreds of handled AVs per session and the
+        // corrupted COM state eventually turned fatal (heap + CreateAfterimageLayer
+        // throw). Node dumps are covered by dbactiontrace.cpp [DBDump].
+    }
 }
+
+void __fastcall DB_ActionFrameMerge_hook(int* pFrame, void* /*edx*/, void* a2, void* a3, void* a4) {
+    if (g_dbDiagItemId != 0) {
+        ++g_dbDiagMerges;
+        const int* base = g_dbDiagZBase;
+        if (base && pFrame && g_dbDiagMergedN < 128) {
+            const int off = (int)((const char*)pFrame - (const char*)base);
+            if (off >= 0 && off % 100 == 0)
+                g_dbDiagMergedIdx[g_dbDiagMergedN++] = off / 100;
+        }
+    }
+    DB_Real_ActionFrameMerge(pFrame, a2, a3, a4);
+}
+
+
 
 
 
 
 void AttachItemEffectMod() {
+    ATTACH_HOOK(CUser_LoadLayer_orig, CUser_LoadLayer_hook);   // 禁原生跟随头顶任务灯泡 + 记录任务态
+    ATTACH_HOOK(CUser_GetQuest_orig, CUser_GetQuest_hook);     // 重算前清任务态
     ATTACH_HOOK(CItemInfo__IterateItemInfo, CItemInfo__IterateItemInfo_hook);
     // 动漫皮肤：单一手术点——加载期替换帽槽 img，不再写回 AvatarLook 帽槽
     ATTACH_HOOK(CAvatar__PrepareActionLayer, CAvatar__PrepareActionLayer_hook);
     ATTACH_HOOK(CActionMan__GetCharacterImgEntry, GetCharacterImgEntry_hook);
-    ATTACH_HOOK(g_pLoadItemAction, LoadItemAction_hook);
-    ATTACH_HOOK(g_pGetOneTimeAction, GetOneTimeAction_hook);
+    // [DB-katara diag] per-item action frame counting (dual-blade off-hand anim diagnostic)
+    ATTACH_HOOK(DB_Real_load_item_action, DB_LoadItemAction_hook);
+    ATTACH_HOOK(DB_Real_ActionFrameMerge, DB_ActionFrameMerge_hook);
+    ATTACH_HOOK(DB_Real_EnumNameConv, DB_EnumNameConv_hook);
 }
 
 // ===== 0x174 BEAUTY_RESULT 收包（PacketDispatcher 路由）=====

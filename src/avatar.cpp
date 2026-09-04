@@ -7,6 +7,10 @@
 #include "ztl/ztl.h"
 #include <windows.h>
 
+// Driven from dualblade.cpp: recomputes (in a safe C++ context) whether the local player is a dual
+// blade holding a katara, and writes the result into g_nDBTwoHit which the attack cave reads.
+extern void DB_RefreshDualAttackState();
+
 // Change tamingMob ID from 1983XXX -> 1939XXX
 #define TAMINGMOB_ID_PREFIX 1939
 
@@ -88,6 +92,8 @@ void CUser::Update_hook() {
     if (p.x || p.y) {
         GetAvatar()->m_pBodyOrigin->RelMove(p.x, p.y);
     }
+    // [dual-blade two-hit] refresh the per-frame dual-blade flag the attack cave reads (safe context)
+    DB_RefreshDualAttackState();
 }
 
 void CUser::SetActivePortableChair_hook(int nItemID) {

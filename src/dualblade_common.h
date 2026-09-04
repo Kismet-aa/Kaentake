@@ -25,3 +25,4 @@ bool DualBlade_IsDualBladeSkill(int skillId);
 bool DualBlade_HasKatara(void);
 // [2026-09-01] 读盾牌槽(10)的 itemid（双刀的副手 katara 装在这里）。
 int DualBlade_GetShieldItemId(void);
+

@@ -2,22 +2,29 @@
 #include "ztl/ztl.h"
 #include <windows.h>
 
-// Ã¿ÈÕÇ©µ½×´Ì¬À¸°´Å¥ ¡ª Ö±½ÓGr2DÍ¼²ã£¨·ÇCWnd£©£¬z=-500£¬µÍÓÚÁÄÌì´°
+// æ¯æ—¥ç­¾åˆ°çŠ¶æ€æ æŒ‰é’® â€” ç›´æ¥Gr2Då›¾å±‚ï¼ˆéCWndï¼‰ï¼Œz=-500ï¼Œä½äºèŠå¤©çª—
 //
-// ÌùÍ¼Â·¾¶£¨Ğè·ÅÈë UI.wz£©£º
-//   UI/UIWindow.img/DailyCheckin/btCheckin/normal/0    Ä¬ÈÏ×´Ì¬
-//   UI/UIWindow.img/DailyCheckin/btCheckin/mouseOver/0  Êó±êĞüÍ£
-//   UI/UIWindow.img/DailyCheckin/btCheckin/claimed/0    ÒÑÇ©µ½×´Ì¬
+// è´´å›¾è·¯å¾„ï¼ˆéœ€æ”¾å…¥ UI.wzï¼‰ï¼š
+//   UI/UIWindow.img/DailyCheckin/btCheckin/normal/0    é»˜è®¤çŠ¶æ€
+//   UI/UIWindow.img/DailyCheckin/btCheckin/mouseOver/0  é¼ æ ‡æ‚¬åœ
+//   UI/UIWindow.img/DailyCheckin/btCheckin/claimed/0    å·²ç­¾åˆ°çŠ¶æ€
 //
-// ÌùÍ¼´óĞ¡½¨Òé£º36¡Á36£¬Óë°´Å¥ÇøÓòÆ¥Åä¡£
+// è´´å›¾å¤§å°å»ºè®®ï¼š36Ã—36ï¼Œä¸æŒ‰é’®åŒºåŸŸåŒ¹é…ã€‚
 
 bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
                                       LRESULT* plResult);
-void CheckinButton_SetVisible(bool v);  // ·şÎñ¶ËÏÂ¼Ü/Î´¿ª·ÅÊ±Òş²Ø×ó²à°´Å¥
+void CheckinButton_SetVisible(bool v);  // æœåŠ¡ç«¯ä¸‹æ¶/æœªå¼€æ”¾æ—¶éšè—å·¦ä¾§æŒ‰é’®
 void AttachCheckinBtnMod();
 
-// ÉÌ³Ç×ó²à°´Å¥£¨ÊµÏÖºÏ²¢ÔÚ hudbuttons.cpp£¬Ô­ cashshopbtn.cpp£©
-// µã»÷´ò¿ªÉÌ³Ç´°¿Ú£»ĞüÍ£Õ¹¿ªÓÒ²à¸¡´°£¨µ±Ç°ÉËº¦Æ¤·ôÍ¼±ê£©£»µã»÷¸¡´°ÌøÉËº¦Æ¤·ô×ÓÒ³¡£
+// å•†åŸå·¦ä¾§æŒ‰é’®ï¼ˆå®ç°åˆå¹¶åœ¨ hudbuttons.cppï¼ŒåŸ cashshopbtn.cppï¼‰
+// ç‚¹å‡»æ‰“å¼€å•†åŸçª—å£ï¼›æ‚¬åœå±•å¼€å³ä¾§æµ®çª—ï¼ˆå½“å‰ä¼¤å®³çš®è‚¤å›¾æ ‡ï¼‰ï¼›ç‚¹å‡»æµ®çª—è·³ä¼¤å®³çš®è‚¤å­é¡µã€‚
 bool CashShopButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* plResult);
 void CashShopButton_Update();
 void AttachCashShopBtnMod();
+
+// ä»»åŠ¡ç¯æ³¡å·¦ä¾§æŒ‰é’®ï¼ˆæ›¿ä»£åŸç”Ÿ"è·Ÿéšç©å®¶å¤´é¡¶çš„ QuestAlert å›¾å±‚"ï¼‰ã€‚
+// ç‚¹å‡» â†’ CUserLocal::ShowAutoStartQuestListï¼ˆå¼¹å¯è‡ªåŠ¨æ¥å–/å¯äº¤ä»»åŠ¡åˆ—è¡¨ï¼‰ã€‚
+// å›ºå®šåœ¨å±å¹•å·¦ä¾§æŒ‰é’®å®¹å™¨å†…ï¼ˆå®¹å™¨ç¬¬ä¸‰ä½ï¼‰ï¼Œä¸è·Ÿéšç©å®¶ç§»åŠ¨ã€‚
+bool QuestAlertButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* plResult);
+void QuestAlertButton_Update();
+void QuestAlertButton_SetVisible(bool v);  // æœåŠ¡ç«¯ä¸‹æ¶/æ— ä»»åŠ¡æ—¶éšè—

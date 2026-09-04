@@ -68,8 +68,8 @@ void AttachDamageSkinMod();          // damage skin (render + picker + net)
 void DamageSkin_HandleInbound(CInPacket* p);  // inbound 0x170..0x173 dispatcher
 void AttachSixRingsMod();          // 六戒(戒5/戒6)
 void AttachSkillDispatchFix();     // 新技能施放路由公共补丁（双刀/五转等新 ID 段技能绕过硬编码分类）
+void AttachLoadItemActionTrace();  // [debug] load_item_action@0x412929 调用追踪(动作码+imgID)
 void AttachDualBladeMod();         // 暗影双刀 创建入口解锁
-void AttachDualBladeActionMod();  // 暗影双刀 专属动作表(新动作码162-194)
 void AttachUIUserInfoDetail();      // 其他玩家装备属性面板
 void SetItem_HandleInbound(CInPacket* p);    // 套装加成 inbound(0x175/0x176/0x179)
 void UserInfoEx_HandleInbound(CInPacket* p); // 其他玩家装备真实属性 inbound
@@ -117,6 +117,7 @@ inline void AttachClientHooks() {
     AttachSixRingsMod();
     AttachDualBladeMod();   // 暗影双刀 创建入口解锁（动作表注入延迟到 CWvsApp::SetUp 之后，见 bypass.cpp）
     AttachSkillDispatchFix();   // 新技能施放路由公共补丁（在职业模块注册之后安装，日志可见注册数量）
+    AttachLoadItemActionTrace();   // [debug] 动作加载追踪
     AttachUIUserInfoDetail();
     AttachMobHpTagMod();//Boss 血条数值显示
     //伤害皮肤

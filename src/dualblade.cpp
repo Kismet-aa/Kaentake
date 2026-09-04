@@ -18,6 +18,16 @@
 
 #include <intrin.h>   // _rotr / _ReturnAddress (ZSF DIAG)
 
+// ---- [DualBlade two-hit] definitions --------------------------------------
+// avatar.cpp CUser::Update_hook calls DB_RefreshDualAttackState() each frame; it
+// recomputes "local player is dual blade && holding katara" into g_nDBTwoHit.
+volatile int g_nDBTwoHit = 0;
+
+void DB_RefreshDualAttackState() {
+    g_nDBTwoHit = (DualBlade_IsDualBladeJob(DualBlade_GetCurrentJob()) && DualBlade_HasKatara()) ? 1 : 0;
+}
+
+
 
 
 // Set when the user picks the dual-blade entry; cleared at create-packet send time.

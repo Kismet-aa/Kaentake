@@ -480,5 +480,10 @@ void AttachSystemHooks() {
     ATTACH_HOOK(CreateWindowExA_orig, CreateWindowExA_hook);
     ATTACH_HOOK(RegCreateKeyExA_orig, RegCreateKeyExA_hook);
     ATTACH_HOOK(WSPStartup_orig, WSPStartup_hook);
+
+    // 天气/昼夜 + 风 + 灯 系统（定义于 PacketDispatcher.cpp）
+    extern void AttachWeatherSystemsMod();
+    AttachWeatherSystemsMod();
+
     LOG_INFO("AttachSystemHooks - Completed");
 }

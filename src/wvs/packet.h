@@ -16,8 +16,13 @@ public:
     size_t GetOffset() const { return m_uOffset; }
     void SetOffset(size_t offset) { m_uOffset = offset; }
 
+    // Bounded decode: returns a zero-initialised T (instead of reading past the
+    // buffer) on a short packet. The weather handler (LP_0x373D) relies on this to
+    // treat trailing fields as optional ¡ª see weather.cpp Weather_HandleWorldState.
     template<typename T>
     T Decode() {
+        static_assert(sizeof(T) <= 8, "Decode<T> only supports up to 8 bytes");
+        if (!CanRead(sizeof(T))) return T{};
         T value;
         memcpy(&value, &m_aRecvBuff[m_uOffset], sizeof(T));
         m_uOffset += sizeof(T);
@@ -25,7 +30,16 @@ public:
     }
 
     bool CanRead(size_t bytes) const {
-        return m_uOffset + bytes <= m_uDataLen;
+        return m_uOffset + bytes <= static_cast<size_t>(m_uDataLen);
+    }
+
+    // Bounded 2-byte peek at the current offset without advancing. Returns 0 on a
+    // short read so a dispatcher can fall through to the stock handler.
+    uint16_t Peek2() const {
+        if (m_aRecvBuff.GetCount() == 0 || m_uOffset + 2 > static_cast<size_t>(m_uDataLen)) {
+            return 0;
+        }
+        return *reinterpret_cast<const uint16_t*>(&m_aRecvBuff[m_uOffset]);
     }
 
     unsigned short GetDataLen() const {
