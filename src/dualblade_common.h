@@ -26,3 +26,27 @@ bool DualBlade_HasKatara(void);
 // [2026-09-01] 读盾牌槽(10)的 itemid（双刀的副手 katara 装在这里）。
 int DualBlade_GetShieldItemId(void);
 
+// ★ 武器攻击动作类型：双刀（装备 katara）在 v83 引擎里使用的类型码。
+//   对应 actiontable_expand.cpp 的 kExtraWeaponAttacks 里 type=10 那一行
+//   （普攻动作集 = D 系列动作）。引擎原本把类型卡在 1..9，
+//   已由"武器攻击动作表扩容"抬到 kWeaponAttackTypeMax。
+constexpr int kDualBladeAttackType = 10;
+
+// 每帧把【本机】CUserLocal+0x4F8（攻击动作类型）置成 kDualBladeAttackType。
+// v83 的类型只由主手武器推出，没有"副手覆盖"这条路径（95 才有：katara 的 nAttack），
+// 这里补上 —— 于是普攻会走 type 10 那一行（我们扩表时填的 D 系列）。
+// 调用点：CUser::Update_hook（与 DB_RefreshDualAttackState 同一处）。
+void DB_ApplyWeaponAttackType(void* pUser);
+
+// ★ [2026-09-21] 镜像分身的**每帧刷新**入口。调用点：CUser::Update_hook（每帧）。
+//
+//   v95 的 CUser::Update (0x8FF16D) 就是在每帧循环里做这件事:
+//       for i in 0..4: pSrc = GetMirrorSrcLayer(i)
+//                      mirror->RemoveCanvas({VT_I4,-2})
+//                      c = pSrc->Getcanvas({VT_I4,0})
+//                      mirror->InsertCanvas(c, Missing×5)
+//   没有这一步, 镜像层里就只有建层那一刻的内容 => "不跟本体同步、攻击没动作"。
+//
+//   非本地玩家 / 非双刀 / 没挂影子技能时内部直接返回。可每帧无条件调用。
+void DB_UpdateMirrorLayers(void* pUser);
+

@@ -55,6 +55,27 @@ static void VeHAppend(char* buf, size_t cap, const char* fmt, ...) {
     va_end(args);
 }
 
+// [2026-09-06] VEH 内安全的"可读"判定: 只查页表, 绝不真的去读目标地址。
+// 旧实现用 IsBadReadPtr —— 它的实现方式是"故意触发一次 AV 再用自己的 SEH 接住",
+// 在 VEH 回调里调用会二次进入本 handler(VEH 对嵌套异常同样触发), 于是 crash_veh.txt
+// 里凭空多出 KERNEL32!strlen 的假 AV(如 target=0x22551000), 嵌套展开还把 CONTEXT
+// 污染到 eip 落在数据页(整页 00), 掩盖了真正的第一现场。微软已将 IsBadReadPtr 标为
+// deprecated。改为纯 VirtualQuery: 无副作用、不触发异常、不重入。
+// 保守策略: 要求 [p, p+n) 完整落在同一个已提交 region 内, 跨 region 一律判不可读。
+static bool VeHReadable(const void* p, size_t n) {
+    if (!p || n == 0) return false;
+    MEMORY_BASIC_INFORMATION mbi = {};
+    if (!VirtualQuery(p, &mbi, sizeof(mbi))) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+    uintptr_t a    = reinterpret_cast<uintptr_t>(p);
+    uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+    uintptr_t end  = base + static_cast<uintptr_t>(mbi.RegionSize);
+    if (a < base) return false;
+    if (a + n > end || a + n < a) return false;   // 跨 region / 溢出
+    return true;
+}
+
 // 地址 -> 所属模块名 + 模块基址 (VirtualQuery + GetModuleFileNameA, VEH 内安全)
 static unsigned long VeHModuleOf(unsigned long addr, char* name, size_t nameCap) {
     strncpy_s(name, nameCap, "?", _TRUNCATE);
@@ -74,7 +95,7 @@ static unsigned long VeHModuleOf(unsigned long addr, char* name, size_t nameCap)
 static void VeHAppendStack(char* buf, size_t cap, unsigned long ebp) {
     VeHAppend(buf, cap, "  callstack:\r\n");
     for (int i = 0; i < 24; i++) {
-        if (!ebp || IsBadReadPtr(reinterpret_cast<const void*>(ebp), 8)) break;
+        if (!ebp || !VeHReadable(reinterpret_cast<const void*>(ebp), 8)) break;
         unsigned long ret  = *reinterpret_cast<unsigned long*>(ebp + 4);
         unsigned long next = *reinterpret_cast<unsigned long*>(ebp);
         if (!ret) break;
@@ -89,17 +110,17 @@ static void VeHAppendStack(char* buf, size_t cap, unsigned long ebp) {
 
 // 从 ThrowInfo 解析抛出类型名 (如 ".?AV_com_error@@" -> "_com_error")
 static void VeHAppendThrowType(char* buf, size_t cap, unsigned long pThrowInfo) {
-    if (!pThrowInfo || IsBadReadPtr(reinterpret_cast<const void*>(pThrowInfo), sizeof(VeHThrowInfo))) return;
+    if (!pThrowInfo || !VeHReadable(reinterpret_cast<const void*>(pThrowInfo), sizeof(VeHThrowInfo))) return;
     VeHThrowInfo ti = *reinterpret_cast<VeHThrowInfo*>(pThrowInfo);
     unsigned long arr = ti.pCatchableTypeArray;
-    if (!arr || IsBadReadPtr(reinterpret_cast<const void*>(arr), 8)) return;
+    if (!arr || !VeHReadable(reinterpret_cast<const void*>(arr), 8)) return;
     int nTypes = *reinterpret_cast<int*>(arr);
     if (nTypes <= 0) return;
     int off = *reinterpret_cast<int*>(arr + 4);
     unsigned long ct = arr + static_cast<unsigned long>(off);
-    if (IsBadReadPtr(reinterpret_cast<const void*>(ct), 16)) return;
+    if (!VeHReadable(reinterpret_cast<const void*>(ct), 16)) return;
     unsigned long pType = *reinterpret_cast<unsigned long*>(ct + 4);   // CatchableType.pType
-    if (!pType || IsBadReadPtr(reinterpret_cast<const void*>(pType), 16)) return;
+    if (!pType || !VeHReadable(reinterpret_cast<const void*>(pType), 16)) return;
     const char* raw = reinterpret_cast<const char*>(pType + 8);        // TypeDescriptor.name
     char shown[160] = {0};
     if (raw[0] == '.' && raw[1] == '?') {
@@ -114,7 +135,7 @@ static void VeHAppendThrowType(char* buf, size_t cap, unsigned long pThrowInfo) 
     VeHAppend(buf, cap, "  throwType='%s' raw='%s' throwInfo=0x%08X\r\n", shown, raw, pThrowInfo);
 }
 
-static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
+static LONG CrashVectoredHandlerImpl(PEXCEPTION_POINTERS ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
 
     // 只记录崩溃类异常
@@ -194,7 +215,7 @@ static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
     uintptr_t eip = ctx ? ctx->Eip : 0;
     uintptr_t esp = ctx ? ctx->Esp : 0;
     unsigned char codeBytes[16] = {0};
-    if (eip && !IsBadReadPtr((const void*)eip, 16)) {
+    if (eip && VeHReadable((const void*)eip, 16)) {
         memcpy(codeBytes, (const void*)eip, 16);
     }
     unsigned long seh[4] = {0};
@@ -202,13 +223,13 @@ static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
         NT_TIB* tib = (NT_TIB*)__readfsdword(0x18);
         EXCEPTION_REGISTRATION_RECORD* rec = tib ? tib->ExceptionList : nullptr;
         for (int i = 0; i < 4 && rec; i++) {
-            if (IsBadReadPtr(rec, sizeof(*rec))) break;
+            if (!VeHReadable(rec, sizeof(*rec))) break;
             seh[i] = (unsigned long)rec->Handler;
             rec = rec->Next;
         }
     }
     unsigned long stack[16] = {0};
-    if (esp && !IsBadReadPtr((const void*)esp, 64)) {
+    if (esp && VeHReadable((const void*)esp, 64)) {
         memcpy(stack, (const void*)esp, 64);
     }
     // [2026-08-30] MSVC_CPP_EXCEPTION: ExceptionInformation[1] = 抛出对象指针
@@ -216,7 +237,7 @@ static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
     unsigned long excObj = 0, excVtbl = 0;
     if (code == 0xE06D7363 && ep->ExceptionRecord->NumberParameters >= 2) {
         excObj = (unsigned long)ep->ExceptionRecord->ExceptionInformation[1];
-        if (excObj && !IsBadReadPtr((const void*)excObj, 4)) {
+        if (excObj && VeHReadable((const void*)excObj, 4)) {
             excVtbl = *(unsigned long*)excObj;
         }
     }
@@ -285,6 +306,23 @@ static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
     }
 
     return EXCEPTION_CONTINUE_SEARCH; // 让游戏自己的异常处理器接管（弹框或退出）
+}
+
+// [2026-09-06] 重入锁: VEH 回调里若再次触发异常(任何原因), 直接放行, 绝不在异常
+// 上下文里二次展开我们的诊断逻辑 —— 这条是"crash_veh 里一堆假记录"的总闸。
+static volatile LONG g_vehBusy = 0;
+
+static LONG CALLBACK CrashVectoredHandler(PEXCEPTION_POINTERS ep) {
+    if (InterlockedCompareExchange(&g_vehBusy, 1, 0) != 0)
+        return EXCEPTION_CONTINUE_SEARCH;
+    LONG r = EXCEPTION_CONTINUE_SEARCH;
+    __try {
+        r = CrashVectoredHandlerImpl(ep);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        r = EXCEPTION_CONTINUE_SEARCH;
+    }
+    InterlockedExchange(&g_vehBusy, 0);
+    return r;
 }
 
 

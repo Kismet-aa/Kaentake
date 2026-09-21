@@ -27,6 +27,7 @@ extern bool DamageRank_HandleMouseMessage(
         LRESULT* plResult);
 
 extern void CheckinButton_Update();
+extern void ChatEmoticon_Update();
 
 namespace {
 
@@ -165,7 +166,9 @@ void CWvsApp::SetUp_hook() {
     // 原动作表 bsName(+0) 是启动期动态初始化器填充的, 首次 Init 后已就绪,
     // 因此影子表注入必须等首次 Init 完成(见本函数尾部 post-Init 重建)。
     auto pActionMan = reinterpret_cast<void*(__cdecl*)()>(0x009F9DA6)();
+    ActionTableExpand_Prepare();   // 动作表扩容：把原生表搬进新表并扩容（必须在 Init 之前）
     reinterpret_cast<void(__thiscall*)(void*)>(0x00406ABD)(pActionMan);
+    ActionTableExpand_AfterInit();  // 打印新表项，确认 Init 已按名字建好帧数据
     // TSingleton<CAnimationDisplayer>::CreateInstance();
     reinterpret_cast<void*(__cdecl*)()>(0x009F9DFC)();
     // TSingleton<CMapleTVMan>::CreateInstance()->Init()
@@ -233,6 +236,7 @@ void CWvsApp::CallUpdate_hook(int tCurTime) {
     CashShopButton_Update();
     QuestAlertButton_Update();
     CashShopWnd_Tick();
+    ChatEmoticon_Update();   // 聊天表情包：按钮对齐 / 悬停播放 / 头顶动画回收
 }
 
 void CWvsApp::Run_hook(int* pbTerminate) {

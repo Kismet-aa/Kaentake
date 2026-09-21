@@ -10,6 +10,11 @@
 // Driven from dualblade.cpp: recomputes (in a safe C++ context) whether the local player is a dual
 // blade holding a katara, and writes the result into g_nDBTwoHit which the attack cave reads.
 extern void DB_RefreshDualAttackState();
+// ★ 武器攻击动作类型：双刀+katara 时把 CUserLocal+0x4F8 置 10，
+//   让引擎查到我们扩容出来的 type 10 行（普攻 = D 系列动作集）。
+extern void DB_ApplyWeaponAttackType(void* pUser);
+// ★ 镜像分身的每帧刷新（dualblade.cpp）。v95 在 CUser::Update 里做同一件事。
+extern void DB_UpdateMirrorLayers(void* pUser);
 
 // Change tamingMob ID from 1983XXX -> 1939XXX
 #define TAMINGMOB_ID_PREFIX 1939
@@ -94,6 +99,16 @@ void CUser::Update_hook() {
     }
     // [dual-blade two-hit] refresh the per-frame dual-blade flag the attack cave reads (safe context)
     DB_RefreshDualAttackState();
+
+    // [dual-blade mirror] ★ 镜像分身的每帧刷新。
+    //   对应 v95 `CUser::Update` (0x8FF16D) 里那一段:
+    //       GetMirrorSrcLayer(i) -> RemoveCanvas({VT_I4,-2}) -> Getcanvas({VT_I4,0}) -> InsertCanvas
+    //   这是"镜像跟着本体动、攻击有动作"的唯一来源。只在这里(真正每帧)调才有效果 ——
+    //   放在 PrepareShadowPartnerActionLayer 的 guard 里只在**动作变化**时触发。
+    DB_UpdateMirrorLayers(this);
+    // ★ 武器攻击动作类型：双刀+katara → CUserLocal+0x4F8 = 10
+    //   （引擎据此查"武器攻击动作表"，走我们扩容并填好的 type 10 行 = D 系列普攻动作）
+    DB_ApplyWeaponAttackType(this);
 }
 
 void CUser::SetActivePortableChair_hook(int nItemID) {

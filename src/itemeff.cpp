@@ -63,44 +63,141 @@ volatile bool g_qaAppear = false;
 // 的调用，按真实 UOL（appear/default，末位是字母而非数字）取信号并直接返回，改由
 // hudbuttons.cpp 的屏幕左侧固定任务按钮替代（点击 → CUserLocal::ShowAutoStartQuestList）。
 //
-// 原生状态机恢复：原生在 LoadLayer 成功(v40==0)后会写 this[3167]（appear→1 / default→0）作为
-// "本图是否已 appear 过"标志；我们返回 0 会让原生跳过该置位，故此处手动按 UOL 写回，
-// 否则每帧 GetQuest 都会误判为 appear（反复弹音效+横幅）。偏移 3167 为字节标志。
+// 原生状态机恢复（两点缺一不可，否则"任务到达"聊天栏提示会每帧重复刷屏）：
+//   1) 原生 CUser::GetQuest(0x95CED9) 只在 LoadLayer 成功(返回非 0)时才写"本图已 appear"标志
+//      this[3167]——注意 3167 是 dword 下标，实际字节偏移为 0x317C（appear→1 / default→0；
+//      disasm 实证: mov dword ptr [eax+317Ch], 1）。我们 return 0 会让原生跳过该置位，故按 UOL 手动写回。
+//      （旧代码把 dword 下标 3167 当字节偏移用，实际写到 CUser+0xC5F 的无关内存，本次修正。）
+//   2) 原生同一成功分支还会清 CWvsContext+0x379C / +0x37BC 两个"任务通知待提示"标志。
+//      这两个标志正是 GetQuest 发聊天提示的判据（A 路径条件 = pCtx[0x30B0]==0 且两者之一非零，
+//      命中即 CHATLOG_ADD + play_game_sound）；我们 return 0 让原生提前 return，标志永不清零
+//      → 每帧 UpdateAutoQuestAlertIcon→GetQuest 都重发提示（聊天栏刷屏）。此处复刻原生清理。
 using t_CUser_LoadLayer = int(__thiscall*)(CUser*, Ztl_bstr_t, int, USERLAYER&, int*);
 static t_CUser_LoadLayer CUser_LoadLayer_orig = reinterpret_cast<t_CUser_LoadLayer>(0x00941417);
+
+// CWvsContext 单例指针变量（与 addr_common.h 的 kAddr_CWvsContext_Instance 同值）。
+static const unsigned int kAddr_CWvsContext    = 0x00BE7918;
+// CWvsContext 内两个"任务通知待提示"标志（GetQuest A 路径判据 / LABEL_21 清零点，disasm 实证）。
+static const int kOffCtx_QuestNotifyA          = 0x379C;
+static const int kOffCtx_QuestNotifyB          = 0x37BC;
+// CUser 内"本图已 appear"标志（dword）。
+static const int kOffUser_QuestAppeared        = 0x317C;
 
 int __fastcall CUser_LoadLayer_hook(CUser* pThis, void* /*edx*/, Ztl_bstr_t bsUOL, int bLeft, USERLAYER& l, int* pnRepeatStartIndex) {
     const wchar_t* bstr = bsUOL.GetBSTR();
     if (bstr && wcsstr(bstr, L"QuestAlert") != nullptr) {
-        g_qaAnyQuest = true;
+        g_qaAnyQuest = true;   // 兜底信号（UAAI hook 缺失时用）；正常由 UAAI hook 按三表覆盖
         if (wcsstr(bstr, L"appear") != nullptr) {
             g_qaAppear = true;   // 触发左侧按钮"弹出"脉冲一次
-            *reinterpret_cast<char*>((char*)pThis + 3167) = 1;   // 恢复原生状态机（新出现标志置位）
+            // 诊断：统计 appear 触发节奏（原生只在"新任务到达"时走这里；限流 1 秒 1 条）
+            {
+                static int   s_appearCount = 0;
+                static DWORD s_appearLogTick = 0;
+                ++s_appearCount;
+                const DWORD dwNow = GetTickCount();
+                if (s_appearCount <= 3 || dwNow - s_appearLogTick > 1000) {
+                    s_appearLogTick = dwNow;
+                    LOG_INFO("[QA] appear #%d tick=%u", s_appearCount, dwNow);
+                }
+            }
+            *reinterpret_cast<int*>((char*)pThis + kOffUser_QuestAppeared) = 1;   // 复刻原生：本图已 appear
+            // 复刻原生成功分支的收尾：清掉"待提示"标志，否则聊天栏提示 + 音效每帧重复。
+            int* pCtx = *reinterpret_cast<int**>(kAddr_CWvsContext);
+            if (pCtx) {
+                int* pNotifyA = reinterpret_cast<int*>((char*)pCtx + kOffCtx_QuestNotifyA);
+                int* pNotifyB = reinterpret_cast<int*>((char*)pCtx + kOffCtx_QuestNotifyB);
+                if (*pNotifyA != 0 || *pNotifyB != 0) { *pNotifyA = 0; *pNotifyB = 0; }
+            }
         } else if (wcsstr(bstr, L"default") != nullptr) {
-            *reinterpret_cast<char*>((char*)pThis + 3167) = 0;   // 恢复原生状态机（常驻时清标志）
+            *reinterpret_cast<int*>((char*)pThis + kOffUser_QuestAppeared) = 0;   // 常驻时清"已 appear"标志
         }
         return 0;   // 不挂 CAvatar 头顶图层，禁掉跟随灯泡
     }
     return CUser_LoadLayer_orig(pThis, bsUOL, bLeft, l, pnRepeatStartIndex);
 }
 
-// CUser::GetQuest（0x95CED9, void __thiscall(CUser*)）每次任务状态变化时重算头顶灯泡。
-// 重算前清标志，trampoline 内对当前任务调 LoadLayer(QuestAlert) 时由上面 hook 重新置位，
-// 使 g_qaAnyQuest/g_qaAppear 始终反映"最近一次 GetQuest"的结论（无需每帧、无需读 ZArray）。
-// 可交信号(g_qaReady) 原生 UOL 不含（appear/default 同图），只能从任务计数取：
-//   this[14236] = 可交(preComplete) 计数(dword)，this[14268] = 可接(autoStart) 计数(dword)。
+// 任务三表状态（CWvsContext 成员；AddQuestList 的三个分组，语义由其后缀字符串实证）：
+//   0x3760 = 可自动接取任务（AddQuestList a4=0）
+//   0x3790 = 进行中任务（a4=1，标题后缀 "In Progress"）
+//   0x37B0 = 可交任务（a4=2，标题后缀 "Pre-Completion Enabled"）★ 棕书图标信号
+static const int kOffCtx_QuestListAutoStart   = 0x3760;
+static const int kOffCtx_QuestListInProgress  = 0x3790;
+static const int kOffCtx_QuestListPreComplete = 0x37B0;
+
+// 任务表快照（提示闸门比较用；必须每帧刷新，见 UpdateAutoQuestAlertIcon_hook）
+static int s_prevQuestListAutoStart   = -1;
+static int s_prevQuestListPreComplete = -1;
+
+// CWvsContext::UpdateAutoQuestAlertIcon(0xA08D30) 每帧由 CUserLocal::Update 调用，原生据
+// "三表是否非空"决定头顶灯泡。这里 hook 它，直接读三表把状态同步给左侧固定按钮：
+//   g_qaAnyQuest = 任一表非空；g_qaReady = 可交表(0x37B0)非空。
+// 取代旧实现（从 GetQuest/LoadLayer 间接推导，并误读 CUser+14236）：更准确，
+// 且任务全部清空时也能立刻让按钮消失（旧实现只在 GetQuest 被调用时才更新）。
+// 定位用特征码（全二进制唯一命中 0xA08D30）；失败则跳过，按钮状态退回 LoadLayer 兜底信号。
+using t_UpdateAutoQuestAlertIcon = void(__thiscall*)(void*);
+static t_UpdateAutoQuestAlertIcon UpdateAutoQuestAlertIcon_orig = nullptr;
+
+void __fastcall UpdateAutoQuestAlertIcon_hook(void* pThis, void* /*edx*/) {
+    if (UpdateAutoQuestAlertIcon_orig) UpdateAutoQuestAlertIcon_orig(pThis);
+    if (!pThis) return;
+    const char* ctx = reinterpret_cast<const char*>(pThis);
+    const int nPre  = *reinterpret_cast<const int*>(ctx + kOffCtx_QuestListPreComplete);
+    const int nAuto = *reinterpret_cast<const int*>(ctx + kOffCtx_QuestListAutoStart);
+    const bool bReady = (nPre != 0);
+    const bool bAny   = bReady
+                     || (*reinterpret_cast<const int*>(ctx + kOffCtx_QuestListInProgress) != 0)
+                     || (nAuto != 0);
+    g_qaReady    = bReady;
+    g_qaAnyQuest = bAny;
+    // 任务表快照：每帧在本 hook（orig 之后）刷新。GetQuest hook 读它做"本帧 vs 上一帧"比较，
+    // 因此必须在 GetQuest 之后写，否则闸门永远判不出增长。
+    s_prevQuestListAutoStart   = nAuto;
+    s_prevQuestListPreComplete = nPre;
+}
+
+// ============================================================
+// 任务到达提示闸门（根治聊天栏刷屏）
+// ------------------------------------------------------------
+// 原生 A 路径只看 "待提示标志" 非零就发提示(SP_4065)+音效，其"只提示一次"依赖
+// LoadLayer 成功挂图层的分支（被本插件拦截后不成立）；而这两个标志还会被
+// CUserLocal::Update 每 10 秒一次的 sub_A08C3C -> sub_A08C7E 反复置位。
+// 因此这里不再被动依赖清标志，而是主动判定"是否真的有新任务到达"：
+//   可接表(CWvsContext+0x3760) 或 可交表(CWvsContext+0x37B0) 数值变大 → 放行一次提示；
+//   其余时刻清掉待提示标志(0x379C/0x37BC)，使原生 A 路径不进入。
+// ============================================================
 using t_CUser_GetQuest = void(__thiscall*)(CUser*);
 static t_CUser_GetQuest CUser_GetQuest_orig = reinterpret_cast<t_CUser_GetQuest>(0x0095CED9);
 
 void __fastcall CUser_GetQuest_hook(CUser* pThis, void* /*edx*/) {
-    g_qaAnyQuest = false;
-    g_qaReady    = false;
+    int* pCtx = *reinterpret_cast<int**>(kAddr_CWvsContext);
+    if (pCtx) {
+        char* ctx = reinterpret_cast<char*>(pCtx);
+        const int nAuto    = *reinterpret_cast<int*>(ctx + kOffCtx_QuestListAutoStart);
+        const int nPre     = *reinterpret_cast<int*>(ctx + kOffCtx_QuestListPreComplete);
+        const int nNotifyA = *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyA);
+        const int nNotifyB = *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyB);
+        // 快照由 UpdateAutoQuestAlertIcon_hook 每帧刷新；此处只做"本帧 vs 上一帧"比较
+        const bool bNew = (nAuto > s_prevQuestListAutoStart)
+                       || (nPre  > s_prevQuestListPreComplete);
+        if (!bNew && (nNotifyA != 0 || nNotifyB != 0)) {
+            // 不是新任务到达：清标志 → 原生 A 路径不进入 → 不提示（防刷屏）
+            *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyA) = 0;
+            *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyB) = 0;
+        }
+        if (bNew || nNotifyA != 0 || nNotifyB != 0) {
+            // 限流：最多 1 秒 1 条（new=1 必打），避免高频屏蔽时刷爆日志
+            static DWORD s_notifyLogTick = 0;
+            const DWORD dwLogNow = GetTickCount();
+            if (bNew || dwLogNow - s_notifyLogTick > 1000) {
+                s_notifyLogTick = dwLogNow;
+                LOG_INFO("[QA] notify auto=%d pre=%d a=%d b=%d new=%d",
+                         nAuto, nPre, nNotifyA, nNotifyB, (int)bNew);
+            }
+        }
+    }
     CUser_GetQuest_orig(pThis);
-    // 可交任务计数在 this[14236]（dword 字节偏移）；LoadLayer hook 已按 appear/default 置 g_qaAnyQuest，
-    // 此处补"可交"信号（原生 UOL 不含可交信息），>0 表示存在可交任务（图标用棕书）。
-    int nPreComplete = *reinterpret_cast<int*>((char*)pThis + 14236);
-    if (nPreComplete > 0) g_qaReady = true;
 }
+
 
 static std::map<int, IWzPropertyPtr> g_mPropItemEffect;
 
@@ -119,10 +216,6 @@ static auto CAvatar__ClearActionLayer = reinterpret_cast<void(__thiscall*)(CAvat
 // CActionMan::GetCharacterImgEntry（0x40A2C7，__thiscall；a3=装备 ID）
 static auto CActionMan__GetCharacterImgEntry = reinterpret_cast<void*(__thiscall*)(void*, void*, int)>(0x0040A2C7);
 
-// [DB-katara diag] cache the img root (IWzProperty*) of the most recently resolved
-// equip id, so the frame-node dump can inspect the tree without extra img loads.
-static volatile int g_dbEntryItemId = 0;
-static volatile void* g_dbEntryImgProp = nullptr;
 
 int __fastcall CItemInfo__IterateItemInfo_hook(CItemInfo* pThis, void* _EDX) {
     return CItemInfo__IterateItemInfo(pThis);
@@ -280,9 +373,9 @@ void __fastcall CAvatar__PrepareActionLayer_hook(CAvatar* pThis, void* _EDX, int
 // 内部按 id 解析并加载 Character/Cap/xxx.img。本机玩家 + 帽子(100xxxx) + 动漫皮肤激活时，
 // 把 a3 换成动漫皮肤帽子 ID，实现"未穿戴也强制显示该 img"。
 void* __fastcall GetCharacterImgEntry_hook(void* pThis, void* _EDX, void* pOut, int a3) {
-    // [DB-katara diag] log dagger/katara img lookups while the local avatar layer is being built
-    if (g_bLocalAvatarLoading && a3 > 0 && (a3 / 10000 == 133 || a3 / 10000 == 134)) {
-        LOG_INFO("DB-katara diag: avatar item-img lookup itemId=%d", a3);
+    {   // [probe] 一次性: 确认本 hook 是否真的触发
+        static bool s_p = false;
+        if (!s_p) { s_p = true; LOG_INFO("[probe] GetCharacterImgEntry_hook fired a3=%d", a3); }
     }
     if (g_bAnimeOverlayActive && a3 > 0 && (a3 / 10000) == 100 && g_nCurrentAnimeCapOverlay != 0) {
         // 诊断日志：确认 hook 命中且替换发生（区分"地址错 vs 逻辑错"）
@@ -290,247 +383,28 @@ void* __fastcall GetCharacterImgEntry_hook(void* pThis, void* _EDX, void* pOut, 
                  g_bLocalAvatarLoading ? "local" : "charselect/preview");
         a3 = g_nCurrentAnimeCapOverlay;
     }
-    void* pEntry = CActionMan__GetCharacterImgEntry(pThis, pOut, a3);
-    if (a3 > 0) {
-        g_dbEntryItemId = a3;
-        if (pEntry)
-            g_dbEntryImgProp = *reinterpret_cast<void**>(reinterpret_cast<char*>(pEntry) + 4);
-        else
-            g_dbEntryImgProp = nullptr;
-    }
-    return pEntry;
+    return CActionMan__GetCharacterImgEntry(pThis, pOut, a3);
 }
-
-// ===== [DB-katara diag] count how many animation frames each item really contributes =====
-// Path on local action switch: CAvatar::PrepareActionLayer -> ... ->
-// CActionMan::load_character_action(0x41272C) -> load_item_action(0x412929, __cdecl),
-// once per equipped slot per action. Args of load_item_action: a1 = action code,
-// a3 = item id (133xxxx dagger main-hand, 134xxxx katara off-hand), a4 = out
-// ZArray<CActionFrame> shared by all slots of that action. For every WZ frame node the
-// item owns under that action the engine calls CActionFrame::Merge(0x402442) exactly once.
-// Counting Merge calls while inside a (katara/dagger) load therefore tells us how many
-// animation frames that item contributes -> decides "katara data has no/multi frames".
-//
-// [v2] besides the counter we also record WHICH frame index each Merge wrote to, and we
-// independently enumerate every child node of <item img>.<action> (the real WZ tree, via
-// the img root cached by the actual GetCharacterImgEntry call). Comparing the two lists
-// shows whether any node in the img was skipped / misparsed by the v83 reader.
-static void(__cdecl* DB_Real_load_item_action)(int, unsigned int, int, void*, int, void*, int) =
-    reinterpret_cast<void(__cdecl*)(int, unsigned int, int, void*, int, void*, int)>(0x00412929);
-static void(__thiscall* DB_Real_ActionFrameMerge)(int*, void*, void*, void*) =
-    reinterpret_cast<void(__thiscall*)(int*, void*, void*, void*)>(0x00402442);
-
-static volatile int g_dbDiagItemId = 0;   // item currently being frame-loaded (0 = n/a)
-static volatile int g_dbDiagAction = 0;
-static volatile int g_dbDiagMerges = 0;
-static int* g_dbDiagZBase = nullptr;  // ZArray<CActionFrame> data base (arg a4)
-static int g_dbDiagMergedIdx[128];
-static int g_dbDiagMergedN = 0;
-static volatile int g_dbNodeStep = 0;  // last completed step inside the WZ-node dump
-
-// sub_406478: engine calls it right after every enumerator Next() to turn the
-// yielded variant into a wide-string name (target string stored at pOutName,
-// readable as wchar_t*). Hooking it shows EVERY node name the engine actually
-// read inside load_item_action, including ones whose read later failed.
-static void*(__cdecl* DB_Real_EnumNameConv)(wchar_t**, VARIANT*) =
-    reinterpret_cast<void*(__cdecl*)(wchar_t**, VARIANT*)>(0x00406478);
-
-void* __cdecl DB_EnumNameConv_hook(wchar_t** pOutName, VARIANT* pVarSrc) {
-    // [2026-09-04] rname logging removed: *pOutName is NOT a plain wchar_t*
-    // (sub_406478 writes a ZXStringData-based object, not a raw BSTR), so the
-    // %ls read produced garbage -> vsnprintf_s emitted 300+ empty log lines.
-    // Node names are now dumped properly by dbactiontrace.cpp [DBDump].
-    return DB_Real_EnumNameConv(pOutName, pVarSrc);
-}
-
-static void DbDiag_LogFrameLoad(int nItem, int nAction, int nMerges, int nTotal) {
-    Ztl_bstr_t bsName;
-    reinterpret_cast<Ztl_bstr_t*(__cdecl*)(Ztl_bstr_t*, int)>(0x004A8CE6)(&bsName, nAction);
-    const wchar_t* wsz = bsName.GetBSTR();
-    LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction,
-        "DB-katara diag: item=%d action=%d(%ls) framesMerged=%d total=%d",
-        nItem, nAction, wsz ? wsz : L"?", nMerges, nTotal);
-}
-
-// SEH 外壳：DbDiag_LogFrameLoad 内含 Ztl_bstr_t（有析构对象），不能内嵌 __try（C2712）。
-// 外壳函数只收 POD int，安全包裹调用；命中异常时降级为不带对象的基础日志。
-static void DbDiag_SafeLogFrameLoad(int nItem, int nAction, int nMerges, int nTotal) {
-    __try { DbDiag_LogFrameLoad(nItem, nAction, nMerges, nTotal); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {
-        LOG_INFO("DB-katara diag: item=%d action=%d framesMerged=%d total=%d",
-                 nItem, nAction, nMerges, nTotal);
-    }
-}
-
-static void DbDiag_LogMergeIdx(int nItem, int nAction) {
-    wchar_t buf[1400];
-    int o = 0;
-    const int n = g_dbDiagMergedN < 128 ? g_dbDiagMergedN : 128;
-    for (int i = 0; i < n; i++) {
-        int w = swprintf(buf + o, 1400 - o, L"%ls%d", i == 0 ? L"" : L",", g_dbDiagMergedIdx[i]);
-        if (w < 0) break;
-        o += w;
-        if (o > 1300) break;
-    }
-    if (g_dbDiagMergedN > n) {
-        int w = swprintf(buf + o, 1400 - o, L",...(%d)", g_dbDiagMergedN);
-        if (w > 0) o += w;
-    }
-    buf[o < 1400 ? o : 1399] = 0;
-    LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x4000,
-        "DB-katara idx: item=%d action=%d mergedIdx=[%ls]",
-        nItem, nAction, buf);
-}
-
-// Enumerate every direct child name of <item img root>.<action name> and log it.
-// Reuses the img property cached by the real GetCharacterImgEntry call that the
-// just finished load_item_action performed -> no extra image load, no ref leak.
-// No __try inside (uses COM smart ptrs): wrapped by DbDiag_SafeLogFrameNodes.
-static void DbDiag_LogFrameNodes(int nItem, int nAction) {
-    g_dbNodeStep = 0;
-    if (g_dbEntryItemId != nItem || !g_dbEntryImgProp) return;
-    g_dbNodeStep = 1;
-    Ztl_bstr_t bsName;
-    reinterpret_cast<Ztl_bstr_t*(__cdecl*)(Ztl_bstr_t*, int)>(0x004A8CE6)(&bsName, nAction);
-    const wchar_t* wszName = bsName.GetBSTR();
-    IWzProperty* root = reinterpret_cast<IWzProperty*>(const_cast<void*>(g_dbEntryImgProp));
-    Ztl_variant_t vAct = root->Getitem(bsName);
-    g_dbNodeStep = 2;
-    if (vAct.vt != VT_UNKNOWN && vAct.vt != VT_DISPATCH) {
-        LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x8000,
-            "DB-katara nodes: item=%d action=%d(%ls) vt=%d <no child tree>",
-            nItem, nAction, wszName ? wszName : L"?", (int)vAct.vt);
-        return;
-    }
-    IUnknown* pNodeRaw = (vAct.vt == VT_UNKNOWN) ? vAct.punkVal : (IUnknown*)vAct.pdispVal;
-    if (!pNodeRaw) return;
-    IWzPropertyPtr pAct;
-    HRESULT hrQI = pNodeRaw->QueryInterface(__uuidof(IWzProperty), reinterpret_cast<void**>(&pAct));
-    g_dbNodeStep = 3;
-    if (FAILED(hrQI) || !pAct) {
-        LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x8000,
-            "DB-katara nodes: item=%d action=%d(%ls) <QI fail hr=0x%08X>",
-            nItem, nAction, wszName ? wszName : L"?", (unsigned int)hrQI);
-        return;
-    }
-    unsigned int dirCount = pAct->Getcount();
-    g_dbNodeStep = 4;
-    wchar_t names[1800];
-    int o = swprintf(names, 1800, L"%u[", dirCount);
-    if (o < 0) o = 0;
-    IUnknownPtr pEnum = pAct->Get_NewEnum();
-    g_dbNodeStep = 5;
-    if (pEnum) {
-        void* e = pEnum.GetInterfacePtr();
-        typedef HRESULT(__stdcall* NextFn)(void*, ULONG, VARIANT*, ULONG*);
-        NextFn next = *reinterpret_cast<NextFn*>(*reinterpret_cast<char**>(e) + 12);
-        for (unsigned int k = 0; k < dirCount && o < 1600; k++) {
-            VARIANT var;
-            VariantInit(&var);
-            ULONG got = 0;
-            if (next(e, 1, &var, &got) != S_OK || got == 0) { VariantClear(&var); break; }
-            // each child: "<name>:ok(<vt>)" - ok means the child resolves to an object,
-            // which is exactly the check the engine performs before merging a frame.
-            bool bReadable = false;
-            int nVt = 0;
-            if (var.vt == VT_BSTR && var.bstrVal) {
-                Ztl_variant_t vChild = pAct->Getitem(Ztl_bstr_t(var.bstrVal));
-                nVt = (int)vChild.vt;
-                bReadable = (vChild.vt == VT_UNKNOWN || vChild.vt == VT_DISPATCH) &&
-                            ((vChild.vt == VT_UNKNOWN) ? (vChild.punkVal != nullptr)
-                                                       : (vChild.pdispVal != nullptr));
-                int w = swprintf(names + o, 1800 - o, L"%ls%ls:%ls%d",
-                                 o > 1 ? L"," : L"", var.bstrVal,
-                                 bReadable ? L"ok(" : L"X(", nVt);
-                if (w > 0) o += w;
-                if (o > 1600) break;
-                o += swprintf(names + o, 1800 - o, L")");
-                if (o > 1650) break;
-            } else {
-                int w = swprintf(names + o, 1800 - o, L"%ls?vt%d",
-                                 o > 1 ? L"," : L"", (int)var.vt);
-                if (w > 0) o += w;
-            }
-            VariantClear(&var);
-        }
-    }
-    o += swprintf(names + o, 1800 - o, L"]");
-    names[o < 1800 ? o : 1799] = 0;
-    LOG_ONCE_PER_ID(((long long)nItem << 12) + nAction + 0x8000,
-        "DB-katara nodes: item=%d action=%d(%ls) dirCount=%d list=[%ls]",
-        nItem, nAction, wszName ? wszName : L"?", (int)dirCount, names);
-}
-
-static void DbDiag_SafeLogFrameNodes(int nItem, int nAction) {
-    __try { DbDiag_LogFrameNodes(nItem, nAction); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {
-        LOG_INFO("DB-katara nodes: item=%d action=%d <exception code=0x%08X step=%d>",
-                 nItem, nAction, (unsigned int)GetExceptionCode(), (int)g_dbNodeStep);
-    }
-}
-
-void __cdecl DB_LoadItemAction_hook(int aAction, unsigned int a2, int aItemId, void* aFrames, int a5, void* a6, int a7) {
-    const bool bWatch = (aItemId > 0 && (aItemId / 10000 == 133 || aItemId / 10000 == 134));
-    if (bWatch) {
-        g_dbDiagItemId = aItemId;
-        g_dbDiagAction = aAction;
-        g_dbDiagMerges = 0;
-        g_dbDiagZBase = aFrames ? *reinterpret_cast<int**>(aFrames) : nullptr;
-        g_dbDiagMergedN = 0;
-    }
-    DB_Real_load_item_action(aAction, a2, aItemId, aFrames, a5, a6, a7);
-    if (bWatch) {
-        const int nItem = g_dbDiagItemId;
-        const int nAction = g_dbDiagAction;
-        const int nMerges = g_dbDiagMerges;
-        g_dbDiagItemId = 0;
-        g_dbDiagZBase = nullptr;
-        int nTotal = 0;
-        __try {
-            void* pData = aFrames ? *reinterpret_cast<void**>(aFrames) : nullptr;
-            if (pData) nTotal = *reinterpret_cast<int*>(reinterpret_cast<char*>(pData) - 16);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            nTotal = 0;
-        }
-        DbDiag_SafeLogFrameLoad(nItem, nAction, nMerges, nTotal);
-        DbDiag_LogMergeIdx(nItem, nAction);
-        // [2026-09-04] DbDiag_SafeLogFrameNodes REMOVED: it calls Getitem on the
-        // cached img property after the load has finished -- the property can be
-        // stale/freed, so it fired hundreds of handled AVs per session and the
-        // corrupted COM state eventually turned fatal (heap + CreateAfterimageLayer
-        // throw). Node dumps are covered by dbactiontrace.cpp [DBDump].
-    }
-}
-
-void __fastcall DB_ActionFrameMerge_hook(int* pFrame, void* /*edx*/, void* a2, void* a3, void* a4) {
-    if (g_dbDiagItemId != 0) {
-        ++g_dbDiagMerges;
-        const int* base = g_dbDiagZBase;
-        if (base && pFrame && g_dbDiagMergedN < 128) {
-            const int off = (int)((const char*)pFrame - (const char*)base);
-            if (off >= 0 && off % 100 == 0)
-                g_dbDiagMergedIdx[g_dbDiagMergedN++] = off / 100;
-        }
-    }
-    DB_Real_ActionFrameMerge(pFrame, a2, a3, a4);
-}
-
-
-
-
-
 
 void AttachItemEffectMod() {
     ATTACH_HOOK(CUser_LoadLayer_orig, CUser_LoadLayer_hook);   // 禁原生跟随头顶任务灯泡 + 记录任务态
-    ATTACH_HOOK(CUser_GetQuest_orig, CUser_GetQuest_hook);     // 重算前清任务态
+    ATTACH_HOOK(CUser_GetQuest_orig, CUser_GetQuest_hook);     // 任务到达提示闸门（防刷屏）
+    // 任务三表状态 → 左侧任务按钮（每帧刷新；特征码定位，失败则只用 LoadLayer 兜底信号）
+    {
+        static const char* kPattern =
+            "8B C1 8B 0D ?? ?? ?? ?? 33 D2 3B CA 74 ?? 39 90 60 37 00 00";
+        void* pUpdate = GetAddressByPatternQuiet(nullptr, kPattern);
+        if (pUpdate) {
+            UpdateAutoQuestAlertIcon_orig = reinterpret_cast<t_UpdateAutoQuestAlertIcon>(pUpdate);
+            ATTACH_HOOK(UpdateAutoQuestAlertIcon_orig, UpdateAutoQuestAlertIcon_hook);
+        } else {
+            LOG_WARN("[QA] UpdateAutoQuestAlertIcon pattern not found; using LoadLayer signal only", 0);
+        }
+    }
     ATTACH_HOOK(CItemInfo__IterateItemInfo, CItemInfo__IterateItemInfo_hook);
     // 动漫皮肤：单一手术点——加载期替换帽槽 img，不再写回 AvatarLook 帽槽
     ATTACH_HOOK(CAvatar__PrepareActionLayer, CAvatar__PrepareActionLayer_hook);
     ATTACH_HOOK(CActionMan__GetCharacterImgEntry, GetCharacterImgEntry_hook);
-    // [DB-katara diag] per-item action frame counting (dual-blade off-hand anim diagnostic)
-    ATTACH_HOOK(DB_Real_load_item_action, DB_LoadItemAction_hook);
-    ATTACH_HOOK(DB_Real_ActionFrameMerge, DB_ActionFrameMerge_hook);
-    ATTACH_HOOK(DB_Real_EnumNameConv, DB_EnumNameConv_hook);
 }
 
 // ===== 0x174 BEAUTY_RESULT 收包（PacketDispatcher 路由）=====

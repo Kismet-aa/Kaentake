@@ -15,12 +15,14 @@ static DispatchEntry g_entries[kMaxDispatch];
 static int g_nCount = 0;
 
 // ---- 施放路径目标（AttachSkillDispatchFix 时由锚点 + 偏移算出） ----
-static void* g_pTargetMelee  = nullptr;
-static void* g_pTargetMagic  = nullptr;
-static void* g_pTargetShoot  = nullptr;
-static void* g_pTargetBuff   = nullptr;
-static void* g_pTargetSummon = nullptr;
-static void* g_pTargetJump   = nullptr;
+static void* g_pTargetMelee     = nullptr;
+static void* g_pTargetMagic     = nullptr;
+static void* g_pTargetShoot     = nullptr;
+static void* g_pTargetBuffSelf  = nullptr;   // statChange flag=1 (push 1 @0x967B6F)
+static void* g_pTargetBuffParty = nullptr;   // statChange flag=2 (push 2 @0x969284)
+static void* g_pTargetSummon    = nullptr;
+static void* g_pTargetJump      = nullptr;
+static void* g_pTargetPrepare   = nullptr;   // DoActiveSkill_Prepare @0x969229
 
 // ---- 原分支语义（未注册技能必须精确恢复） ----
 static unsigned int g_dwClassThreshold = 0;   // mov eax, imm32 的分类阈值（v83 为 0x4DFCDD）
@@ -34,16 +36,15 @@ static void* g_pFallThrough = nullptr;         // 0x967936 (mov eax, 231C4Dh)
 __declspec(noinline) void* __cdecl SkillDispatchLookup(int skillId) {
     for (int i = 0; i < g_nCount; i++) {
         if (g_entries[i].skillId == skillId) {
-            // [Diag] 双刀技能 dispatch 命中, 记录路由类型(melee/magic/shoot/buff/summon/jump)
-            if (skillId >= 4300000 && skillId < 4350000)
-                LOG_INFO("[SkillDispatch][Diag] dispatch skill=%d type=%d", skillId, (int)g_entries[i].type);
             switch (g_entries[i].type) {
-            case kDispMelee:  return g_pTargetMelee;
-            case kDispMagic:  return g_pTargetMagic;
-            case kDispShoot:  return g_pTargetShoot;
-            case kDispBuff:   return g_pTargetBuff;
-            case kDispSummon: return g_pTargetSummon;
-            case kDispJump:   return g_pTargetJump;
+            case kDispMelee:     return g_pTargetMelee;
+            case kDispMagic:     return g_pTargetMagic;
+            case kDispShoot:     return g_pTargetShoot;
+            case kDispBuffSelf:  return g_pTargetBuffSelf;
+            case kDispBuffParty: return g_pTargetBuffParty;
+            case kDispSummon:    return g_pTargetSummon;
+            case kDispJump:      return g_pTargetJump;
+            case kDispPrepare:   return g_pTargetPrepare;
             default:          return nullptr;
             }
         }
@@ -150,20 +151,176 @@ void AttachSkillDispatchFix() {
         }
         *pOut = t;
     };
-    setupTarget(&g_pTargetMelee,  0x1784, 0xFF, 0x75);  // loc_9690AE MeleeAttack
-    setupTarget(&g_pTargetShoot,  0x17BF, 0xFF, 0x75);  // loc_9690E9 ShootAttack
-    setupTarget(&g_pTargetMagic,  0x1961, 0xFF, 0x75);  // loc_96928B MagicAttack
-    setupTarget(&g_pTargetBuff,   0x195A, 0x6A, 0x02);  // loc_969284 statChange (push 2)
-    setupTarget(&g_pTargetSummon, 0x10B5, 0xFF, 0x75);  // loc_9689DF 召唤物
-    setupTarget(&g_pTargetJump,   0x1050, 0xFF, 0x75);  // loc_96897A BoundJump
+    setupTarget(&g_pTargetMelee,     0x1784, 0xFF, 0x75);  // loc_9690AE MeleeAttack
+    setupTarget(&g_pTargetShoot,     0x17BF, 0xFF, 0x75);  // loc_9690E9 ShootAttack
+    setupTarget(&g_pTargetMagic,     0x1961, 0xFF, 0x75);  // loc_96928B MagicAttack
+    setupTarget(&g_pTargetBuffSelf,  0x0245, 0x6A, 0x01);  // 0x967B6F statChange flag=1 (push 1)
+    setupTarget(&g_pTargetBuffParty, 0x195A, 0x6A, 0x02);  // 0x969284 statChange flag=2 (push 2)
+    setupTarget(&g_pTargetSummon,    0x10B5, 0xFF, 0x75);  // 0x9689DF 召唤物 (sub_96B140)
+    setupTarget(&g_pTargetJump,      0x1050, 0xFF, 0x75);  // 0x96897A BoundJump
+    setupTarget(&g_pTargetPrepare,   0x18FF, 0xFF, 0x75);  // 0x969229 DoActiveSkill_Prepare
 
     // 一次性 CodeCave：覆盖 jg 指令 6 字节 -> 跳分类器
     CodeCave((uintptr_t)pPatch, &SkillDispatchCave, 6);
 
     LOG_INFO("[SkillDispatch] cave @0x%08X (thr=%08X jg=%08X jz=%08X ft=%08X) "
-             "melee=%08X magic=%08X shoot=%08X buff=%08X summon=%08X jump=%08X regs=%d",
+             "melee=%08X magic=%08X shoot=%08X buffSelf=%08X buffParty=%08X "
+             "summon=%08X jump=%08X prepare=%08X regs=%d",
              (uintptr_t)pPatch, g_dwClassThreshold, (uintptr_t)g_pJgTarget,
              (uintptr_t)g_pJzTarget, (uintptr_t)g_pFallThrough, (uintptr_t)g_pTargetMelee,
-             (uintptr_t)g_pTargetMagic, (uintptr_t)g_pTargetShoot, (uintptr_t)g_pTargetBuff,
-             (uintptr_t)g_pTargetSummon, (uintptr_t)g_pTargetJump, g_nCount);
+             (uintptr_t)g_pTargetMagic, (uintptr_t)g_pTargetShoot, (uintptr_t)g_pTargetBuffSelf,
+             (uintptr_t)g_pTargetBuffParty, (uintptr_t)g_pTargetSummon, (uintptr_t)g_pTargetJump,
+             (uintptr_t)g_pTargetPrepare, g_nCount);
+
+    AttachPrepareReleaseFix();
+}
+
+
+// ============================================================
+// Prepare 释放分派：蓄力技能蓄满后的动作  [2026-09-20]
+//
+// v83 CUserLocal::TryDoingPreparedSkill 的释放分支是一串硬编码 ID 比较：
+//   96D054  cmp ecx, 2111002 ; jz  -> TryDoingMagicAttack(this, pSkill, nSLV, 0, 0)
+//   96D05C  cmp ecx, 4211001 ; jnz -> 落空（只把蓄力状态清空，什么都不做）
+//   96D064  push 1 / push nSLV / push pSkill ; call DoActiveSkill_StatChange
+// 双刀 4341002 终极斩 / 4341003 怪物炸弹 走 Prepare 进蓄力，但 ID 不在以上两条里，
+// 蓄满即被丢弃（无伤害、无发包）。本机无投掷（NotPrepare_Bomb）处理器，CGrenade
+// 投掷物命中也是由 BombAndAttackMob 回调 TryDoingMeleeAttack 结算，故投掷类
+// 统一走 TryDoingMeleeAttack 是正确的结算入口（伤害/命中由服务端判定）。
+//
+// 本 cave 覆盖 96D054 起 0x2C 字节，按表分派：
+//   1 -> 原生 TryDoingMagicAttack 压栈序列（2111002 行为不变）
+//   2 -> 原生 DoActiveSkill_StatChange 压栈序列（4211001 行为不变）
+//   3 -> TryDoingMeleeAttack(this, pSkill, nSLV, 0,0,0,0,0)，7 栈参 retn 1Ch
+//   0 -> 直接回落原生出口 96D080
+// 三个目标函数地址：StatChange/MagicAttack 从原生 call 指令相对位移提取，
+// TryDoingMeleeAttack 用特征码定位，全程无硬编码 RVA。
+// ============================================================
+enum { kPrepMax = 32 };
+struct PrepReleaseEntry { int skillId; int mode; };
+static PrepReleaseEntry g_prepEntries[kPrepMax];
+static int g_nPrepCount = 0;
+
+static void* g_pFnPrepMelee  = nullptr;
+static void* g_pFnPrepMagic  = nullptr;
+static void* g_pFnPrepStat   = nullptr;
+static DWORD g_dwPrepBack    = 0;
+
+__declspec(noinline) int __cdecl PrepReleaseLookup(int skillId) {
+    for (int i = 0; i < g_nPrepCount; i++) {
+        if (g_prepEntries[i].skillId == skillId) return g_prepEntries[i].mode;
+    }
+    return kPrepNone;
+}
+
+bool RegisterPrepareRelease(int skillId, SkillPrepareRelease mode) {
+    if (skillId <= 0) return false;
+    for (int i = 0; i < g_nPrepCount; i++) {
+        if (g_prepEntries[i].skillId == skillId) {
+            g_prepEntries[i].mode = (int)mode;
+            LOG_INFO("[SkillDispatch] prep-release skill=%d mode updated -> %d", skillId, (int)mode);
+            return true;
+        }
+    }
+    if (g_nPrepCount >= kPrepMax) {
+        LOG_WARN("[SkillDispatch] prep-release table full, skill %d not registered", skillId);
+        return false;
+    }
+    g_prepEntries[g_nPrepCount].skillId = skillId;
+    g_prepEntries[g_nPrepCount].mode = (int)mode;
+    g_nPrepCount++;
+    LOG_INFO("[SkillDispatch] prep-release registered skill=%d mode=%d", skillId, (int)mode);
+    return true;
+}
+
+// 入口状态（覆盖点 96D054）：eax = SKILLENTRY*, ecx = skillId,
+//                          esi = CUserLocal*, edi = 0, [ebp-8] = nSLV
+__declspec(naked) void PrepReleaseCave() {
+    __asm {
+        pushad
+        push ecx                        // cdecl 参数 skillId
+        call PrepReleaseLookup
+        add esp, 4
+        mov [esp+28], eax               // 返回值写入 pushad 的 eax 槽
+        popad                           // eax = mode，其余寄存器原样恢复
+        cmp eax, 3
+        je  do_melee
+        cmp eax, 2
+        je  do_statchange
+        cmp eax, 1
+        je  do_magic
+        jmp dword ptr [g_dwPrepBack]
+    do_statchange:
+        mov eax, dword ptr [ebp-4]      // pSkill
+        push 1
+        push dword ptr [ebp-8]          // nSLV
+        push eax                        // pSkill
+        mov ecx, esi
+        call dword ptr [g_pFnPrepStat]
+        jmp dword ptr [g_dwPrepBack]
+    do_magic:
+        mov eax, dword ptr [ebp-4]
+        push edi
+        push edi
+        push dword ptr [ebp-8]
+        push eax
+        mov ecx, esi
+        call dword ptr [g_pFnPrepMagic]
+        jmp dword ptr [g_dwPrepBack]
+    do_melee:
+        mov eax, dword ptr [ebp-4]
+        push edi
+        push edi
+        push edi
+        push edi
+        push edi
+        push dword ptr [ebp-8]
+        push eax
+        mov ecx, esi
+        call dword ptr [g_pFnPrepMelee]
+        jmp dword ptr [g_dwPrepBack]
+    }
+}
+
+void AttachPrepareReleaseFix() {
+    // 比较链特征码（全二进制唯一，命中 0x96D054）：
+    //   cmp ecx, 20361Ah / jz +17h / cmp ecx, 404139h / jnz +1Ch
+    static const char* kChainPattern =
+        "81 F9 1A 36 20 00 74 17 81 F9 39 41 40 00 75 1C";
+    // TryDoingMeleeAttack 特征码（唯一，命中 0x95092B = 函数入口 +10）：
+    //   sub esp, 0C14h / push ebx / push esi / xor esi, esi
+    static const char* kMeleePattern =
+        "81 EC 14 0C 00 00 53 56 33 F6";
+
+    unsigned char* p = (unsigned char*)GetAddressByPatternQuiet(NULL, kChainPattern);
+    if (!p) {
+        LOG_WARN("[SkillDispatch] prep-release chain pattern not found, skip");
+        return;
+    }
+    unsigned char* pCallStat  = p + 0x18;   // call DoActiveSkill_StatChange
+    unsigned char* pCallMagic = p + 0x27;   // call TryDoingMagicAttack
+    if (pCallStat[0] != 0xE8 || pCallMagic[0] != 0xE8) {
+        LOG_WARN("[SkillDispatch] prep-release call bytes mismatch (%02X %02X), skip",
+                 pCallStat[0], pCallMagic[0]);
+        return;
+    }
+    g_pFnPrepStat  = pCallStat  + 5 + *(int*)(pCallStat  + 1);
+    g_pFnPrepMagic = pCallMagic + 5 + *(int*)(pCallMagic + 1);
+
+    unsigned char* pMelee = (unsigned char*)GetAddressByPatternQuiet(NULL, kMeleePattern);
+    if (!pMelee) {
+        LOG_WARN("[SkillDispatch] TryDoingMeleeAttack pattern not found, skip");
+        return;
+    }
+    g_pFnPrepMelee = pMelee - 10;           // 回退到函数入口
+
+    // 原生两条分支必须显式注册，否则 2111002/4211001 会退化成无动作
+    RegisterPrepareRelease(2111002, kPrepMagic);
+    RegisterPrepareRelease(4211001, kPrepStatChange);
+
+    g_dwPrepBack = (DWORD)(p + 0x2C);       // 96D080 原生出口 pop edi/pop esi/pop ebx
+    CodeCave((uintptr_t)p, &PrepReleaseCave, 0x2C);
+    LOG_INFO("[SkillDispatch] prep-release cave @0x%08X (stat=%08X magic=%08X melee=%08X back=%08X) regs=%d",
+             (uintptr_t)p, (uintptr_t)g_pFnPrepStat, (uintptr_t)g_pFnPrepMagic,
+             (uintptr_t)g_pFnPrepMelee, g_dwPrepBack, g_nPrepCount);
 }

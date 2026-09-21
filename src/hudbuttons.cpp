@@ -38,7 +38,7 @@ static constexpr int kLvUpH       = 136;
 static constexpr int kLayerZ      = -1073343500;
 static constexpr int kDefPadX     = 10;
 static constexpr int kAnimPeriod  = 1200;
-// ---- 左侧按钮容器（父窗口）模型 ----
+// ---- 左侧按钮容器（父窗口）模型 ----下赛季再见
 // 所有左侧按钮挂靠在同一容器上：容器 x 固定左侧(kDefPadX)；y 随分辨率(sh)与容器高度(H)变化（垂直居中）；
 // 容器高度随按钮数量变化 = 上下内边距 + 各按钮高度 + 按钮间间距。
 static constexpr int kCSBtnW     = 45;              // 商城按钮尺寸（容器成员，先于容器高度定义）
@@ -1077,9 +1077,10 @@ void AttachCashShopBtnMod() {
 //   多帧节点按 default/0, default/1… 加载；若节点为单帧图则单帧回退。
 //   原生节点均缺失时回退 UI/UIWindow.img/QuestIcon 静态图。
 // ============================================================
-// 原生任务态（由 itemeff.cpp 的 CUser::LoadLayer / CUser::GetQuest hook 维护）
-extern bool g_qaAnyQuest;   // 当前有可接/可交任务
-extern bool g_qaReady;      // 其中存在可交任务（图标用棕书）
+// 原生任务态（由 itemeff.cpp 维护：CUser::LoadLayer hook 拦掉头顶跟随灯泡；
+// CWvsContext::UpdateAutoQuestAlertIcon hook 每帧读"任务三表"，任务清空时按钮立即消失）
+extern bool g_qaAnyQuest;   // 任一任务表非空（可自动接取 / 进行中 / 可交）
+extern bool g_qaReady;      // 可交任务表非空（图标用棕书；表在 CWvsContext+0x37B0）
 extern volatile bool g_qaAppear;   // 一次性"弹出"事件（新任务出现，原生 GetQuest 走 appear 分支）
 
 static IWzGr2DLayerPtr qa_layer;

@@ -1,6 +1,7 @@
 #pragma once
 #pragma warning(disable: 4819)
 #include "debug.h"
+#include "skillgate/skillgate.h"
 #include <type_traits>
 #include <map>
 
@@ -68,9 +69,15 @@ void AttachDamageSkinMod();          // damage skin (render + picker + net)
 void DamageSkin_HandleInbound(CInPacket* p);  // inbound 0x170..0x173 dispatcher
 void AttachSixRingsMod();          // 六戒(戒5/戒6)
 void AttachSkillDispatchFix();     // 新技能施放路由公共补丁（双刀/五转等新 ID 段技能绕过硬编码分类）
+void AttachActionTableExpand();     // 动作表扩容：搬表 + 扩容到 N 项 + ACTIONINFO 映射 + 技能路由
+void ActionTableExpand_Prepare();   // 必须在 CActionMan::Init 之前调用（bypass.cpp）
+void ActionTableExpand_AfterInit(); // 必须在 CActionMan::Init 之后调用（bypass.cpp）
 void AttachLoadItemActionTrace();  // [debug] load_item_action@0x412929 调用追踪(动作码+imgID)
 void AttachDualBladeMod();         // 暗影双刀 创建入口解锁
 void AttachUIUserInfoDetail();      // 其他玩家装备属性面板
+void AttachChatEmoticonMod();       // 聊天表情包（聊天框表情按钮 + 选择面板 + 头顶动画）
+void ChatEmoticon_HandleInbound(CInPacket* p);  // 聊天表情包 inbound(0x3733)
+void ChatEmoticon_Update();         // 每帧 tick（bypass.cpp 调用）
 void SetItem_HandleInbound(CInPacket* p);    // 套装加成 inbound(0x175/0x176/0x179)
 void UserInfoEx_HandleInbound(CInPacket* p); // 其他玩家装备真实属性 inbound
 void SetAllowViewEquip(bool b);   // 服务端下发"是否允许他人查看装备属性"状态(0x3718)
@@ -115,11 +122,14 @@ inline void AttachClientHooks() {
     AttachF12test();//F12 测试功能
     AttachDamageSkinMod();
     AttachSixRingsMod();
-    AttachDualBladeMod();   // 暗影双刀 创建入口解锁（动作表注入延迟到 CWvsApp::SetUp 之后，见 bypass.cpp）
+    AttachDualBladeMod();   // 暗影双刀 创建入口解锁
+    AttachSkillGateMod();    // 技能白名单统公共模块（src/skillgate/，不绑定职业）（动作表注入延迟到 CWvsApp::SetUp 之后，见 bypass.cpp）
     AttachSkillDispatchFix();   // 新技能施放路由公共补丁（在职业模块注册之后安装，日志可见注册数量）
+    AttachActionTableExpand();  // 动作表扩容（代码空间补丁；表搬迁在 bypass.cpp 的 Init 之前）
     AttachLoadItemActionTrace();   // [debug] 动作加载追踪
     AttachUIUserInfoDetail();
     AttachMobHpTagMod();//Boss 血条数值显示
+    AttachChatEmoticonMod();   // 聊天表情包（只做一次性地址自检，无 hook）
     //伤害皮肤
 }
 

@@ -43,7 +43,41 @@ static void EnsureLogFile() {
     LeaveCriticalSection(&g_csLog);
 }
 
+// [2026-09-22] 日志降噪 ---- 集中在这里挡, 不动任何调用点。
+//   下面这些是逐帧 / 逐动作打的(动作表查表、镜像层渲染、残影、技能分发、各模块常规输出),
+//   一次进游戏能刷掉几万行, 排查"伤害 / 统计"问题时全是噪音。
+//   想看全量日志: 把 kQuietLogs 改成 0 重新编译即可。
+static const int kQuietLogs = 1;
+
+static bool LogIsMuted(const char* sFormat) {
+    if (!kQuietLogs || sFormat == nullptr) return false;
+    static const char* const kMuted[] = {
+        // 动作表扩展(97 处, 最大的噪音源)
+        "[ActionTable]", "[Probe]", "[WpnAction]",
+        // 镜像层渲染 / 残影 / 技能分发 —— 与伤害数值无关
+        "[DBMirror]", "[DBTDM]", "[DBSound]", "[DBDoActive]",
+        "fterimage", "AI-diag", "main weapon",
+        // 其它功能模块的常规输出
+        "[SixRings]", "[ChatEmoticon]", "[BossHP]",
+        "[UserInfoDetail]", "[EquipView]", "[SetItem]",
+        "[QA]", "[HUD]",
+        // 以下已完成任务, 留着只是重复:
+        //   [DBMIRROR-RATIO] 影子比例已定位 = 70
+        //   "shadow ratio source" 已确认是 4331002
+        //   "twohit state" 常态开关
+        //   "mirror report:" 与 [DBMIRROR-DMG] 里的 shadow 是同一个数
+        "[DBMIRROR-RATIO]",
+        "shadow ratio source", "twohit state", "mirror report:",
+    };
+    for (const char* p : kMuted) {
+        if (strstr(sFormat, p) != nullptr) return true;
+    }
+    return false;
+}
+
 void LogMessage(LogLevel level, const char* sFormat, ...) {
+    if (LogIsMuted(sFormat)) return;
+
     EnsureLogFile();
     
     char sBuffer[2048];

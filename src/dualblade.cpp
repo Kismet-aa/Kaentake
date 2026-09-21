@@ -7,10 +7,20 @@
 #include "WzLib/IWzCanvas.h"   // IWzCanvasPtr
 
 #include "wvs/util.h"
+#include "wvs/clientsocket.h"   // [2026-09-22] 镜像份额上报(0x3713 sub=6): COutPacket / CClientSocket
 
-#include "dualblade_common.h"   // 双刀统一职业判断入口
+#include "dualblade_common.h"
 
 #include "WzLib/IWzVector2D.h"        // get_rm / get_unknown
+
+// ★★★★★ [2026-09-21] 镜像分身建层用它 —— 让编译器生成 IWzGr2D::CreateLayer 的正确 ABI。
+//   同时把 IWzGr2DLayer 的完整接口(origin/overlay/color/flip/visible/RelMove/z/size)带进来,
+//   从此不再手搓 vtable 槽位 + 自编 ABI。
+#include "WzLib/IWzGr2D.h"
+
+// ★ 斜坡修正用: foothold 读取器 (weather 模块为了把灯立在地面上写的, 同一套数据)
+#include "wvs/field.h"
+#include "weather/lamps.h"
 
 #include <cstring>   // strstr / memcpy
 
@@ -23,8 +33,152 @@
 // recomputes "local player is dual blade && holding katara" into g_nDBTwoHit.
 volatile int g_nDBTwoHit = 0;
 
+// ---- [DualBlade mirror-image] 影子追打 -------------------------------------
+// v83 的近战攻击 (CUserLocal::TryDoingMeleeAttack) 从不读 SHADOWPARTNER ---- 只有
+// shoot attack 才在"有影子"时把伤害条目 x2 (TryDoingShootAttack var_34=2 /
+// CUserRemote::OnShootAttack var_3C=2)。双刀是纯近战, 所以 v83 客户端给不了影子追打。
+// 处理办法: 每帧缓存"本地玩家是否处于 SHADOWPARTNER 状态", 由 melee 的 code cave
+// 读取, 把段数再 x2。同一个值会喂给 CalcDamage::PDamage(它本来就会把后半段按
+// 影子技能 4111002/14111000 的等级算)、伤害数字显示、以及攻击包编码器;
+// 服务端那边因为持有 SHADOWPARTNER 会把段数上限 maxattack x2, 正好配套。
+//
+// ★ 顶层入口 (DB_RefreshDualAttackState 每帧算):
+//     g_nDBTwoHit        = job 43x && SI 134(katara)   ---- 双刀本人
+//     g_nDBShadowPartner = g_nDBTwoHit && SHADOWPARTNER ---- 才允许影子追打
+//     g_nDBShadowSkillId = 上面成立 ? 4331002 : 4111002 ---- 影子段比例来源
+//   三个都只对"双刀+katara+挂镜像分身"成立, 其它职业/其它影分身一律不碰。
+volatile int g_nDBShadowPartner = 0;
+
+// ★ [2026-09-21 按 95] 从 SecondaryStat+0x438 读出的**真实影子技能 ID** (v95 是 +0x4B0)。
+//   95 的镜像显示条件是"必须 == 4331002(镜像分身)", 不是这个值就拆掉影子。
+volatile int g_nDBShadowSkillFromClient = 0;
+
+// 定义在文件后半(PDamage cave 旁边): 影子段用哪个技能的比例
+extern int   g_nDBShadowSkillId;
+
 void DB_RefreshDualAttackState() {
-    g_nDBTwoHit = (DualBlade_IsDualBladeJob(DualBlade_GetCurrentJob()) && DualBlade_HasKatara()) ? 1 : 0;
+    const int v = (DualBlade_IsDualBladeJob(DualBlade_GetCurrentJob()) && DualBlade_HasKatara()) ? 1 : 0;
+    static int s_last = -1;
+    if (v != s_last) {
+        s_last = v;
+        LOG_INFO("[DualBlade] twohit state -> %d", v);
+    }
+    g_nDBTwoHit = v;
+
+    // SHADOWPARTNER: SecondaryStat+0x42C 是一个 ZtlSecureTear 结构(8字节:
+    // [+0x42C]=at / [+0x430]=cs2), 而 [+0x434] 是 fuse 的第三个参数(校验值)。
+    // ★ 千万别自己写 at ^ cs ---- 那是错的! 原生 v83 的 _ZtlSecureFuse@J 真身
+    //   (0x00416563) 做的是:
+    //       value = __rotl(*(at+4), 5) ^ *at          ; 解密
+    //       chk   = __rotr(*at ^ 0xBAADF00D, 5) + *(at+4);
+    //       if (chk != cs) throw ZException(5);       ; 校验不过就抛
+    //   所以这里直接调原生 fuse, 与 PrepareShadowPartnerActionLayer(0x92F02F) 完全同路。
+    typedef int (__cdecl *fnZtlSecureFuseJ)(const void* pValue, unsigned nCheck);
+    static fnZtlSecureFuseJ const k_fnFuseJ =
+        reinterpret_cast<fnZtlSecureFuseJ>(0x00416563);
+
+    int shadow = 0;
+    unsigned atSh = 0, cs2Sh = 0, csSh = 0;
+    int fuseVal = 0;
+    // ★★ [2026-09-21 按 95] 从客户端读**真实的影子技能 ID**。
+    //   v95 的 PrepareMirrorActionLayer 用它做显示条件:
+    //       008DF8B1  call _ZtlSecureFuse
+    //       008DF8B9  cmp  eax, 4215FAh        ; == 4331002(镜像分身)?
+    //       008DF8BE  jnz  $LN146_15           ; ★ 不是 -> 拆掉影子
+    //   95 读的是 SecondaryStat+0x4B0(值)/+0x4B8(校验), 与状态字段 +0x4A4/+0x4AC 相差 0xC。
+    //   v83 我们已知状态在 +0x42C/+0x434(同样相差 8), 按同样的字段间距, 技能 ID 就在 +0x438/+0x440。
+    int skillFromClient = 0;
+    __try {
+        void* pLocal = *reinterpret_cast<void**>(0x00BEBF98);
+        if (pLocal) {
+            typedef void* (__fastcall *fnGetSecondaryStat)(void* self, void* edx);
+            void** vtbl = *reinterpret_cast<void***>(pLocal);
+            void* pSS = reinterpret_cast<fnGetSecondaryStat>(vtbl[2])(pLocal, nullptr);
+            if (pSS) {
+                const char* pTear = reinterpret_cast<const char*>(pSS) + 0x42C;
+                atSh = *reinterpret_cast<const unsigned*>(pTear);
+                cs2Sh = *reinterpret_cast<const unsigned*>(pTear + 4);
+                csSh = *reinterpret_cast<const unsigned*>(reinterpret_cast<const char*>(pSS) + 0x434);
+                fuseVal = k_fnFuseJ(pTear, csSh);
+                shadow = (fuseVal != 0) ? 1 : 0;
+
+                const char* pTearSk = reinterpret_cast<const char*>(pSS) + 0x438;
+                const unsigned csSk = *reinterpret_cast<const unsigned*>(
+                        reinterpret_cast<const char*>(pSS) + 0x440);
+                skillFromClient = k_fnFuseJ(pTearSk, csSk);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        shadow = 0;
+        fuseVal = -1;
+        skillFromClient = 0;
+    }
+    //   只有读出来正好是 4331002 才认; 读不到(0/垃圾)时退回"不因此拆除", 免得误伤。
+    g_nDBShadowSkillFromClient = skillFromClient;
+    static int s_lastShadow = -1;
+    static int s_lastFuse = 0x7FFFFFFF;
+    if (shadow != s_lastShadow || fuseVal != s_lastFuse) {
+        s_lastShadow = shadow;
+        s_lastFuse = fuseVal;
+        LOG_INFO("[DualBlade] shadow-partner state -> %d (fuse=%d at=%08X cs2=%08X chk=%08X)",
+                 shadow, fuseVal, atSh, cs2Sh, csSh);
+    }
+    // ★ 顶层入口: 只有"双刀(job=43x) + katara(SI=134)"才允许影子追打。
+    //   别的职业(隐士/夜行者/侠盗)挂着 SHADOWPARTNER 时 shadow 一样是 1,
+    //   但 v 为 0 ---- 这里必须与 v 合并, 否则会去动别人的近战段数。
+    g_nDBShadowPartner = (v != 0 && shadow != 0) ? 1 : 0;
+
+    // 影子段比例来源: 双刀+katara 挂镜像分身 -> 4331002(镜像分身自己的 x%);
+    // 其它带 SHADOWPARTNER 的职业(隐士/夜行者)保持原生 4111002, 一个字都不改。
+    const int nShadowSkill = (v != 0 && shadow != 0) ? 4331002 : 4111002;
+    if (nShadowSkill != g_nDBShadowSkillId) {
+        g_nDBShadowSkillId = nShadowSkill;
+        LOG_INFO("[DualBlade] shadow ratio source -> %d", nShadowSkill);
+    }
+}
+
+// ---- [武器攻击动作类型] CUserLocal+0x4F8 -----------------------------------
+// IDA(v83) 实证：普攻入口 TryDoingNormalAttack @0x95735B `mov ecx,[esi+4F8h]`
+//   -> get_random_melee_attack_action(type, nWT, NULL, 0, rand)
+// 引擎按 type 查"武器攻击动作表"（原生只有 18 行 = 类型 1..9；
+// actiontable_expand 已把三张表搬到自己的缓冲、容量扩到 kWeaponAttackTypeMax，
+// 并按配置填了 type 10 = 双刀/katara 的行）。
+// v83 的类型只由主手推出，没有"副手覆盖"这条路径（95 才有：katara 的 nAttack），
+// 这里补上它 ---- 普攻于是取到 D 系列动作，且不需要 hook 任何选码函数。
+void DB_ApplyWeaponAttackType(void* pUser) {
+    if (!pUser) {
+        return;
+    }
+    // 只对本机 CUserLocal 生效（本 hook 挂在 CUser 上，远程玩家对象不碰）
+    if (pUser != *reinterpret_cast<void**>(0x00BEBF98)) {
+        return;
+    }
+    const bool bDual = (DualBlade_IsDualBladeJob(DualBlade_GetCurrentJob())
+                        && DualBlade_HasKatara());
+    if (!bDual) {
+        return;   // 非双刀/未装备 katara：不碰该字段，由游戏自己维护
+    }
+    int* pType = reinterpret_cast<int*>(reinterpret_cast<char*>(pUser) + 0x4F8);
+    const int nCur = *pType;
+    if (nCur == kDualBladeAttackType) {
+        return;   // 已经是我们要的类型（上一次写进去的），无需再写
+    }
+    // ★ 自校验：这是"攻击动作类型"，正常值必然落在 1..9（引擎原本的合法区间）。
+    //   注意要【排除我们自己写入的 kDualBladeAttackType】----否则第二帧起就会把
+    //   自己写进去的值当成"认错字段"（曾经这样误报过一次）。
+    //   观测到 1..9 之外的值才说明字段认错了 ---- 宁可不改（只警告一次，便于回退）。
+    if (nCur < 1 || nCur > 9) {
+        static bool s_bWarned = false;
+        if (!s_bWarned) {
+            s_bWarned = true;
+            LOG_WARN("[DualBlade] attack-type field @+0x4F8 = %d (expect 1..9), override disabled",
+                     nCur);
+        }
+        return;
+    }
+    *pType = kDualBladeAttackType;
+    LOG_INFO("[DualBlade] weapon attack type %d -> %d (katara equipped)",
+             nCur, kDualBladeAttackType);
 }
 
 
@@ -131,9 +285,9 @@ void AttachCUIStatJobText();      // fwd decl (defined below)
 void AttachDualBladeTabFix();      // fwd decl (defined below)
 
 void AttachDualBladeWeaponFix();   // fwd decl (defined below; PATCH A/B weapon fix)
-void AttachDualBladeNormalAttack();   // fwd decl (defined below; PATCH H 双刀普攻二段)
+void AttachDualBladeAttackRectFix();  // PATCH R: 攻击范围RECT解密安全闸(防ZException闪退)
 
-void AttachDualBladeNormalAttack();  // fwd decl (defined below; 普攻两段攻击 cave)
+
 
 void AttachRaceBtnShrink();       // fwd decl (defined below)
 
@@ -157,59 +311,159 @@ void AttachRaceBtnShrink();       // fwd decl (defined below)
 
 void RegisterDualBladeSkillDispatch() {
 
+    // 路由依据：95 DoActiveSkill 分发树逆向 + kinoko(95服务端) Thief.java 权威技能表
+    //   melee     = 95 里 case -> DoActiveSkill_MeleeAttack
+    //   buffSelf  = statChange flag=1（自身）
+    //   buffParty = statChange flag=2（组队，FindParty）
+    //   prepare   = 蓄力技能（finalCut/monsterBomb）
+    //   jump      = BoundJump（二段跳）
+    //   summon    = 召唤物（包 91）
+
     // 1转/2转
 
-    RegisterSkillDispatch(4301001, kDispMelee);  // 三段刺击 tripleStab
+    RegisterSkillDispatch(4301001, kDispMelee);     // 三段刺击 TRIPLE_STAB
 
-    RegisterSkillDispatch(4301002, kDispBuff);   // 双刀加速 alert2
+    RegisterSkillDispatch(4301002, kDispBuffSelf);  // 双刀狂化 KATARA_BOOSTER（95 为双武器 booster，暂走自身 buff）
 
-    RegisterSkillDispatch(4311001, kDispBuff);   // alert2
+    RegisterSkillDispatch(4311001, kDispBuffSelf);  // 自我敏捷 SELF_HASTE（自身 buff）
 
-    RegisterSkillDispatch(4311002, kDispMelee);  // fatalBlow
+    RegisterSkillDispatch(4311002, kDispMelee);     // fatalBlow
 
-    RegisterSkillDispatch(4311003, kDispMelee);  // slashStorm1
+    RegisterSkillDispatch(4311003, kDispMelee);     // slashStorm1
 
     // 3转
 
-    RegisterSkillDispatch(4321001, kDispMelee);  // damage(weapon33)
+    RegisterSkillDispatch(4321000, kDispBuffSelf);  // 旋风 TORNADO_SPIN（自身 buff，95 另带客户端计时器）
 
-    RegisterSkillDispatch(4321002, kDispMelee);  // tornadoRush
+    RegisterSkillDispatch(4321001, kDispMelee);     // 旋风攻击 TORNADO_SPIN_ATTACK
 
-    RegisterSkillDispatch(4321003, kDispSummon); // flashBang + mob
+    RegisterSkillDispatch(4321002, kDispMelee);     // 闪光弹 FLASHBANG
+
+    RegisterSkillDispatch(4321003, kDispJump);      // ★二段跳 FLASH_JUMP_DB（BoundJump；此前误注册 Summon 导致无效）
 
     // 4转
 
-    RegisterSkillDispatch(4331000, kDispMelee);  // bloodyStorm (weapon33)
+    RegisterSkillDispatch(4331000, kDispMelee);     // bloodyStorm
 
-    RegisterSkillDispatch(4331002, kDispBuff);   // alert
+    RegisterSkillDispatch(4331002, kDispBuffSelf);  // ★镜像分身 MIRROR_IMAGE（自身 buff，rShadowPartner==4331002）
 
-    RegisterSkillDispatch(4331003, kDispBuff);   // owlDead
+    RegisterSkillDispatch(4331003, kDispMelee);     // ★猫头鹰之灵 OWL_SPIRIT（95 走 MeleeAttack，owlDead 为命中动作；此前误注册 Buff 导致无效）
 
-    RegisterSkillDispatch(4331004, kDispMelee);  // upperStab
+    RegisterSkillDispatch(4331004, kDispMelee);     // upperStab
 
-    RegisterSkillDispatch(4331005, kDispSummon); // flyingAssaulter + mob
+    RegisterSkillDispatch(4331005, kDispMelee);     // ★俯冲突击 FLYING_ASSAULTER（95 走 MeleeAttack；此前误注册 Summon 导致无效）
 
     // 5转
 
-    RegisterSkillDispatch(4341000, kDispBuff);   // alert3
+    RegisterSkillDispatch(4341000, kDispBuffParty); // 勇士 MAPLE_WARRIOR_DB（组队 buff）
 
-    RegisterSkillDispatch(4341002, kDispMelee);  // finalCut
+    RegisterSkillDispatch(4341002, kDispPrepare);   // 终极斩 FINAL_CUT（95 走蓄力 Prepare）
 
-    RegisterSkillDispatch(4341003, kDispSummon); // monsterBombThrow + mob
+    RegisterSkillDispatch(4341003, kDispPrepare);   // 怪物炸弹 MONSTER_BOMB（此前误注册 Summon 导致无效）
+    RegisterPrepareRelease(4341002, kPrepMelee);  // 终极斩蓄满 -> 近战结算（发包 + 伤害）
+    RegisterPrepareRelease(4341003, kPrepMelee);  // 怪物炸弹蓄满 -> 投掷结算（v83 无投掷处理器，投掷物命中亦回调 TryDoingMeleeAttack）
 
-    RegisterSkillDispatch(4341004, kDispMelee);  // suddenRaid
+    RegisterSkillDispatch(4341004, kDispMelee);     // 突袭 SUDDEN_RAID（95 带 m_rush 冲刺）
 
-    RegisterSkillDispatch(4341005, kDispMelee);  // chainAttack
+    RegisterSkillDispatch(4341005, kDispMelee);     // 地狱锁链 CHAINS_OF_HELL（95 需暗处+拉拽，暂按近战放）
 
-    RegisterSkillDispatch(4341006, kDispSummon); // summon
+    RegisterSkillDispatch(4341006, kDispSummon);    // 镜像目标 MIRRORED_TARGET（召唤分身，需镜像分身 buff 先激活）
 
-    RegisterSkillDispatch(4341007, kDispBuff);   // alert3
+    RegisterSkillDispatch(4341007, kDispBuffParty); // 荆棘 THORNS（95 flag=2）
 
-    RegisterSkillDispatch(4341008, kDispBuff);   // 英雄之意志（无动作，纯 buff）
+    RegisterSkillDispatch(4341008, kDispBuffSelf);  // 英雄之意志
+}
 
+// ============================================================
+// PATCH TRD：双刀普攻两段伤害错开显示（客户端本地显示延迟）[2026-09-20]
+//
+// 95 机制：TryDoingMeleeAttack 对普攻(type10 双持)每怪产生 2 行伤害，
+// 显示注册 CMob::AddDamageInfo 的时间戳带行延迟
+//   v569 = (行号 % 2 != 0) ? 240ms : 0        // 副刀行延后 240ms
+// ---- 即"主刀命中帧出第一段，副刀命中帧出第二段"。
+//
+// v83 对应点：TryDoingMeleeAttack @0x952780 起的显示注册调用链
+//   952780  push dword ptr [esi+90h]
+//   95277D  mov  eax, [esi+10h]        ; 时间基
+//   952786  add  eax, [ebp-30h]        ; + v302
+//   952789  push [ebp+18h]             ; 行号 i
+//   95278C  add  eax, [ebp-5Ch]        ; + v121[4]  ← 原生行延迟字段
+//   9527A0  push eax                   ; tDelayedProcess
+//   9527AC  call sub_66B05E            ; 伤害数字显示注册
+// 各行时间戳相同 -> 两段同帧弹出。
+//
+// v83 原生已具备行延迟机制（无需另造）：
+//   - v121[4] per-row 字段（@0x95278C 参与时间戳）
+//   - 先例：loc_4DD5CB(5102003) 用 "i != 1 ? 80 : 350" 两段错开
+//   - sub_942A5E(skillId, i, attackCount) 按行返回延迟（仅 3 个技能 ID 生效）
+//   - dword_B3D1A8[i] * (攻速+10) / 16 行延迟表（与 95 同款公式）
+//
+// 本 cave 在时间戳求和处按行号追加 240ms，复用原生机制：
+//   条件 = 行号 i != 0（副刀行）&& skillId == 0（普攻）&& attackCount == 2（两段）
+// 仅影响本地显示，发出的伤害包与服务端结算完全不变。
+// ============================================================
+static const unsigned char kRowDelayOrig[12] = {
+    0xFF, 0xB6, 0x90, 0x00, 0x00, 0x00,   // push dword ptr [esi+90h]
+    0x03, 0x45, 0xD0,                      // add eax, [ebp-30h]
+    0xFF, 0x75, 0x18,                      // push [ebp+18h]  (行号 i)
+};
+static const DWORD kRowDelayBack = 0x0095278C;   // 原 add eax, [ebp-5Ch]
+
+__declspec(naked) void DualBlade_RowDelay_cave() {
+    __asm {
+        push    dword ptr [esi+90h]      // 重放被接管的第 1 条
+        add     eax, [ebp-30h]           // 重放被接管的第 2 条
+        // ★ 顶层入口: 双刀(job 43x) + katara(SI 134)。
+        //   下面三条(i!=0 / skillId==0 / attackCount==2)是"行延迟"的形状条件,
+        //   任何别的来源凑出"普攻+两段"都会被连带延迟, 所以这里必须先过职业门禁。
+        cmp     dword ptr [g_nDBTwoHit], 0
+        je      no_delay
+        cmp     dword ptr [ebp-10h], 0   // skillId == 0 -> 普攻
+        jne     no_delay
+        // ★ 副刀行 = 奇数行。原来还卡了 `attackCount == 2`, 但挂上镜像分身后
+        //   段数会 x2(双持 2 -> 4), 那个条件永远不成立 -> 副刀行的 240ms 延迟
+        //   整个失效(实测"主副刀间隔没了")。这里改成只看行号奇偶, 对 2 段和
+        //   4 段都成立, 影子段也保持同样的节奏。
+        test    byte ptr [ebp+18h], 1
+        jz      no_delay
+        add     eax, 0F0h                // 副刀行 +240ms
+no_delay:
+        push    [ebp+18h]                // 重放被接管的第 3 条
+        jmp     kRowDelayBack
+    }
+}
+
+void AttachDualBladeRowDelay() {
+    static const char* kPattern =
+        "FF B6 90 00 00 00 03 45 D0 FF 75 18";
+    unsigned char* p = (unsigned char*)GetAddressByPatternQuiet(NULL, kPattern);
+    if (!p) {
+        LOG_WARN("[DualBlade] row-delay pattern not found, skip");
+        return;
+    }
+    if (memcmp(p, kRowDelayOrig, sizeof(kRowDelayOrig)) != 0) {
+        LOG_WARN("[DualBlade] row-delay unexpected bytes @0x%08X, skip",
+                 (unsigned)(uintptr_t)p);
+        return;
+    }
+    CodeCave((uintptr_t)p, &DualBlade_RowDelay_cave, sizeof(kRowDelayOrig));
+    LOG_INFO("[DualBlade] row-delay cave @0x%08X (second row +240ms)",
+             (unsigned)(uintptr_t)p);
 }
 
 
+
+
+void AttachDualBladeTwoHitDamage();   // RESTORED [2026-09-05]: v292 1->2 two-hit (defined below)
+
+void AttachDualBladeAfterimageLayerGuard();   // [2026-09-19] PATCH S: 残影表越界兜底 (code>=162 skip)
+void AttachDualBladeShadowPartnerGuard();   // PATCH SP: 4331002 影子层渲染保护(越界动作码 AV)
+// void AttachDualBladeShadowRes();  // [2026-09-22 删除] PATCH SPX, 见文件尾的结论说明
+void AttachDualBladeShadowSegments();  // [2026-09-21] 镜像分身段数追加 (95 factor)
+void AttachDualBladeBoundJumpPath();   // [2026-09-21] 双刀二段跳接对应技能特效
+void AttachDualBladeShadowSkillId();   // [2026-09-21] 影子比例来源技能切换
+void AttachDualBladeMirrorReport();    // [2026-09-22] 镜像分身: 影子份额上报服务端(0x3713 sub=6)
+static void AttachDualBladeShadowGate();   // [2026-09-22] 镜像分身: PDamage 影子分支开关(定义在后)
 
 void AttachDualBladeMod() {
 
@@ -246,9 +500,27 @@ void AttachDualBladeMod() {
     AttachDualBladeTabFix();   // 技能窗口(K) tab 图片/上限（43x 用 I/II/II+/III/III+/IV）
 
     AttachDualBladeWeaponFix();// PATCH A/B: katara(34) 识别 + 双刀技能武器校验放行
-    AttachDualBladeNormalAttack();   // PATCH H: 双刀普攻二段伤害（主刀+副刀双包，启动期挂载）
+    AttachDualBladeAttackRectFix();   // PATCH R: 攻击范围RECT解密安全闸 + GetWeaponAfterImage SEH
+
+    AttachDualBladeAfterimageLayerGuard();   // PATCH S: 残影表越界兜底 (技能扩展动作码 166 崩点)
+    AttachDualBladeShadowPartnerGuard();   // PATCH SP: 镜像分身影子层渲染保护
+    // [2026-09-22 删除] PATCH SPX(影子帧资源改用 4331002) —— 从未启用且已证伪,
+    //   代码已删, 结论与锚点见文件尾的说明块。
+    AttachDualBladeTwoHitDamage();   // RESTORED [2026-09-05]: 普攻二段伤害（v292 1->2，原本生效的机制）
+    AttachDualBladeShadowSegments(); // [2026-09-21] 镜像分身: 有 SHADOWPARTNER 时对段数追加一份(95 factor)
+    // AttachDualBladeShadowFlag();  // [2026-09-22 停用] 在 PDamage 调用点把 `push esi` 换成
+    //   `push 1`, 想打开 arg_2C —— 实测没落到 PDamage 读的 [ebp+0x34]: 影子分支从未进入
+    //   ([DBMIRROR-RATIO] 一条都没打出来), 后半段就是又独立 roll 了一遍本体伤害。
+    //   开关改到 PDamage 内部判据处: AttachDualBladeShadowGate @0x7901DD。
+    AttachDualBladeShadowGate();      // [2026-09-22] 镜像分身: PDamage 影子分支开关(翻段时才开)
+    AttachDualBladeBoundJumpPath();  // [2026-09-21] 双刀二段跳: 接上对应技能的特效路径
+    AttachDualBladeShadowSkillId();  // [2026-09-21] 镜像分身: 影子段比例取自 4331002 (95 PDamage 分叉)
+    AttachDualBladeMirrorReport();   // [2026-09-22] 镜像分身: 影子份额上报服务端(0x3713 sub=6)
 
     RegisterDualBladeSkillDispatch();   // 双刀技能注册到公共施放路由（绕硬编码分类）
+    // 前冲位移白名单已迁入 src/skillgate/（AttachSkillGateMod -> AttachSkillGateRushMove）
+    AttachDualBladeRowDelay();          // 普攻两段伤害按行错开显示（副刀行 +240ms）
+    // 二段跳白名单 / 双击跳跃已迁入公共模块 src/skillgate/（AttachSkillGateMod）
 
     AttachRaceBtnShrink();       // 创建界面 4 个种族按钮图缩小并排
 
@@ -668,7 +940,7 @@ __declspec(naked) void DualBlade_CloneAran_cave() {
 
         call dword ptr [eax+20h]            // CCtrlButton::CreateCtrl (vtable slot 8)
 
-        // 关键：覆盖 sub_4BFFFB 把 hit 矩形 (btn+0x5C/0x60) 写成 0 的结果——
+        // 关键：覆盖 sub_4BFFFB 把 hit 矩形 (btn+0x5C/0x60) 写成 0 的结果----
 
         // 双刀 hit 矩形缩小到 130x144（与 65% 缩放后的图大小一致），这样:
 
@@ -968,27 +1240,139 @@ static void* __cdecl AnimCreate_Hook(void* a1, wchar_t* path, int a3, int a4, in
 
     wchar_t localPath[192];
 
-    if ((g_bWantDualBlade || g_bLastWasDualBlade) && path &&
+    wchar_t* pUse = path;
 
-        wcsstr(path, L"RaceSelect") && wcsstr(path, L"Animation") && wcsstr(path, L"Normal")) {
+    // 路径改写: 只在种族选择高亮那一条上动手, 且整段都在 SEH 里(传来的 path 未必可信)
+    if ((g_bWantDualBlade || g_bLastWasDualBlade) && path) {
 
-        wcscpy(localPath, path);
+        __try {
 
-        wchar_t* p = wcsstr(localPath, L"Normal");
+            if (wcsstr(path, L"RaceSelect") && wcsstr(path, L"Animation") && wcsstr(path, L"Normal")) {
 
-        if (p) {
+                wcscpy_s(localPath, _countof(localPath), path);
 
-            p[0] = L'd'; p[1] = L'u'; p[2] = L'a'; p[3] = L'l'; p[4] = L'd'; p[5] = L'e';
+                wchar_t* p = wcsstr(localPath, L"Normal");
 
-            path = localPath;
+                if (p) {
 
-            LOG_INFO("[DualBlade] highlight -> dualde path");
+                    p[0] = L'd'; p[1] = L'u'; p[2] = L'a'; p[3] = L'l'; p[4] = L'd'; p[5] = L'e';
+
+                    pUse = localPath;
+
+                    LOG_INFO("[DualBlade] highlight -> dualde path");
+
+                }
+
+            }
+
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+
+            pUse = path;
 
         }
 
     }
 
-    return g_pAnimCreate(a1, path, a3, a4, a5, a6, a7, a8, a9, a10);
+    // [2026-09-21 定案] 双刀二段跳专用特效
+    //   ★★ 2026-09-21 晚: 把 v95 的 StringPool 解出来了(blob 表 @0xC5A878, seed+密文,
+    //      KEY 按 seed%128 循环移位 XOR), 得到 DoActiveSkill_BoundJump 六个分支的真正路径:
+    //        0xAD4  -> Effect/BasicEff.img/Flying     (隐士 4111006 / 侠盗 4211009)
+    //        0xAD5  -> Effect/BasicEff.img/Flying1    (夜行者 14101004)
+    //        0x13FD -> Effect/BasicEff.img/SoulRush   (11101005)
+    //        0x932  -> Effect/BasicEff.img/DoubleJump (技能 0x1F78E2A)
+    //        0x17A8 -> Effect/BasicEff.img/Flying2    ★★ 双刀 4321003 用的是这个! ★★
+    //     之前换成 DoubleJump 是**换错了目标** ---- DoubleJump 属于另一个技能,
+    //     这就是"二段跳特效和 95 看到的不一样 / 不全"的原因。
+    //   v83 侧 4321003 在 cave(0x96C06C) 被引到 0xAA8 = "BasicEff.img/Flying",
+    //   与隐士同路, 所以只能在资源加载这一层改:
+    //      Flying(整段, 不带尾巴) -> Flying2
+    //   ★ Flying1 不动 ---- 那是夜行者的, 原先"连 Flying1 一起换"是错的。
+    if (g_nDBTwoHit && path) {
+
+        __try {
+
+            const wchar_t* pFly = wcsstr(path, L"Flying");
+
+            if (pFly && wcsstr(path, L"BasicEff")) {
+
+                const int nTail = static_cast<int>(wcslen(pFly + 6));
+
+                const bool bExact = (nTail == 0);      // 只认 "Flying", 不收 "Flying1"/"Flying2"
+
+                if (bExact) {
+
+                    const size_t nPre = static_cast<size_t>(pFly - path);
+
+                    _snwprintf_s(localPath, _countof(localPath), _TRUNCATE, L"%.*s%s",
+
+                                 static_cast<int>(nPre), path, L"Flying2");
+
+                    pUse = localPath;
+
+                    static int s_nBJDual = 0;
+
+                    if (s_nBJDual < 6) {
+
+                        ++s_nBJDual;
+
+                        LOG_INFO("[DualBlade] boundjump effect: \"%ls\" -> \"%ls\"", path, localPath);
+
+                    }
+
+                }
+
+            }
+
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+
+            pUse = path;
+
+        }
+
+    }
+
+    // [2026-09-21] sub_43E86F 是全局动画/特效工厂: CAnimationDisplayer::Effect_General
+    // 也走它。按二段跳(DoActiveSkill_BoundJump 0x96C166 -> Effect_General 0x4397A3)
+    // 时它会去加载一个 v83 没有的 effect 资源, 原生在 IWzResMan::GetObjectA
+    // (RESMAN.DLL+0x38C0, cmp [eax],bx / eax=0) 直接空指针 AV ---- crash_veh 实测:
+    //   DoActiveSkill_BoundJump -> Effect_General -> sub_43E86F -> GetObjectA -> AV
+    //
+    // ★ 兜底必须按原生语义来: 该函数的 arg_0 是"输出对象指针"(pOut), 原生在
+    //   0x43E9F5 `and dword ptr [esi],0` 写清零、末尾 0x43EA2F `mov eax,esi` 返回它。
+    //   崩在 GetObjectA 时这一步还没执行, 若我们返回 null, 上层 Effect_General 会拿
+    //   那个**未初始化的 _com_ptr** 继续用 -> 卡死 / 再崩。所以这里手动把 *pOut 清零
+    //   并原样返回 pOut, 等价于"这张动画创建失败、对象为空"的正常结果。
+    __try {
+
+        return g_pAnimCreate(a1, pUse, a3, a4, a5, a6, a7, a8, a9, a10);
+
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+
+        static int s_nThrew = 0;
+
+        if (s_nThrew < 5) {
+
+            ++s_nThrew;
+
+            LOG_WARN("[DualBlade] anim-create threw (missing WZ?) -> zero-out pOut", 0);
+
+        }
+
+        if (a1) {
+
+            __try {
+
+                *reinterpret_cast<unsigned*>(a1) = 0u;   // 原生失败路径: *pOut = 0
+
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+
+            }
+
+        }
+
+        return a1;                                       // 原生返回的也是 arg_0
+
+    }
 
 }
 
@@ -1612,428 +1996,14 @@ static int __fastcall IsCorrectWeaponType_DualFix(void* pThis, void* /*edx*/, in
 
 
 
-// --- PATCH E: get_random_melee_attack_action (0x766031) -----------------------
 
-// int __cdecl get_random_melee_attack_action(int a1, int a2, char **a3, int a4, unsigned int a5)
 
-//   a1=攻击速度等级(1-9), a2=weapon_type, a3=SKILLENTRY*, a4=LevelData, a5=random
 
-// 动作表扩展(方案A)注入后，双刀技能走原生动作选择：
 
-//   IsCorrectWeaponType(PATCH B 放行 43xxxx) -> IsActionAppointed(a3,a4)
 
-//   -> GetRandomAppointedAction 读技能 WZ 的 action(tripleStab 等)
 
-//   -> get_action_code_from_name(hook) 解析为专属动作码 162-194。
 
-// 历史：旧实现直接 return 5(普通挥砍)绕过动作选择，代价是双刀技能无专属动作；
-
-//       且动作码 0 非法(合法范围 5-27)，sub_96B3FB 内 imul/idiv 会除零闪退。
-
-typedef int(__cdecl* fnGetRandomMeleeAction)(int a1, int a2, char** a3, int a4, unsigned int a5);
-
-static fnGetRandomMeleeAction g_origGetRandomMeleeAction = nullptr;
-
-// [2026-09-01] 双刀普攻走原生双刀挥砍码 stabD1/swingD1/swingD2 (146/147/148)，不替换影子码
-//   (179/180/181 合成帧锚点为 0，会导致眼睛错位到脚)。帧数据由引擎从 WZ 真实加载。
-
-
-
-extern "C" int GetDualSkillActionCode(int skillId);   // dualblade_action.cpp
-
-extern "C" int DualBlade_GetNativeSwingCodes(int* pStab, int* pSwing1, int* pSwing2);  // dualblade_action.cpp
-
-
-
-extern int g_dualActionBase;  // 双刀动作码基址(dualblade_action.cpp 运行时扫描确定, 落在 0-161)
-
-
-// ============================================================
-// PATCH H: 双刀普攻 = 主刀一段伤害 + 副刀一段伤害 (GMS095 还原, H2 双包方案)
-//   玩家普攻真实入口 = CUserLocal::TryDoingMeleeAttack(this, SKILLENTRY*=0)，
-//   由 HandleCtrlKeyDown(0x94e256) 调用。本 patch 在该入口拦截：
-//     主刀: 走原生 TryDoingMeleeAttack(随机主刀挥砍码, 由 PATCH E 经原生 swingD 表给)，发 1 段伤害包；
-//     副刀: 主刀成功后调度，g_nDualSubDelay ms 后由 CUserLocal::Update 驱动再发一次
-//            (g_bDualSubSwing=true 时 PATCH E 返回 swingD2 副刀挥砍码)，发第 2 段伤害包。
-//   两段伤害均由客户端按面板 PAD 计算(katara 仅加面板)，服务端按 2 个普攻包放行。
-//   注意: NormalAttack_DualBlade_cave(行3256) 只改 field 脚本版 TryDoingNormalAttack 的
-//         attackCount，不影响玩家普攻路径，与本 patch 不冲突。
-// ============================================================
-static bool g_bDualSubSwing    = false;   // true: PATCH E 返回副刀挥砍码(swingD2)
-static bool g_bDualAtkPending  = false;   // 副刀攻击待发
-static DWORD g_dwDualSubAtkTime = 0;     // 副刀触发时间戳(GetTickCount)
-static void* g_pDualSubThis    = nullptr; // CUserLocal* (主刀攻击时捕获)
-static int  g_nDualSubDelay    = 250;     // 主刀后间隔 ms (需 > 主刀挥砍动画锁定时长, 实测微调)
-
-
-typedef int(__thiscall* fnTryDoingMeleeAttack)(void* pThis, const void* pSkill, int* a3, int a4, void* a5, LONG i, int* a1, void* StringW);
-static fnTryDoingMeleeAttack g_origTryDoingMeleeAttack = nullptr;
-
-static int __fastcall TryDoingMeleeAttack_DualFix(void* pThis, void* /*edx*/,
-                                                   const void* pSkill, int* a3, int a4,
-                                                   void* a5, LONG i, int* a1, void* StringW) {
-    // a2==0 即普攻(无 SKILLENTRY)。副刀调用时已置 g_bDualSubSwing，跳过调度直接执行。
-    if (pSkill == 0 && !g_bDualSubSwing) {
-        if (DualBlade_IsDualBladeJob(DualBlade_GetCurrentJob()) && DualBlade_HasKatara()) {
-            int r = g_origTryDoingMeleeAttack(pThis, pSkill, a3, a4, a5, i, a1, StringW);
-            if (r >= 0) {   // 主刀成功才调度副刀
-                g_pDualSubThis     = pThis;
-                g_dwDualSubAtkTime = GetTickCount() + g_nDualSubDelay;
-                g_bDualAtkPending  = true;
-                LOG_INFO("[DualBlade] normal atk -> schedule sub (this=0x%08X, delay=%dms)", (uintptr_t)pThis, g_nDualSubDelay);
-            }
-            return r;
-        }
-    }
-    return g_origTryDoingMeleeAttack(pThis, pSkill, a3, a4, a5, i, a1, StringW);
-}
-
-
-typedef void(__thiscall* fnCUserLocalUpdate)(void* pThis);
-static fnCUserLocalUpdate g_origUpdate = nullptr;
-
-static void __fastcall Update_DualFix(void* pThis, void* /*edx*/) {
-    if (g_bDualAtkPending && GetTickCount() >= g_dwDualSubAtkTime) {
-        g_bDualAtkPending = false;
-        g_bDualSubSwing   = true;
-        // 副刀攻击: 与 HandleCtrlKeyDown 普攻相同参数(SKILLENTRY*=0, 其余 0)
-        g_origTryDoingMeleeAttack(g_pDualSubThis, 0, 0, 0, 0, 0, 0, 0);
-        g_bDualSubSwing = false;
-        LOG_INFO("[DualBlade] sub atk fired (this=0x%08X)", (uintptr_t)g_pDualSubThis);
-    }
-    g_origUpdate(pThis);
-}
-
-
-void AttachDualBladeNormalAttackDual() {
-    if (!g_origTryDoingMeleeAttack) {
-        void* pT = GetAddressByPatternQuiet(NULL,
-            "B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 81 EC 14 0C 00 00 53 56 33 F6 F6 05 CC F1 2B 00 01 57 8B D9");
-        if (pT) {
-            g_origTryDoingMeleeAttack = (fnTryDoingMeleeAttack)pT;
-            AttachHook((void**)&g_origTryDoingMeleeAttack, CastHook(&TryDoingMeleeAttack_DualFix));
-            LOG_INFO("[DualBlade] TryDoingMeleeAttack dual-hook @0x%08X", (uintptr_t)pT);
-        } else {
-            LOG_WARN("[DualBlade] TryDoingMeleeAttack pattern not found, PATCH H skipped");
-        }
-    }
-    if (!g_origUpdate) {
-        void* pU = GetAddressByPatternQuiet(NULL,
-            "B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 81 EC 90 07 00 00 A1 18 E7 2B 00 53 56 8B D9 57 8D 88 3C 20 00 00");
-        if (pU) {
-            g_origUpdate = (fnCUserLocalUpdate)pU;
-            AttachHook((void**)&g_origUpdate, CastHook(&Update_DualFix));
-            LOG_INFO("[DualBlade] CUserLocal::Update dual-hook @0x%08X", (uintptr_t)pU);
-        } else {
-            LOG_WARN("[DualBlade] CUserLocal::Update pattern not found, PATCH H scheduler skipped");
-        }
-    }
-}
-
-
-static int __cdecl GetRandomMeleeAction_DualFix(int a1, int a2, char** a3, int a4, unsigned int a5) {
-
-    int skillId = 0;
-
-    if (a3) skillId = *reinterpret_cast<int*>(a3);
-
-    const bool bDual = DualBlade_IsDualBladeSkill(skillId);
-
-
-
-    // [2026-09-02] 普攻(skillId==0 / a3==0)不再替换动作码 —— 完全交给 v83 原生。
-    //   原生 get_random_melee_attack_action 按武器类型(主手短剑 type33 -> nAttack=1)
-    //   取 type1 行 {5,6,7,16,17}; 引擎从 WZ 真实加载身体帧/脸锚点/头锚点,
-    //   katara(134) 武器 img 自带身体动作。用户 WZ 完整 -> 不需要影子码/合成帧/任何兜底。
-    // 历史(两条弯路, 均已废弃):
-    //   ① 硬编码 146/147/148 当作 stabD1/swingD1/swingD2 —— 实为臆断; 实测 v83 动作表里
-    //      这三个名字全是 0("native swingD codes: stabD1=0 swingD1=0 swingD2=0"),
-    //      化身按该码找不到动作帧 -> "有伤害没动作"。
-    //   ② 回退影子码 179/180/181 —— 帧由 FillDualBladeFrameArray 合成, 脸/头锚点填错
-    //      -> "动作错误 眼睛乱飞"。
-    //   两条路都是在替引擎造轮子, 现已全部撤除: 动作码 -> 动作名 -> WZ 帧, 全部原生。
-
-
-
-
-    if (bDual) {
-
-        char* e = (char*)a3;
-
-        int* actArr = e ? *(int**)(e + 0x18) : nullptr;
-
-        int actSize = actArr ? *(int*)((char*)actArr - 4) : 0;
-
-        // [2026-08-28] SKILLENTRY action 数组空(非原生技能, 服务端同步未填) →
-
-        // 用技能->动作码兜底映射, 让攻击技能走专属动画而非普通攻击.
-
-        if (actSize <= 0) {
-
-            int code = GetDualSkillActionCode(skillId);
-
-            if (code > 0) {
-
-                return code;
-
-            }
-
-        }
-
-    }
-
-    int ret = g_origGetRandomMeleeAction(a1, a2, a3, a4, a5);
-
-    return ret;
-
-}
-
-
-
-// --- PATCH F: is_correct_normal_attack / is_correct_magic_attack -------------
-
-// V83 基础攻击校验表(dword_BDAFD8, 只含 1-9)不含双刀专属动作码 162-194,
-
-// SetAttackAction 用 is_correct_normal/magic_attack 校验 -> 拒绝 -> 播放不发生 -> 卡住.
-
-// [2026-08-30] 改用 CodeCave 物理 patch(不再 Detours): 162-194 直接返回 1 放行.
-
-// 命中地址: normal@0x7665B1(唯一调用者=SetAttackAction@0x92EDB2), magic@0x766525.
-
-// prologue: normal = 55 8B EC FF 75 18 (跳回+6), magic = 55 8B EC 56 57 8B 7D 08 (跳回+8).
-
-static DWORD g_dwICNBack = 0;
-
-static DWORD g_dwICMBack = 0;
-
-__declspec(naked) static void ICNBound_cave() {
-
-    __asm {
-
-        mov eax, [esp+0xC]      // a3 = nAction (cdecl: a1=[esp+4], a2=[esp+8], a3=[esp+C])
-
-        cmp eax, [g_dualActionBase]
-
-        jb  orig
-
-        cmp eax, [g_dualActionBase+32]
-
-        ja  orig
-
-        mov eax, 1              // 放行 162-194
-
-        ret                     // __cdecl caller 清理参数
-
-    orig:
-
-        push ebp
-
-        mov ebp, esp
-
-        push dword ptr [ebp+18h]
-
-        jmp dword ptr [g_dwICNBack]
-
-    }
-
-}
-
-__declspec(naked) static void ICMBound_cave() {
-
-    __asm {
-
-        mov eax, [esp+4]        // a1 = 动作码
-
-        cmp eax, [g_dualActionBase]
-
-        jb  orig
-
-        cmp eax, [g_dualActionBase+32]
-
-        ja  orig
-
-        mov eax, 1              // 放行 162-194
-
-        ret
-
-    orig:
-
-        push ebp
-
-        mov ebp, esp
-
-        push esi
-
-        push edi
-
-        mov edi, [ebp+8]
-
-        jmp dword ptr [g_dwICMBack]
-
-    }
-
-}
-
-
-
-// --- PATCH G: CActionMan::GetMeleeAttackRange (0x414440) ----------------------
-
-// 客户端普攻锁定距离 = 主手武器映像 afterimage 表[动作码] 的命中矩形
-
-// (GetMeleeAttackRange 内 *(WeaponAfterImage+16) + 48*nAction)。
-
-// v83 的 arcRange 表只填充动作码 0-161 (GetWeaponAfterImage do-while v74<7776,
-
-// 48*162=7776), 双刀专属动作码 162-194 不在表内 -> 越界读垃圾矩形。
-
-// [2026-08-30] 正面实现: 162-194 查 DLL 双刀命中矩形影子表 g_dualHitRect
-
-// (dualblade_action.cpp, 每动作码独立矩形, 默认值待 95 katara afterimage WZ 填充),
-
-// 不再映射普通短剑挥砍(9), 不再填单一固定矩形. 日志反馈数据源状态.
-
-// 调用约定: __thiscall (this, sAfterimageUOL, nAction, rc) = 1 this + 3 栈参,
-
-// hook 必须声明 5 参 __fastcall (pThis, edx, sUOL, nAction, rc)。
-
-
-
-// [2026-08-30] CodeCave 物理 patch(不再 Detours): 162-194 直接填默认矩形返回,
-
-// 不调 GetWeaponAfterImage(避免读缺失的 katara WZ -> _com_issue_error 抛异常 -> SEH 错乱崩).
-
-// 调用点后续 SetAttackAction 仍用原始 180 播双刀动画.
-
-// [2026-09-02] 双刀普攻必须一并拦截原生动作码 146/147/148 (stabD1/swingD1/swingD2, v83 原生已知).
-// 日志 [DualBladeAction] 未找到连续空闲原生槽, 兜底基址 162 -> "普攻码 146-148 走原生";
-// 而 PATCH G cave 原先只拦 162-194, 146-148 落进 orig 走原生体 -> 原生体按 afterimage UOL 解析
-// katara WZ(缺失) -> _com_issue_error(0xE06D7363) 抛异常 -> 闪退(本轮 crash_veh 复现:
-// #02 004144E3 = GetMeleeAttackRange+0xA3 -> #01 004165AA -> _CxxThrowException).
-// 修法: 双刀+katara 时对 146-148 一并拦截, 复用影子表同逻辑动作矩形
-// (179 stabD1 / 180 swingD1 / 181 swingD2), 跳过会崩的原生体.
-// 注意 146-148 也是其它职业的通用基础动作(dualblade_action.cpp: swingD1/swingD2/stabD1 禁止劫持),
-// 故必须加 IsDualBladeKataraArmed() 守卫: 只有双刀+katara 才拦, 其余职业放行原生体.
-static DWORD g_dwGMARBack    = 0;
-static int   g_gmarDualArmed = 0;
-
-extern "C" int  IsDualBladeKataraArmed();
-extern "C" int* GetDualHitRectTable();
-
-extern "C" void GMARBound_Log(int nAction) {
-
-}
-
-__declspec(naked) static void GMARBound_cave() {
-    __asm {
-        mov eax, [esp+8]                // nAction (thiscall: this=ecx, [esp+4]=sUOL, [esp+8]=nAction, [esp+0xC]=rc)
-
-        cmp eax, [g_dualActionBase]     // 162
-        jb  chk_native
-        cmp eax, [g_dualActionBase+32]  // 194
-        ja  chk_native
-
-        // 162-194: 双刀影子动作码 -> 查影子命中矩形表(每码独立)
-        pushad
-        push eax
-        call GMARBound_Log
-        add esp, 4
-        popad
-        mov eax, [esp+8]                // nAction
-        sub eax, [g_dualActionBase]     // idx = nAction - 162
-        jmp fill
-
-    chk_native:
-        // 双刀普攻原生码 146/147/148: 仅双刀+katara 拦截(此时原生体会解析缺失的 katara WZ 而崩).
-        cmp eax, 146
-        jb  orig
-        cmp eax, 148
-        ja  orig
-        pushad
-        call IsDualBladeKataraArmed
-        mov dword ptr [g_gmarDualArmed], eax
-        popad
-        cmp dword ptr [g_gmarDualArmed], 0
-        je  orig
-        mov eax, [esp+8]                // nAction
-        sub eax, 146
-        add eax, 179                    // 影子表 stabD1 动作码(179), swingD1=180, swingD2=181
-        sub eax, [g_dualActionBase]     // -> 影子表下标 (162 -> 17/18/19)
-
-    fill:
-        mov ecx, [esp+0xC]              // rc
-        push ecx
-        imul eax, eax, 16               // idx * sizeof(DualHitRect{int l,t,r,b})
-        push eax
-        call GetDualHitRectTable
-        pop edx                         // offset
-        add eax, edx                    // &rect
-        pop ecx                         // rc
-        mov edx, [eax]
-        mov [ecx], edx
-        mov edx, [eax+4]
-        mov [ecx+4], edx
-        mov edx, [eax+8]
-        mov [ecx+8], edx
-        mov edx, [eax+12]
-        mov [ecx+12], edx
-        ret 0xC                         // __thiscall: 清理 3 栈参 (sUOL/nAction/rc)
-
-    orig:
-        mov eax, 0A7783Ch               // 重放原 prologue: mov eax, 0xA7783C
-        jmp dword ptr [g_dwGMARBack]
-    }
-}
-
-
-
-
-// [2026-08-30] DIAG: SetAttackAction 入口日志(162-194) — 确认动画播放前崩溃.
-
-static DWORD g_dwSAABack = 0;
-
-extern "C" void SAABound_Log(int nAction) {
-
-    
-
-}
-
-__declspec(naked) static void SAABound_cave() {
-
-    __asm {
-
-        mov eax, [esp+4]        // a2 = nAction (thiscall: a2=[esp+4])
-
-        cmp eax, [g_dualActionBase]
-
-        jb  orig
-
-        cmp eax, [g_dualActionBase+32]
-
-        ja  orig
-
-        pushad
-
-        push eax                // nAction
-
-        call SAABound_Log
-
-        add esp, 4
-
-        popad
-
-    orig:
-
-        mov eax, 0ADB788h       // 重放原 prologue: mov eax, offset loc_ADB788
-
-        jmp dword ptr [g_dwSAABack]
-
-    }
-
-}
-
-
-
-// [2026-08-30 → 2026-09-02] GetWeaponAfterImage@0x40AC78 Detours 钩子(原 CodeCave 设计已废弃).
+// [2026-08-30 -> 2026-09-02] GetWeaponAfterImage@0x40AC78 Detours 钩子(原 CodeCave 设计已废弃).
 
 // 双刀+katara 时复用缓存的合法主手 afterimage, 彻底绕开 katara afterimage WZ 读取.
 
@@ -2056,7 +2026,6 @@ extern "C" int IsDualBladeKataraArmed();
 //   对 katara 名字的缺失 WZ 读取. 缓存指针落在 CActionMan afterimage 数组(载入即固定, 稳定).
 typedef void* (__thiscall* fnGetWeaponAfterImage)(void* pThis, void* arg1);
 static fnGetWeaponAfterImage g_origGetWeaponAfterImage = nullptr;
-static void*             g_pSafeAfterimage         = nullptr;
 
 // 安全调用原生 GetWeaponAfterImage: katara 缺失 WZ 时原生会 AV@0x40B32E(坏名字解引用)或抛 _com_issue_error.
 // 用 SEH __try/__except 捕获(硬件 AV 是 SEH 异常, 必须用 __except 才能接住, try/catch 接不住),
@@ -2071,20 +2040,196 @@ static void* SafeCallGetWeaponAfterImage(void* pThis, void* arg1) {
     return p;
 }
 
-static void* __fastcall GetWeaponAfterImage_DualFix(void* pThis, void* /*edx*/, void* arg1) {
-    // 双刀持 katara 且已有合法缓存: 直接复用主手短剑 afterimage, 跳过原生(避免 katara 缺失 WZ 再崩).
-    // 返回合法 dagger afterimage 而非 0 —— 实测返回 0 会让 SetAttackAction 攻击初始化中止(没动作没伤害).
-    if (g_pSafeAfterimage && IsDualBladeKataraArmed()) {
-        static volatile bool s_logged = false;
-        if (!s_logged) { s_logged = true; LOG_INFO("[DualBlade][WA] katara 普攻 -> 复用缓存合法 afterimage 0x%08X (绕过缺失 WZ)", (DWORD)(DWORD_PTR)g_pSafeAfterimage); }
-        return g_pSafeAfterimage;
+// 最近一次 GetWeaponAfterImage 返回的 afterimage 里，*(tab+12) 那张表的容量。
+// CreateAfterimageLayer 按【动作码】索引这张表；注入的 162..179 一旦超出容量就会
+// 越界取到垃圾指针 -> AV@0x414350。PATCH S2 用它决定能否安全创建残影。
+static int g_nLastAfterimageArrCount = -1;
+
+// ============================================================
+//  ★真正的修复（不是跳过）：把 afterimage 里"按动作码索引"的数组扩容到 180
+//
+//  原生 sub_416864(field, 162) 的做法（IDA 实证）：
+//     块 = ZAlloc(4*N + 4);  data = 块 + 4;  *(data - 4) = count;
+//     每项由 sub_41EA97(pItem) 构造（cdecl，调用者清栈）。
+//  这里按【同一布局】重建一张 180 项的表替换上去：
+//     * 用同一个 ZAlloc pool -> 原生析构时能正常释放，堆不混用
+//     * 旧项浅拷贝；旧数组故意不释放（一次性泄漏，规模 = afterimage 条数）
+//       ---- 若释放旧数组会让已构造的旧项失效，反而更危险
+//     * 新增项交给原生构造函数初始化，结构与原生完全一致
+//  扩容后 CreateAfterimageLayer 索引 162..179 不再越界：残影照常创建。
+// ============================================================
+// ★ 2026-09-20：改为 0 = 【关闭扩容】。残影现在改用原生兄弟码索引
+//   （见 MapDualToNativeAction / CreateAfterimageLayer_CodeGuard），永远不会索引到
+//   162+，所以这张表保持引擎原样最安全 ---- 扩容需要"猜出来的构造函数"逐项初始化，
+//   正是"残影偶尔不生效 + 渲染时跳野地址崩溃"的来源。
+constexpr int kAfterimageNeedCap = 0;
+typedef void(__cdecl* fnAfterimageItemCtor)(void* pItem);
+static fnAfterimageItemCtor g_fnAfterimageItemCtor = nullptr;   // sub_41EA97 @0x41EA97
+
+static bool ExpandAfterimageActionArray(void* pAfterimage, int nNeed) {
+    if (!pAfterimage || nNeed <= 0 || !g_pZAllocFn || !g_nZAllocPool) {
+        return false;
     }
-    // 其它情况(非双刀 / 缓存未就绪): 调原生; 成功则缓存(主手短剑 afterimage 在 avatar 初始化时即算好).
-    // 原生对 katara 缺失 WZ 会 AV/抛异常 -> 由 SafeCall 捕获返回空, 不污染 SEH 链.
+    void** pField = reinterpret_cast<void**>(static_cast<char*>(pAfterimage) + 12);
+    void* pOldData = *pField;
+    int nOld = 0;
+    if (pOldData) {
+        nOld = *reinterpret_cast<const int*>(static_cast<const char*>(pOldData) - 4);
+        if (nOld < 0 || nOld > 4096) {
+            return false;                 // 来源不可信，不动它
+        }
+    }
+    if (nOld >= nNeed) {
+        return true;                      // 已够大（扩表 patch 已生效），无需重建
+    }
+    const unsigned cb = 4u * static_cast<unsigned>(nNeed) + 4u;
+    unsigned char* pBlk = static_cast<unsigned char*>(
+        g_pZAllocFn(reinterpret_cast<void*>(g_nZAllocPool), cb));
+    if (!pBlk) {
+        return false;
+    }
+    *reinterpret_cast<unsigned*>(pBlk) = static_cast<unsigned>(nNeed);   // ZArray count
+    unsigned char* pData = pBlk + 4;
+    std::memset(pData, 0, 4u * static_cast<unsigned>(nNeed));
+    if (pOldData && nOld > 0) {
+        std::memcpy(pData, pOldData, 4u * static_cast<unsigned>(nOld));
+    }
+    if (g_fnAfterimageItemCtor) {
+        for (int i = (nOld > 0 ? nOld : 0); i < nNeed; ++i) {
+            g_fnAfterimageItemCtor(pData + 4 * i);
+        }
+    }
+    *pField = pData;      // 换上新表（此后原生按同一 allocator 管理它）
+    return true;
+}
+
+static void* __fastcall GetWeaponAfterImage_DualFix(void* pThis, void* /*edx*/, void* arg1) {
+    // [2026-09-15] 移除"双刀+katara 直接复用主手 afterimage"的兜底: 它会让 katara 永远显示主手残影,
+    // 且该兜底基于未证实的"katara afterimage WZ 缺失"假设(见原 PATCH WA 注释)。现在只保留 SEH 保护,
+    // 让原生按武器名解析 katara 自己的 afterimage, 专属残影才能显示。
     void* p = SafeCallGetWeaponAfterImage(pThis, arg1);
-    if (p) g_pSafeAfterimage = p;   // 缓存最近一次合法 afterimage(含主手短剑)
+    // [2026-09-19] 读出本次 afterimage 里"按动作码索引的那张表"(*(tab+12)) 的容量。
+    //   表是 ZArray 布局（count 在 data-4）。★必须每次都算：CreateAfterimageLayer
+    //   紧接着就要用它判断注入动作码会不会越界（见 PATCH S2）。
+    {
+        int nCnt = -1;      // 外层 afterimage 数组容量（实测 32）
+        int nArr = -1;      // ★崩点用的那张表：*(tab+12)，4 字节/项
+        void* pArr = nullptr;
+        if (p) {
+            __try {
+                nCnt = *reinterpret_cast<const int*>(static_cast<const char*>(p) - 4);
+                pArr = *reinterpret_cast<void**>(static_cast<char*>(p) + 12);
+                if (pArr) {
+                    nArr = *reinterpret_cast<const int*>(static_cast<const char*>(pArr) - 4);
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                nCnt = -2;
+            }
+        }
+        // ★真正的修复：容量不足就按原生布局重建为 180 项
+        //   重建后 CreateAfterimageLayer 索引 162..179 不再越界 -> 不用跳过残影
+        if (p && nArr < kAfterimageNeedCap) {
+            __try {
+                if (ExpandAfterimageActionArray(p, kAfterimageNeedCap)) {
+                    void* pNew = *reinterpret_cast<void**>(static_cast<char*>(p) + 12);
+                    pArr = pNew;
+                    nArr = pNew ? *reinterpret_cast<const int*>(
+                                       static_cast<const char*>(pNew) - 4) : -1;
+                    static int s_nExp = 0;
+                    if (s_nExp < 6) {
+                        ++s_nExp;
+                        LOG_INFO("[DualBlade] afterimage action array expanded -> count=%d", nArr);
+                    }
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                LOG_WARN("[DualBlade] afterimage action array expand threw", 0);
+            }
+        }
+        g_nLastAfterimageArrCount = nArr;
+    }
     return p;
 }
+// ============================================================
+// PATCH R: 攻击范围 RECT 解密安全闸 (sub_4144D4, __cdecl, FPO)
+//
+// 闪退链 (crash_veh 2026-09-16 实证, 全部地址 IDA 确认):
+//   TryDoingMeleeAttack @0x9513E6
+//     -> CActionMan::GetMeleeAttackRange(0x414440)
+//       -> sub_4144D4 @0x4144E3 call _ZtlSecureFuse<long>(0x416563)
+//         -> checksum 校验失败 -> __CxxThrowException(_TI1_AVZException__)
+//         -> 0xE06D7363 反复异常 -> GR2D_DX8 渲染层 AV 闪退
+//
+// 根因: GetWeaponAfterImage 按 afterimage 名惰性建表(162动作x48B 加密RECT,
+//   memset 只清 2592B=前54项, 其余靠 WZ 数据写入)。v83 没有 AfterImage/katara.img,
+//   双刀主手 katara 查到的表项全零/未初始化 -> 读即炸。技能扩展动作码(163+)
+//   更是直接越界读表外堆内存。
+//
+// 三字格式(IDA _ZtlSecureFuse<long> 实证): {lo, hi, chk}
+//   val = lo ^ rotl(hi,5);  合法条件: chk == hi + rotr(lo ^ 0xBAADF00D, 5)
+//
+// 修法: hook 整个解密函数, 4 组三字全部合法才走原逻辑;
+//   任一非法 -> 填默认攻击范围(-40..40)并返回, 不写任何内存, 永不 throw。
+//   该函数有 37 个调用点(本地三系/远程玩家/怪物/龙/召唤兽/宠物),
+//   原生合法数据零影响, 一处防护全部攻击路径。
+// ============================================================
+
+typedef RECT* (__cdecl* fnDecryptRect_t)(RECT* rc, void* src48);
+static fnDecryptRect_t g_fnDecryptRect = nullptr;
+
+static __forceinline bool SecTripleValid(const unsigned int* p3) {
+    unsigned int x = p3[0] ^ 0xBAADF00Du;               // lo ^ magic
+    return (p3[1] + ((x >> 5) | (x << 27))) == p3[2];   // hi + rotr(x,5) == chk
+}
+
+static RECT* __cdecl DecryptRect_SafeGate(RECT* rc, void* src48) {
+    if (g_fnDecryptRect && rc && src48) {
+        const unsigned int* p = (const unsigned int*)src48;
+        if (SecTripleValid(p) && SecTripleValid(p + 3) &&
+            SecTripleValid(p + 6) && SecTripleValid(p + 9)) {
+            return g_fnDecryptRect(rc, src48);           // 数据合法 -> 原生解密
+        }
+    }
+    // 非法三字(表未初始化/动作码越界) -> 原版在此 throw 闪退; 给默认近战范围
+    static int s_nRectRepaired = 0;
+    if (s_nRectRepaired < 5) {
+        ++s_nRectRepaired;
+        LOG_WARN("[DualBlade] attack-rect: bad TSecType triple, use default range (-40..40)");
+    }
+    rc->left = -40; rc->top = -40; rc->right = 40; rc->bottom = 40;
+    return rc;
+}
+
+void AttachDualBladeAttackRectFix() {
+    // sub_4144D4: push esi / mov esi,[esp+C] / push edi / push [esi+8] / push esi / call fuse
+    static const char* kDecryptRectPattern =
+        "56 8B 74 24 0C 57 FF 76 08 56 E8 80 20 00 00 8B 7C 24 14";
+    void* pDR = GetAddressByPatternQuiet(NULL, kDecryptRectPattern);
+    if (!pDR) {
+        LOG_WARN("[DualBlade] sub_4144D4 pattern not found, attack-rect gate skipped");
+    } else {
+        g_fnDecryptRect = (fnDecryptRect_t)pDR;
+        AttachHook((void**)&g_fnDecryptRect, CastHook(&DecryptRect_SafeGate));
+        LOG_INFO("[DualBlade] attack-rect gate @0x%08X", (unsigned)(size_t)pDR);
+    }
+
+    // GetWeaponAfterImage (0x40AC78): mov eax,0xA76310 / call __chkstk / sub esp,0xF0
+    // SEH 包装: v83 缺 AfterImage/katara.img 时原生建表路径 AV/com_error throw -> 返回 null,
+    // GetMeleeAttackRange 走原生 else 分支(默认 rect), 不炸。
+    if (!g_origGetWeaponAfterImage) {
+        static const char* kGetWeaponAfterImagePattern =
+            "B8 10 63 A7 00 E8 16 5F 65 00 81 EC F0 00 00 00";
+        void* pGWA = GetAddressByPatternQuiet(NULL, kGetWeaponAfterImagePattern);
+        if (!pGWA) {
+            LOG_WARN("[DualBlade] GetWeaponAfterImage pattern not found, SEH wrap skipped");
+        } else {
+            g_origGetWeaponAfterImage = (fnGetWeaponAfterImage)pGWA;
+            AttachHook((void**)&g_origGetWeaponAfterImage, CastHook(&GetWeaponAfterImage_DualFix));
+            LOG_INFO("[DualBlade] GetWeaponAfterImage SEH wrap @0x%08X", (unsigned)(size_t)pGWA);
+        }
+    }
+}
+
+
 
 
 
@@ -2188,25 +2333,186 @@ typedef int(__thiscall* fnRegisterAfterimage)(void* pThis, int a2, int a3, int a
 
 static fnRegisterAfterimage g_origRegisterAfterimage = nullptr;
 
+// actiontable_expand.cpp 导出：按名字取我们注册的自定义动作码（未注册返回 -1）
+extern int ActionTableExpand_FindNewActionCode(const wchar_t* pName);
+
+// 副手残影名缓存（Ztl_bstr_t，静态保活；PATCH I 里直接把它内部的 Data_t* 传下去）
+// [2026-09-20] 主手式残影名（定义在本文件靠后、紧挨 DualBlade_GetShieldItemId，
+//   那里才有装备槽/TSec 解码）。AI-diag 实证：主手式传来的 UOL 是
+//   "Character/Afterimage/swordOL/0"（挂了 katara 的名）-> 主手式没残影。
+static const wchar_t* DualBlade_GetMainAfterImage(void);
+
+// [2026-09-20] 诊断辅助：安全读一个 bstr 的宽字符串（定义在残影守卫一节）。
+static const wchar_t* SafeReadBstrW(void* pData);
+
+static Ztl_bstr_t s_bstrKataraAfterImage;
+
+// 读 katara 的 info/afterImage（官方双刀在类型 10 下用的残影名，如 "swordOL"）。
+// 只读一次并缓存；读不到返回 nullptr（此时不替换，保持原行为）。
+static const wchar_t* DualBlade_GetKataraAfterImage() {
+
+    static wchar_t s_szName[64] = { 0 };
+
+    static bool s_bTried = false;
+
+    if (s_bTried) {
+
+        return s_szName[0] ? s_szName : nullptr;
+
+    }
+
+    s_bTried = true;
+
+    const int nId = DualBlade_GetShieldItemId();
+
+    if (nId <= 0) {
+
+        return nullptr;
+
+    }
+
+    wchar_t szPath[128];
+
+    _snwprintf_s(szPath, _countof(szPath), _TRUNCATE,
+
+                 L"Character/Weapon/%08d.img/info", nId);
+
+    try {
+
+        IWzPropertyPtr pInfo = get_rm()->GetObjectA(szPath).GetUnknown();
+
+        if (pInfo) {
+
+            Ztl_variant_t v = pInfo->item[L"afterImage"];
+
+            if (v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0]) {
+
+                wcsncpy_s(s_szName, _countof(s_szName), v.bstrVal, _TRUNCATE);
+
+                LOG_INFO("[DualBlade] katara(%d) afterimage name = \"%ls\"", nId, s_szName);
+
+            }
+
+        }
+
+    } catch (...) {
+
+    }
+
+    return s_szName[0] ? s_szName : nullptr;
+
+}
+
 
 
 static int __fastcall RegisterAfterimage_DualFix(void* pThis, void* /*edx*/, int a2, int a3, int a4, void* a5, int a6, int a7) {
 
-    // [2026-08-30] 关键修复: 不再把 162-194 映射到 9.
+    // [2026-08-30] 保持 162-194 原样传下去（162..179 的越界由 CreateAfterimageLayer
 
-    // 映射到 9 会让 CUser::Update -> CreateAfterimageLayer(9) 走正常路径
+    // 守卫 + 残影表扩容处理，见 PATCH S2）。
 
-    // (9<162, AfterimageBound_cave 不跳过) -> 读残影层/GetWeaponAfterImage
+    // ★★ 2026-09-20 副手残影名修正：
 
-    // -> katara WZ 缺失时 _com_issue_error 抛异常 -> SEH 错乱 -> kaentake.dll 崩
+    //   残影名来自 CAvatar+0x464（由 NotifyAvatarModified 从"当前攻击武器"写），
 
-    // (crash_veh MSVC_CPP_EXCEPTION + kaentake.dll+0x6788A).
+    //   v83 里攻击类型是我们手动置 10 的，客户端并不知道"katara 才是攻击武器"，
 
-    // 保持 162-194 原样 -> CreateAfterimageLayer(>=162) -> AfterimageBound_cave 跳过 -> 安全.
+    //   所以这个字段一直是主手短剑的 info/afterImage("swordOS")。
 
-    if (a4 >= 162 && a4 <= 194) {
+    //   结果：播副手那一式(swingD1)时画出来的刀光仍是主手的 -> "主刀进行了两次"。
 
-        
+    //   官方做法：katara 的 info/attack=10 -> 客户端以 katara 为攻击武器 -> 残影名 swordOL。
+
+    //   这里补上：副手挥砍/突刺这两式改用 katara 的 info/afterImage。
+
+    if (DualBlade_IsDualBladeJob(DualBlade_GetCurrentJob()) && DualBlade_HasKatara()) {
+
+        // ★★ 2026-09-20 主手式(179=swingD2)残影名修正：
+        //   引擎原生传来的 UOL 是【路径】形式 "Character/Afterimage/swordOL/0"
+        //   （挂的是 katara 的名）-> 主手式没残影。14:45 版改成"纯名字"后引擎连
+        //   残影层都不建了 -> 引擎对主手式要的就是【路径形式】，只把名字换对：
+        //   Character/Afterimage/<主手武器的 info/afterImage>/0
+        const int nSwingD2 = ActionTableExpand_FindNewActionCode(L"swingD2");
+        if (a4 == nSwingD2) {
+            const wchar_t* pMain = DualBlade_GetMainAfterImage();
+            if (pMain) {
+                wchar_t szUol[96];
+                _snwprintf_s(szUol, _countof(szUol), _TRUNCATE,
+                             L"Character/Afterimage/%ls/0", pMain);
+                static Ztl_bstr_t* s_pMainName = nullptr;
+                if (!s_pMainName) {
+                    s_pMainName = new Ztl_bstr_t(szUol);
+                }
+                void* pMainRef = *reinterpret_cast<void**>(s_pMainName);
+                if (pMainRef) {
+                    _InterlockedIncrement(reinterpret_cast<volatile long*>(
+                        static_cast<char*>(pMainRef) + 8));
+                }
+                static int s_nMainSubst = 0;
+                if (s_nMainSubst < 4) {
+                    ++s_nMainSubst;
+                    LOG_INFO("[DualBlade] afterimage uol -> \"%ls\" for main-hand action %d",
+                             szUol, a4);
+                }
+                return g_origRegisterAfterimage(pThis, a2, a3, a4, pMainRef, a6, a7);
+            }
+        }
+
+        const int nSwingD1 = ActionTableExpand_FindNewActionCode(L"swingD1");
+
+        const int nStabD1  = ActionTableExpand_FindNewActionCode(L"stabD1");
+
+        if (a4 == nSwingD1 || a4 == nStabD1) {
+
+            const wchar_t* pKat = DualBlade_GetKataraAfterImage();
+
+            if (pKat) {
+
+                // ★★ 2026-09-20 所有权修正：改成 new 常驻 + 每次 AddRef。
+                //   原来每次调用都 `s_bstrKataraAfterImage = Ztl_bstr_t(pKat)`：
+                //   释放旧的 Data_t 又建新的，而引擎侧（残影信息结构）持有的是同一个
+                //   Data_t ---- 引用计数一旦被打到 0，残影信息里就是【悬空指针】，
+                //   轻则残影不出现，重则渲染时虚调用跳野地址崩溃。
+                // Build the full UOL PATH, identical in form to what the native
+                // engine passes for the main-hand action (see the 179 branch above:
+                // "Character/Afterimage/swordOS/0"). GetWeaponAfterImage parses the
+                // afterimage name out of that path; passing the bare name "swordOL"
+                // makes it return NULL -> the off-hand afterimage layer is never
+                // built (only the main-hand 179 had one). The WZ data itself exists
+                // (AI-diag resolves swordOL.img/10/stabD1), so this is purely a
+                // remap-format bug, not a missing-data bug.
+                wchar_t szKatUol[96];
+                _snwprintf_s(szKatUol, _countof(szKatUol), _TRUNCATE,
+                             L"Character/Afterimage/%ls/0", pKat);
+                static Ztl_bstr_t* s_pKataraName = nullptr;
+                if (!s_pKataraName) {
+                    s_pKataraName = new Ztl_bstr_t(szKatUol);
+                }
+                void* pNameRef = *reinterpret_cast<void**>(s_pKataraName);
+                if (pNameRef) {
+                    _InterlockedIncrement(reinterpret_cast<volatile long*>(
+                        static_cast<char*>(pNameRef) + 8));
+                }
+
+                static int s_nSubst = 0;
+
+                if (s_nSubst < 4) {
+
+                    ++s_nSubst;
+
+                    LOG_INFO("[DualBlade] afterimage uol -> \"%ls\" for off-hand action %d", szKatUol, a4);
+
+                }
+
+                return g_origRegisterAfterimage(
+
+                    pThis, a2, a3, a4,
+
+                    pNameRef, a6, a7);
+
+            }
+
+        }
 
     }
 
@@ -2214,173 +2520,6 @@ static int __fastcall RegisterAfterimage_DualFix(void* pThis, void* /*edx*/, int
 
 }
 
-
-
-// ============================================================
-
-// PATCH H: attack-speed table out-of-range guard.
-
-// Dual-blade action codes 162-194 index the attack-speed table (0xbec620,
-
-// runtime-filled for 0-161 only): entry = table + code*24 -> 179*24 is
-
-// out of range -> entry bytes are all zero ->
-
-// `imul eax,[entry+0x10]; cdq; idiv [entry+0xC]` divides by zero
-
-// (crash_veh DIVIDE_BY_ZERO @0x9517E1, the source of the SEH-thunk storm).
-
-// v83 has 4 identical divide sites, patched by signature:
-
-//   edi: 0F AF 47 10 99 F7 7F 0C  @0x9517DC(TryDoingMeleeAttack)/0x96B689/0x96D557
-
-//   ecx: 0F AF 41 10 99 F7 79 0C  @0x9576A5(TryDoingNormalAttack)
-
-// Fix: when divisor==0 fall back to the normal dagger swing (action 9) speed
-
-// entry; the dual-blade animation (179/180/181) is preserved.
-
-static DWORD g_attackParamTableBase = 0;
-
-
-
-static int __fastcall AttackSpeedEntry_Fix(int entry) {
-
-    if (entry != 0 && g_attackParamTableBase &&
-
-        *(volatile int*)(entry + 0xC) == 0) {
-
-        // [2026-08-30] 影子表已为双刀动作填非0速度(+0xC 除数). 此路径仅当
-
-        // 影子表数据缺失/未初始化时兜底, 并反馈数据源状态.
-
-        
-
-        return (int)(g_attackParamTableBase + 9 * 24);  // normal dagger swing (9)
-
-    }
-
-    return entry;
-
-}
-
-
-
-static DWORD g_ediDivBack1 = 0;
-
-__declspec(naked) static void AttackSpeedDivFix_Edi1() {
-
-    __asm {
-
-        push eax
-
-        mov ecx, edi
-
-        call AttackSpeedEntry_Fix
-
-        mov edi, eax
-
-        pop eax
-
-        imul eax, dword ptr [edi + 0x10]
-
-        cdq
-
-        idiv dword ptr [edi + 0xC]
-
-        jmp dword ptr [g_ediDivBack1]
-
-    }
-
-}
-
-
-
-static DWORD g_ediDivBack2 = 0;
-
-__declspec(naked) static void AttackSpeedDivFix_Edi2() {
-
-    __asm {
-
-        push eax
-
-        mov ecx, edi
-
-        call AttackSpeedEntry_Fix
-
-        mov edi, eax
-
-        pop eax
-
-        imul eax, dword ptr [edi + 0x10]
-
-        cdq
-
-        idiv dword ptr [edi + 0xC]
-
-        jmp dword ptr [g_ediDivBack2]
-
-    }
-
-}
-
-
-
-static DWORD g_ediDivBack3 = 0;
-
-__declspec(naked) static void AttackSpeedDivFix_Edi3() {
-
-    __asm {
-
-        push eax
-
-        mov ecx, edi
-
-        call AttackSpeedEntry_Fix
-
-        mov edi, eax
-
-        pop eax
-
-        imul eax, dword ptr [edi + 0x10]
-
-        cdq
-
-        idiv dword ptr [edi + 0xC]
-
-        jmp dword ptr [g_ediDivBack3]
-
-    }
-
-}
-
-
-
-static DWORD g_ecxDivBack1 = 0;
-
-__declspec(naked) static void AttackSpeedDivFix_Ecx1() {
-
-    __asm {
-
-        push eax
-
-        call AttackSpeedEntry_Fix   // ecx already holds the entry (__fastcall)
-
-        mov ecx, eax
-
-        pop eax
-
-        imul eax, dword ptr [ecx + 0x10]
-
-        cdq
-
-        idiv dword ptr [ecx + 0xC]
-
-        jmp dword ptr [g_ecxDivBack1]
-
-    }
-
-}
 
 
 
@@ -2456,102 +2595,13 @@ void AttachDualBladeWeaponFix() {
 
     // hooks instead of re-detouring here, to avoid a second detour on the same address.
 
-    // --- PATCH E: get_random_melee_attack_action (0x766031) ---
-
-    static const char* kGRMAPattern = "55 8B EC 56 57 8B 7D 08 83 FF 01 7C 71 83 FF 09 7F 6C 8B 75 10 85 F6 74";
-
-    void* pGRMA = GetAddressByPatternQuiet(NULL, kGRMAPattern);
-
-    if (!pGRMA) { LOG_WARN("[DualBlade] get_random_melee_action pattern not found, PATCH E skipped"); }
-
-    else {
-
-        g_origGetRandomMeleeAction = (fnGetRandomMeleeAction)pGRMA;
-
-        AttachHook((void**)&g_origGetRandomMeleeAction, CastHook(&GetRandomMeleeAction_DualFix));
-
-    }
-
-
-
-    // --- PATCH F: is_correct_normal/magic_attack (CodeCave 物理 patch, 162-194 放行) ---
-
-    static const char* kICNAPattern = "55 8B EC FF 75 18 FF 75 14 FF 75 10 FF 75 0C FF 75 08 E8";
-
-    unsigned char* pICNA = (unsigned char*)GetAddressByPatternQuiet(NULL, kICNAPattern);
-
-    if (!pICNA) { LOG_WARN("[DualBlade] is_correct_normal_attack pattern not found, PATCH F(normal) skipped"); }
-
-    else {
-
-        g_dwICNBack = (DWORD)(DWORD_PTR)(pICNA + 6);
-
-        CodeCave(pICNA, &ICNBound_cave, 6);
-
-        if (*(unsigned char*)pICNA != 0xE9) { PatchJmp(pICNA, &ICNBound_cave); LOG_WARN("[DualBlade] PATCH F(normal) was NOT jmp, re-patched"); }
-
-        LOG_INFO("[DualBlade] PATCH F normal cave @0x%08X (back=%X)", (DWORD)(DWORD_PTR)pICNA, g_dwICNBack);
-
-    }
-
-    static const char* kICMAPattern = "55 8B EC 56 57 8B 7D 08 83 FF 01 7C 74 83 FF 09 7F 6F";
-
-    unsigned char* pICMA = (unsigned char*)GetAddressByPatternQuiet(NULL, kICMAPattern);
-
-    if (!pICMA) { LOG_WARN("[DualBlade] is_correct_magic_attack pattern not found, PATCH F(magic) skipped"); }
-
-    else {
-
-        g_dwICMBack = (DWORD)(DWORD_PTR)(pICMA + 8);
-
-        CodeCave(pICMA, &ICMBound_cave, 8);
-
-        if (*(unsigned char*)pICMA != 0xE9) { PatchJmp(pICMA, &ICMBound_cave); LOG_WARN("[DualBlade] PATCH F(magic) was NOT jmp, re-patched"); }
-
-        LOG_INFO("[DualBlade] PATCH F magic cave @0x%08X (back=%X)", (DWORD)(DWORD_PTR)pICMA, g_dwICMBack);
-
-    }
-
-
-
-    // --- PATCH G: GetMeleeAttackRange (CodeCave 物理 patch, 162-194 -> nAction=9) ---
-
-    // 双刀专属动作码 162-194 不在 arcRange 表(仅0-161) -> 越界读垃圾命中框,
-
-    // 栈上 nAction 替换为 9(普通短剑挥砍矩形), 调用点 SetAttackAction 仍用原始 180.
-
-    static const char* kGMARPattern = "B8 3C 78 A7 00 E8 4E C7 64 00 53 56 57 8B D9";
-
-    unsigned char* pGMAR = (unsigned char*)GetAddressByPatternQuiet(NULL, kGMARPattern);
-
-    if (!pGMAR) { LOG_WARN("[DualBlade] GetMeleeAttackRange pattern not found, PATCH G skipped"); }
-
-    else {
-        // [2026-09-02] 用户定线: 不干预命中框, 走原生(用户 WZ 完整)。
-        //   GetMeleeAttackRange 原生体按 afterimage UOL 读 WZ 算矩形, 不再短路。
-        //   旧行为(拦 162-194 / 146-148 并填 g_dualHitRect 影子矩形)已废弃 ——
-        //   那是拿手工矩形替引擎造轮子, 且会连带跳过原生体的正常初始化。
-        LOG_INFO("[DualBlade] PATCH G disabled (原生命中框, 不做矩形兜底) @0x%08X", (DWORD)(DWORD_PTR)pGMAR);
-    }
 
 
 
 
-    // [2026-09-02] GetWeaponAfterImage 双刀+katara 兜底(Detours 钩子, 见 GetWeaponAfterImage_DualFix):
-    // 双刀+katara 普攻时直接返回已缓存的合法 afterimage 指针, 绕过 katara 缺失 WZ 读取导致的 _com_issue_error.
-    static const char* kWAPattern = "B8 10 63 A7 00 E8 ?? ?? ?? ?? 81 EC F0 00 00 00 53 56 57 8B F1";
 
-    unsigned char* pWA = (unsigned char*)GetAddressByPatternQuiet(NULL, kWAPattern);
 
-    if (!pWA) {
-        LOG_WARN("[DualBlade] GetWeaponAfterImage pattern not found (WA guard 已废弃, 无影响)");
-    } else {
-        // [2026-09-02] 用户定线: 不干预, 原生读 WZ(用户 WZ 完整, 含 katara afterimage)。
-        //   旧 WA 守卫(双刀+katara 时复用主手 afterimage 以绕过"缺失 WZ")是对未证实假设的
-        //   兜底 —— 当初的 AV@0x40B32E 实为**我们自己把首参当整数改成 33** 造成的,
-        //   并非 WZ 缺失。现已全部撤除, 交给原生。
-        LOG_INFO("[DualBlade] PATCH WA disabled (原生 afterimage, 不做兜底) @0x%08X", (DWORD)(DWORD_PTR)pWA);
-    }
+
 
 
 
@@ -2582,28 +2632,6 @@ void AttachDualBladeWeaponFix() {
 
 
 
-    // [2026-08-30] DIAG: SetAttackAction 入口 cave(162-194 日志) — 定位动画播放前崩溃
-
-    static const char* kSAAPattern = "B8 88 B7 AD 00 E8 ?? ?? ?? ?? 53 56 8B F1 57";
-
-    unsigned char* pSAA = (unsigned char*)GetAddressByPatternQuiet(NULL, kSAAPattern);
-
-    if (!pSAA) { LOG_WARN("[DualBlade] SetAttackAction pattern not found, DIAG skipped"); }
-
-    else {
-
-        g_dwSAABack = (DWORD)(DWORD_PTR)(pSAA + 5);
-
-        CodeCave(pSAA, &SAABound_cave, 5);
-
-        if (*(unsigned char*)pSAA != 0xE9) { PatchJmp(pSAA, &SAABound_cave); }
-
-        LOG_INFO("[DualBlade] SetAttackAction cave @0x%08X (back=%X)", (DWORD)(DWORD_PTR)pSAA, g_dwSAABack);
-
-    }
-
-
-
     // --- PATCH I: RegisterAfterimage 残影索引兜底 (0x92FB41) ---
 
     static const char* kRegisterAfterimagePattern =
@@ -2626,107 +2654,8 @@ void AttachDualBladeWeaponFix() {
 
 
 
-    // --- PATCH H: attack-speed table out-of-range guard (dual codes 162-194) ---
-
-    {
-
-        void* pLea = GetAddressByPatternQuiet(NULL, "8D 04 C5 20 C6 BE 00");
-
-        if (!pLea) pLea = GetAddressByPatternQuiet(NULL, "8D 3C C5 20 C6 BE 00");
-
-        if (!pLea) pLea = GetAddressByPatternQuiet(NULL, "8D 34 C5 20 C6 BE 00");
-
-        if (pLea) g_attackParamTableBase = *(DWORD*)((BYTE*)pLea + 3);
-
-        HMODULE hMain = GetModuleHandleA(NULL);
-
-        IMAGE_DOS_HEADER* pDos = (IMAGE_DOS_HEADER*)hMain;
-
-        IMAGE_NT_HEADERS* pNt = (IMAGE_NT_HEADERS*)((BYTE*)hMain + pDos->e_lfanew);
-
-        DWORD dwBase = (DWORD)hMain;
-
-        DWORD dwEnd = dwBase + pNt->OptionalHeader.SizeOfImage;
-
-        static const unsigned char kEdiDiv[8] = {0x0F, 0xAF, 0x47, 0x10, 0x99, 0xF7, 0x7F, 0x0C};
-
-        static const unsigned char kEcxDiv[8] = {0x0F, 0xAF, 0x41, 0x10, 0x99, 0xF7, 0x79, 0x0C};
-
-        // [2026-08-30] 归属校验: IDA (v83.i64, Angel.exe 同 build) 实测这两个特征码在整个
-
-        // 主模块恰好命中 3 处 (0x9517DC TryDoingMeleeAttack / 0x96B689 / 0x96D557) 和 1 处
-
-        // (0x9576A5 TryDoingNormalAttack). 先全量计数再 patch: 计数与预期不符说明换端/
-
-        // 重打包后特征码不再唯一, 此时仍按原逻辑保功能(不 patch 会除零崩), 但打 ERROR
-
-        // 明确告警, 避免换端后静默误 patch 无关代码.
-
-        const int kExpectEdi = 3, kExpectEcx = 1;
-
-        int nEdiTotal = 0, nEcxTotal = 0;
-
-        DWORD vScan = dwBase;
-
-        while ((vScan = FindBytesVa(vScan, dwEnd, kEdiDiv, sizeof(kEdiDiv))) != 0) { nEdiTotal++; vScan += 8; }
-
-        vScan = dwBase;
-
-        while ((vScan = FindBytesVa(vScan, dwEnd, kEcxDiv, sizeof(kEcxDiv))) != 0) { nEcxTotal++; vScan += 8; }
-
-        int nEdi = 0;
-
-        DWORD va = dwBase;
-
-        while (nEdi < 3) {
-
-            va = FindBytesVa(va, dwEnd, kEdiDiv, sizeof(kEdiDiv));
-
-            if (!va) break;
-
-            nEdi++;
-
-            if (nEdi == 1) { g_ediDivBack1 = va + 8; PatchJmp((BYTE*)va, AttackSpeedDivFix_Edi1); }
-
-            else if (nEdi == 2) { g_ediDivBack2 = va + 8; PatchJmp((BYTE*)va, AttackSpeedDivFix_Edi2); }
-
-            else { g_ediDivBack3 = va + 8; PatchJmp((BYTE*)va, AttackSpeedDivFix_Edi3); }
-
-            va += 8;
-
-        }
-
-        DWORD vaE = FindBytesVa(dwBase, dwEnd, kEcxDiv, sizeof(kEcxDiv));
-
-        if (vaE) { g_ecxDivBack1 = vaE + 8; PatchJmp((BYTE*)vaE, AttackSpeedDivFix_Ecx1); }
-
-        if (nEdiTotal != kExpectEdi || nEcxTotal != kExpectEcx) {
-
-            LOG_ERROR("[DualBlade][PATCH H] signature match count mismatch: expected edi=%d ecx=%d, got edi=%d ecx=%d "
-
-                      "(patched first N sites anyway; VERIFY they belong to attack-speed code)",
-
-                      kExpectEdi, kExpectEcx, nEdiTotal, nEcxTotal);
-
-        } else {
-
-            LOG_INFO("[DualBlade][PATCH H] attack-table base=0x%08X edi=%d ecx=%d (sig verified: %d/%d sites)",
-
-                     g_attackParamTableBase, nEdi, vaE ? 1 : 0, nEdiTotal, nEcxTotal);
-
-        }
 
     }
-
-
-
-
-
-    LOG_INFO("[DualBlade] weapon-fix hooks installed (gwt=%p icwt=%p grma=%p gmar=%p)",
-
-             pGWT, pICWT, pGRMA, pGMAR);
-
-}
 
 
 
@@ -3226,15 +3155,61 @@ int DualBlade_GetShieldItemId(void) {
 
 
 
+// [2026-09-20] 主手武器 itemid：CharacterData 装备槽 11（与上面盾牌槽(10)同构）。
+// ★ 注意：CUserLocal+0x4EC 不是主手 id（实测读到 1332080，而 DBTDM 显示主手 1332007）。
+static int DualBlade_GetMainWeaponItemId(void) {
+    void* pCtx = *reinterpret_cast<void**>(0x00BE7918);
+    if (!pCtx) return 0;
+    void* pCD = *reinterpret_cast<void**>(reinterpret_cast<char*>(pCtx) + 0x20B8);
+    if (!pCD) return 0;
+    void* pObj = *reinterpret_cast<void**>(reinterpret_cast<char*>(pCD) + 11 * 8 + 0xEB); // weapon(11)
+    if (!pObj) return 0;
+    if (!g_fnTSecGetData) {
+        g_fnTSecGetData = (fnTSecGetData)GetAddressByPatternQuiet(
+            NULL, "55 8B EC 83 EC 10 8B 41 08 8A 50 04 53 56 57 89 4D F0");
+        if (!g_fnTSecGetData) return 0;
+    }
+    return CallTSecGetData(reinterpret_cast<char*>(pObj) + 0x0C);
+}
+
+// [2026-09-20] 主手武器的 info/afterImage（主手式残影名，如 "swordOS"）。只读一次并缓存。
+static const wchar_t* DualBlade_GetMainAfterImage(void) {
+    static wchar_t s_szName[64] = { 0 };
+    static bool s_bTried = false;
+    if (s_bTried) {
+        return s_szName[0] ? s_szName : nullptr;
+    }
+    s_bTried = true;
+    const int nId = DualBlade_GetMainWeaponItemId();
+    if (nId <= 0) {
+        return nullptr;
+    }
+    wchar_t szPath[128];
+    _snwprintf_s(szPath, _countof(szPath), _TRUNCATE,
+                 L"Character/Weapon/%08d.img/info", nId);
+    try {
+        IWzPropertyPtr pInfo = get_rm()->GetObjectA(szPath).GetUnknown();
+        if (pInfo) {
+            Ztl_variant_t v = pInfo->item[L"afterImage"];
+            if (v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0]) {
+                wcsncpy_s(s_szName, _countof(s_szName), v.bstrVal, _TRUNCATE);
+                LOG_INFO("[DualBlade] main weapon(%d) afterimage name = \"%ls\"", nId, s_szName);
+            }
+        }
+    } catch (...) {
+    }
+    return s_szName[0] ? s_szName : nullptr;
+}
+
 bool DualBlade_HasKatara(void) {
 
     void* pUser = *reinterpret_cast<void**>(0x00BEBF98);   // CUserLocal 单例 ms_pInstance
 
     if (!pUser) return false;
 
-    const int mainId = *reinterpret_cast<int*>(reinterpret_cast<char*>(pUser) + 0x4EC);  // main-hand itemid
-
-    if (mainId / 10000 == 134) return true;
+    // [2026-09-21] 删掉原先的 `CUserLocal+0x4EC / 10000 == 134` 那条:
+    //   实测该字段不是主手 itemid(读到 1332080, 而主手是 1332007), 留着只会
+    //   在它恰好命中 134xxxx 时产生假阳性。副手(盾牌槽 10)才是 katara 的权威来源。
 
     return DualBlade_GetShieldItemId() / 10000 == 134;
 
@@ -3276,9 +3251,7 @@ extern "C" int IsDualBladeKataraArmed(void) {
 
 // ============================================================
 
-static DWORD g_dwEncode1 = 0;
 
-static DWORD g_dwNormalAttackBack = 0;
 
 // Disambiguate overloads: __asm cannot resolve DualBlade_IsDualBladeJob(void)/(int) by bare name,
 // so take function pointers (explicit static_cast picks the (void) overload) and call indirectly.
@@ -3288,98 +3261,1670 @@ static bool (* const k_fnHasKatara)(void) =
     static_cast<bool (*)(void)>(&DualBlade_HasKatara);
 
 
+// ---- [2026-09-05] RESTORED two-hit implementation -------------------------
+// This is the mechanism that originally produced two damage segments: it patches the
+// attackCount VARIABLE (v292) inside CUserLocal::TryDoingMeleeAttack, so the same value
+// feeds CalcDamage::PDamage, the damage-number display loop and the packet encoder.
+// Layout @CUserLocal::TryDoingMeleeAttack (raw bytes verified in this exe):
+//   0x951BFD: 8B 45 18   mov eax,[ebp+18h]      ; i (=1 for normal attack)
+//   0x951C00: 89 45 A8   mov [ebp-58h],eax      ; v292 = i     <-- cave 5 bytes here
+//   0x951C03: EB 03      jmp 0x951C08
+//   0x951C05: 89 75 A8   mov [ebp-58h],esi      ; left intact
+// Do NOT combine with the disabled push-1 cave (0x95775F) or the count doubles.
+static const DWORD kDBTwoHitBack = 0x00951C08;
 
-__declspec(naked) void NormalAttack_DualBlade_cave() {
-
+__declspec(naked) void DualBlade_TwoHit_cave() {
     __asm {
-
-        pushfd
-
-        pushad
-
-        call dword ptr [k_fnIsDualBladeJob]
-
-        test eax, eax
-
-        jz short lbl_single
-
-        call dword ptr [k_fnHasKatara]
-
-        test eax, eax
-
-        jz short lbl_single
-
+        cmp dword ptr [g_nDBTwoHit], 0
+        je db2_orig
+        cmp eax, 1
+        jne db2_orig
+        cmp dword ptr [ebp+0Ch], 0      // SKILLENTRY* == 0 -> normal attack only
+        jne db2_orig
         mov eax, 2
-
-        jmp short lbl_done
-
-    lbl_single:
-
-        mov eax, 1
-
-    lbl_done:
-
-        mov [esp+1Ch], eax        // 覆盖 pushad 保存的 EAX 槽([esp]=EDI,[esp+1Ch]=EAX)，恢复后 eax = 攻击次数
-
-        popad
-
-        popfd
-
-        push eax                  // push nCount（重放原生 push 1，值变为 2 或 1）
-
-        lea ecx, [ebp-44h]        // ecx = &oPacket（重放原生 lea ecx,[ebp+var_44]）
-
-        call dword ptr [g_dwEncode1]   // 重放原生 call Encode1(0x957764)
-
-        jmp dword ptr [g_dwNormalAttackBack]  // 跳回 0x957769(push 0)
-
+    db2_orig:
+        mov dword ptr [ebp-58h], eax    // original instruction: v292 = eax
+        jmp kDBTwoHitBack
     }
-
 }
 
+// ============================================================
+// 镜像分身(4331002) 影子追打 ---- 段数追加
+// ------------------------------------------------------------
+// v95 的做法(TryDoingMeleeAttack, VA 0x921511..0x921567):
+//     factor = 1;
+//     if (bShadowPartner != 0 && !is_mirror_excepted_skill(nSkillID))
+//         factor = 2;                                  // 0x92152D
+//     nSeg = min(attackCount * factor, 15);            // 0x921557 imul / 0x92155F clamp
+//   is_mirror_excepted_skill(0x720AA0) 的表: 4331003 / 4321002 / [4341003..4341004]
+//
+// v83 的对应位置: 段数在 0x951C00/0x951C05 定稿后写入 [ebp-58h](=v292, 见上),
+// 之后才被 PDamage / 伤害数字 / 攻击包 Encode4 循环消费。所以"追加"就补在
+// 0x951C08 ---- 定稿之后、消费之前, 与原生 clamp 上限 15 保持一致。
+// 不开 buff 时 factor=1, 一个字节都不动。
+// ============================================================
+static const DWORD kDBShadowBack  = 0x00951C12;   // clamp 之后继续
+static const DWORD kDBShadowSkip  = 0x00951CA2;   // 原 jle 目标 (var_14 <= 0)
 
+extern "C" int __cdecl DualBlade_ShadowFactor(void* pSkillEntry);
+extern "C" int __cdecl DualBlade_ShadowSegments(int nSeg, int nFactor);
 
-void AttachDualBladeNormalAttack() {
+// ---- [2026-09-22] 镜像分身"影子份额"上报的共享状态 --------------------------
+// 累加器: 攻击包逐段写出去时由 DualBlade_MirrorSegAcc_cave 累加影子那半段;
+// g_dbMirrorDoubled / g_dbMirrorShadowStart 在下面这个 cave(段数定稿处)写死。
+volatile unsigned int g_dbMirrorShadowAccLo = 0;
+volatile unsigned int g_dbMirrorShadowAccHi = 0;
+volatile unsigned int g_dbMirrorBodyAccLo  = 0;   // 本体那半段合计(只对账用, 不上报)
+volatile unsigned int g_dbMirrorBodyAccHi  = 0;
+volatile int g_dbMirrorSegTotal    = 0;   // 本次段数(翻倍后的 v292)
+volatile int g_dbMirrorDoubled     = 0;   // 本次攻击是否真的追加了影子段
+volatile int g_dbMirrorShadowStart = 0;   // 影子段起始下标(翻倍后 nSeg/2, 与 PDamage 的 nHalf 同一个数)
 
-    // [2026-09-02] 用户定线: 两段伤害走 **单包 attackCount=2**(v95 原版机制), 不再用
-    //   PATCH H 双包(主刀一次 + 250ms 后副刀一次)。故不再挂载 AttachDualBladeNormalAttackDual()
-    //   —— 两套若同时生效会变成 4 段伤害。
+extern "C" void __cdecl DualBlade_ResetMirrorShadowAcc(void);
 
-    // Encode1 地址: 不再单独找符号。旧特征码
-    //   "56 8B CE 6A 01 E8 ?? ?? ?? ?? 8B 4E 08 8B 46 04" 在本 exe 匹配不到
-    //   (日志 "Encode1 pattern not found"), 而且它定位的是**调用点**, 并不是 Encode1 本身 ——
-    //   就算匹配上了, 把它当 Encode1 入口 call 过去也是错的(旧代码 g_dwEncode1 = 特征码地址)。
-    // 改为直接从下面的 call 指令解析 Encode1 真实入口:
-    //   p+0 : 6A 01        push 1
-    //   p+2 : 8D 4D BC     lea ecx,[ebp-44h]   (= &oPacket)
-    //   p+5 : E8 rel32     call Encode1        -> 目标 = (p+10) + rel32
-    //   p+10: 68 00000000  push 0              <- cave 跳回处
-    unsigned char* p = (unsigned char*)GetAddressByPatternQuiet(NULL,
-        "6A 01 8D 4D BC E8 ?? ?? ?? ?? 68 00 00 00 00");
+__declspec(naked) void DualBlade_ShadowSeg_cave() {
+    __asm {
+        // ★ 每次近战攻击的必经点(段数在这里定稿), 顺手把上报状态清零 ——
+        //   必须在攻击包构建之前, 否则会把上一次的残值报出去。
+        pushad
+        call    DualBlade_ResetMirrorShadowAcc
+        popad
 
-    if (!p) {
-        // 放宽: 只匹配 push 1; lea ecx,[ebp-44h]; call rel32
-        p = (unsigned char*)GetAddressByPatternQuiet(NULL,
-            "6A 01 8D 4D BC E8 ?? ?? ?? ??");
-        if (p) {
-            LOG_INFO("[DualBlade] NormalAttack: 放宽特征码命中 push1/lea/call @0x%08X", (uintptr_t)p);
+        push    ecx
+        push    edx
+        push    [ebp+8]                   // arg_0 = SKILLENTRY* (0 = 普攻, 原生 0x951BBD 就试它)
+        call    DualBlade_ShadowFactor    // eax = factor (1 或 2)
+        add     esp, 4
+        cmp     eax, 1
+        jle     sf_done
+        push    eax                       // factor
+        push    dword ptr [ebp-58h]       // 当前段数 v292
+        call    DualBlade_ShadowSegments  // eax = min(v292 * factor, 15)
+        add     esp, 8
+        mov     [ebp-58h], eax
+        // ★ 翻倍了 => 后半段就是影子。记下"有效"和起点, 供累加/上报使用。
+        //   例外技能(4331003/4321002/4341003..4341004)factor=1 走不到这里,
+        //   所以它们**不会**被误报成有影子 —— 这正是不再让服务端去猜的关键。
+        mov     dword ptr [g_dbMirrorDoubled], 1
+        mov     dword ptr [g_dbMirrorSegTotal], eax
+        mov     ecx, eax
+        sar     ecx, 1                    // 起点 = nSeg/2
+        mov     dword ptr [g_dbMirrorShadowStart], ecx
+    sf_done:
+        pop     edx
+        pop     ecx
+        cmp     dword ptr [ebp-14h], 0    // 原指令: cmp [ebp+var_14], 0
+        jle     sf_skip
+        jmp     kDBShadowBack
+    sf_skip:
+        jmp     kDBShadowSkip
+    }
+}
+
+// factor: 1 = 不动, 2 = 影子追打。95 的 is_mirror_excepted_skill 表照搬。
+// 顶层入口 g_nDBShadowPartner = 双刀(job 43x) && katara(SI 134) && SHADOWPARTNER,
+// 由 DB_RefreshDualAttackState 每帧算好; 任一不成立这里直接返回 1, 原生 eax 分毫不动。
+extern "C" int __cdecl DualBlade_ShadowFactor(void* pSkillEntry) {
+    if (g_nDBTwoHit == 0 || g_nDBShadowPartner == 0) {
+        return 1;                       // 非双刀/无 katara/无影子 -> 一个字节都不动
+    }
+    if (pSkillEntry) {
+        __try {
+            // SKILLENTRY 首字段 = nSkillID (95 用 [ebp-0x1B0] 传的就是它)
+            const int nSkillId = *reinterpret_cast<const int*>(pSkillEntry);
+            static int s_nLastLogged = 0;
+            if (nSkillId != s_nLastLogged) {
+                s_nLastLogged = nSkillId;
+                LOG_INFO("[DualBlade] shadow-seg: active skill=%d", nSkillId);
+            }
+            // 95: is_mirror_excepted_skill @0x720AA0
+            if (nSkillId == 4331003 || nSkillId == 4321002 ||
+                (nSkillId >= 4341003 && nSkillId <= 4341004)) {
+                return 1;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return 1;
         }
     }
+    return 2;
+}
 
-    if (!p) {
-        LOG_WARN("[DualBlade] NormalAttack Encode1(1) pattern not found, skip");
+extern "C" int __cdecl DualBlade_ShadowSegments(int nSeg, int nFactor) {
+    int n = nSeg * nFactor;
+    if (n > 15) {
+        n = 15;                         // 与原生 clamp (mov esi,0Fh) 一致
+    }
+    return n;
+}
+
+// ============================================================
+// 镜像分身(4331002) 影子数值 ---- 百分比跟着 4331002 走
+// ------------------------------------------------------------
+// v95 的 CalcDamage::PDamage(VA 0x731CCE..0x731D31):
+//     if (SecondaryStat::_ZtlSecureGet_nShadowPartner_() == 0) goto 普通;
+//     rOpt = SecondaryStat::_ZtlSecureGet_rShadowPartner_();
+//     if (rOpt != 4331002) goto 普通;                    // 0x731CEF jnz
+//     if (is_mirror_excepted_skill(...)) ...;            // 0x731D09
+//     GetSkillLevel(cd, 4331002, &s_pMirrorImaging);     // 0x731D31  ★
+//   -> 影子段的伤害比例取自 4331002 自己的 level data(x), 不是隐士的 4111002。
+// v83 的 PDamage 只会写死 push 4111002(0x78DFE1); 这里把这 10 字节换成动态取值:
+// 双刀且挂着镜像分身时喂 4331002, 其它情况原样 4111002 ---- 隐士/夜行者不受影响。
+// ============================================================
+int   g_nDBShadowSkillId = 4111002;
+
+static const DWORD kDBShadowSkillBack = 0x0078DFE6;
+
+__declspec(naked) void DualBlade_ShadowSkillId_cave() {
+    __asm {
+        // ★ 输出槽必须继续用原生的 dword_BF005C: 就在 5 条指令之后,
+        //   0x78DFEF `mov eax, dword_BF005C` 是硬编码读这个槽拿 SKILLENTRY* 的
+        //   (0x78DFFA -> [ebp+var_74] -> 影子比例)。GetSkillLevel 刚写完就读,
+        //   中间没有任何插入点, 所以不存在串味问题; 用别的槽反而会让它读到旧值。
+        // 非双刀(或没挂镜像分身) -> 只把技能 ID 换回原生的 4111002。
+        cmp     dword ptr [g_nDBShadowSkillId], 4215FAh   ; 4331002 = 镜像分身
+        jne     use_native
+        push    0BF005Ch                 ; 原生槽: push offset dword_BF005C
+        push    4215FAh                  ; ★ 4331002 -> 影子比例取自镜像分身自己
+        jmp     kDBShadowSkillBack
+use_native:
+        push    0BF005Ch
+        push    3EBA9Ah                  ; 4111002 (隐士影分身, 原生行为)
+        jmp     kDBShadowSkillBack
+    }
+}
+
+void AttachDualBladeShadowSkillId() {
+    unsigned char* p = (unsigned char*)0x0078DFDC;
+    // 0x78DFDC: push offset dword_BF005C  (68 5C 00 BF 00)
+    // 0x78DFE1: push 3EBA9Ah              (68 9A BA 3E 00)
+    if (p[0] != 0x68 || p[1] != 0x5C || p[2] != 0x00 || p[3] != 0xBF || p[4] != 0x00 ||
+        p[5] != 0x68 || p[6] != 0x9A || p[7] != 0xBA || p[8] != 0x3E || p[9] != 0x00) {
+        LOG_WARN("[DualBlade] shadow-skillid: unexpected bytes @0x78DFDC (%02X %02X %02X %02X %02X), skip",
+                 p[0], p[1], p[2], p[3], p[4]);
+        return;
+    }
+    CodeCave((uintptr_t)p, &DualBlade_ShadowSkillId_cave, 10);
+    LOG_INFO("[DualBlade] shadow-skillid cave @0x78DFDC (PDamage shadow ratio <- mirror skill)");
+}
+
+// ============================================================
+// 镜像分身(4331002) 影子半段开关 ---- 让 PDamage 真的去算"影子那一半"
+// ------------------------------------------------------------
+// v83 CalcDamage::PDamage(0x7901DD 起) 本来就有完整的影子半段:
+//     if (arg_2C == 0) goto 本体_only;          // 0x7901E1   ★ 这个开关
+//     if (skill == 4121003) goto 本体_only;     // 0x7901EE   排除技能
+//     nHalf = nSeg / 2;                         // 0x7901FF sar edi,1
+//     if (i < nHalf) goto 本体_only;            // 0x790203   前半 = 本体
+//     ratio = GetLevelData(shadowSkill, lv).x;  // 0x79021A fuse(LevelData+0x148)
+//     dmg[i] = dmg[i-nHalf] * ratio / 100;      // 0x79023C imul / idiv 100  ★ 影子那一半
+// 其中 shadowSkill 就是 0x78DFDC 那个 GetSkillLevel(cd, 4111002/4331002) 取到的技能。
+//
+// 两个调用点的实测参数对齐(call 前倒数第 10 个 push = [ebp+0x2C]):
+//   TryDoingShootAttack 0x954CBD : push 1                  <- 有影子, 打开开关
+//   TryDoingMeleeAttack 0x951E22 : push esi (恒为 0)       <- 从没打开过 ★
+// 所以 v83 的双刀近战永远只有本体那半段; 这里把它接上。
+//
+// ★ 语义天然就是"追加": 段数 x2 之后前半是本体(原伤害)、后半是影子(比例伤害),
+//   不是把伤害平摊, 也不是额外插一段。
+// ============================================================
+// [2026-09-22 删除] 原 AttachDualBladeShadowFlag: 在 PDamage 调用点(0x951E22)把
+//   `push esi` 换成 `push 1`, 想打开 arg_2C —— 实测那个槽不是 PDamage 读的
+//   [ebp+0x34], 影子分支从未进入(加了取值点日志后一条都没打出来)。
+//   开关改到 PDamage 内部判据处: AttachDualBladeShadowGate @0x7901DD。
+
+// ============================================================
+// 双刀二段跳(4321003) 的技能特效 ---- 接上对应技能的特效路径
+// ------------------------------------------------------------
+// v83 CUserLocal::DoActiveSkill_BoundJump(0x96BE38) 硬编码了三个能出特效的二段跳:
+//     0096BF04  cmp eax, 0A9634Dh   ; 11101005 骑士团·破风使者 -> StringPool[0x13EC]
+//     0096BF0B  cmp eax, 0D72A0Ch   ; 14101004 夜行者        -> StringPool[0xAA9]
+//     0096BEF8  mov ebx, 3EBA9Eh    ; 4111006  隐士          -> StringPool[0xAA8]
+//   路径选择在 0x96C056..0x96C073:
+//     0096C052  and [ebp+var_14], 0       ; 先清空
+//     0096C056  cmp [ebp+var_10], ebx     ; == 4111006 -> 0x96C0D4 (0xAA8)
+//     0096C067  cmp [ebp+var_10], ebx     ; == 11101005 -> 0x96C0A4 (0x13EC)
+//     0096C06C  cmp [ebp+var_10], D72A0Ch ; == 14101004 -> 0x96C079 (0xAA9)
+//     0096C073  jnz loc_96C107            ; ★ 其余(含双刀 4321003) -> 空路径, 没特效
+//   var_14 随后喂给 CAnimationDisplayer::Effect_General。
+//
+// 双刀的二段跳在 v95 的技能数据里没有 effect 节点(只有 icon/level), 它属于盗贼系,
+// 二段跳的视觉与隐士同源, 所以这里让 4321003 复用隐士那条路径(0xAA8)。
+// 只动"选路径"这一段, 不碰 [ebp+var_10] 本身(它还决定二段跳位移, 动不得)。
+// ============================================================
+static const DWORD kBoundJumpAA8   = 0x0096C0D4;   // StringPool[0xAA8] 分支
+static const DWORD kBoundJumpAA9   = 0x0096C079;   // StringPool[0xAA9] 分支
+static const DWORD kBoundJumpEmpty = 0x0096C107;   // 空路径 (原生 fall-through)
+
+__declspec(naked) void DualBlade_BoundJumpPath_cave() {
+    __asm {
+        cmp     dword ptr [ebp-10h], 0D72A0Ch    // 重放原指令: 夜行者 14101004
+        jz      bj_aa9
+        // ★ 4321003(双刀) -> 0x96C0D4, 拿到 StringPool[0xAA8] = "BasicEff.img/Flying"
+        //   (飞侠二段跳的翅膀)。这只是"给个有内容的路径", 真正的特效由
+        //   AnimCreate_Hook 把 Flying 换成 DoubleJump ---- v83 的 StringPool 里
+        //   没有 DoubleJump 这个索引(那是 95 新增的节点), 只能在这一层换。
+        cmp     dword ptr [ebp-10h], 41EEEBh     // 4321003
+        jz      bj_aa8
+        jmp     kBoundJumpEmpty
+    bj_aa9:
+        jmp     kBoundJumpAA9
+    bj_aa8:
+        jmp     kBoundJumpAA8
+    }
+}
+
+void AttachDualBladeBoundJumpPath() {
+    unsigned char* p = (unsigned char*)0x0096C06C;
+    // 0x96C06C: 81 7D F0 0C 2A D7 00   cmp dword ptr [ebp-10h], 0D72A0Ch
+    // 0x96C073: 0F 85 8E 00 00 00      jnz loc_96C107
+    const unsigned char kOrig[7] = { 0x81, 0x7D, 0xF0, 0x0C, 0x2A, 0xD7, 0x00 };
+    if (memcmp(p, kOrig, sizeof(kOrig)) != 0 || p[7] != 0x0F || p[8] != 0x85) {
+        LOG_WARN("[DualBlade] boundjump-path: unexpected bytes @0x96C06C (%02X %02X %02X %02X %02X), skip",
+                 p[0], p[1], p[2], p[3], p[4]);
+        return;
+    }
+    CodeCave((uintptr_t)p, &DualBlade_BoundJumpPath_cave, 13);
+    LOG_INFO("[DualBlade] boundjump-path cave @0x96C06C (4321003 -> 0xAA8 path, then Flying->DoubleJump in AnimCreate)");
+}
+
+void AttachDualBladeShadowSegments() {
+    unsigned char* p = (unsigned char*)0x00951C08;
+    // 0x951C08: 83 7D EC 00        cmp dword ptr [ebp-14h], 0
+    // 0x951C0C: 0F 8E xx xx xx xx  jle loc_951CA2
+    if (p[0] != 0x83 || p[1] != 0x7D || p[2] != 0xEC || p[3] != 0x00 ||
+        p[4] != 0x0F || p[5] != 0x8E) {
+        LOG_WARN("[DualBlade] shadow-seg: unexpected bytes @0x951C08 (%02X %02X %02X %02X %02X %02X), skip",
+                 p[0], p[1], p[2], p[3], p[4], p[5]);
+        return;
+    }
+    CodeCave((uintptr_t)p, &DualBlade_ShadowSeg_cave, 10);
+    LOG_INFO("[DualBlade] shadow-seg cave @0x951C08 (SHADOWPARTNER -> segment x2, 95-style factor)");
+}
+
+// ============================================================
+// 镜像分身伤害上报 (客户端 -> 服务端, 自定义包 0x3713 sub=6)   [2026-09-22]
+// ------------------------------------------------------------
+// 目的: 让"镜像分身的伤害"在伤害统计里作为独立技能(4331002)统计, 而不是并进攻击技能。
+//
+// 为什么必须由客户端报, 服务端自己拆不出来:
+//   服务端手里只有攻击包里的段值, 它能做的只有"取后半段"这种**猜测**, 而这个猜测在
+//   双刀的段数规则下不成立:
+//     * 例外技能(4331003/4321002/4341003..4341004)客户端**不翻段** -> 后半段其实是本体,
+//       服务端照切 -> 本体行只剩一半 + 凭空多一行镜像分身
+//     * 段数 min(2N,15) 撞到 15 时是奇数 -> 服务端 `%2==0` 护栏整段跳过 -> 一点都不拆
+//   段值是谁算的, 就只有谁知道 —— 所以在这里直接算给它。
+//
+// 为什么要**先发上报包、再发攻击包**:
+//   同一个 TCP 流按序处理, 攻击包到达 dealDamage 时服务端才拿得到这个数。
+//   所以不能等攻击包发完再报 —— 必须在攻击包 send 之前把上报包塞进去。
+//
+// 取数点 = 攻击包逐段写出去的那个循环(v83 本 exe 实测反汇编):
+//   0x952B0C  39 75 A8        cmp  [ebp-58h], esi      ; v292 = 段数(插件翻过倍的那个)
+//   0x952B11  8D 47 18        lea  eax, [edi+18h]      ; 段值数组 = 怪物记录 + 24
+//   0x952B14  89 45 10        mov  [ebp+10h], eax      ; a4 = 数组指针
+//   0x952B1A  89 45 1C        mov  [ebp+1Ch], eax(v292); a1 = 剩余段数
+//   0x952B1D  8B 45 10        mov  eax, [ebp+10h]  <┐  cave A 挂这里
+//   0x952B20  FF 30           push dword ptr [eax] ┘
+//   0x952B22  8D 8D 78FF FFFF lea  ecx, [ebp-88h]     ; COutPacket
+//   0x952B28  E8 79 3A ABFF  call 0x4065A0           ; COutPacket::Encode4
+//   0x952B2D  83 45 10 04     add  [ebp+10h], 4
+//   0x952B31  FF 4D 1C        dec  [ebp+1Ch]
+//   0x952B34  75 E7           jnz  0x952B1D
+//   ...
+//   0x952BCD  E8 0FC4BDFF     call 0x52EFE1      <──── cave B 挂这里(攻击包 send)
+//
+// 段序号 i = v292 - a1, 所以"属于影子那半段" <=> a1 <= g_dbMirrorShadowStart。
+// 全部状态都在 ebp 上, 不需要猜任何寄存器。
+// ============================================================
+static const DWORD kDBMirrorSegBack  = 0x00952B22;   // 原指令 2 之后
+static const DWORD kDBMirrorSendBack = 0x00952BD2;   // 原 call 之后
+
+extern "C" void DualBlade_ResetMirrorShadowAcc(void) {
+    g_dbMirrorShadowAccLo = 0;
+    g_dbMirrorShadowAccHi = 0;
+    g_dbMirrorBodyAccLo = 0;
+    g_dbMirrorBodyAccHi = 0;
+    g_dbMirrorSegTotal = 0;
+    g_dbMirrorDoubled = 0;
+    g_dbMirrorShadowStart = 0;
+}
+
+// 上报: 0x3713 sub=6 { u8 有效标志, u32 lo, u32 hi }
+//   —— 小端序, 与服务端 readLong() 一致(COutPacket 没有 Encode8, 两个 Encode4 的
+//      字节序列就是一个小端 u64)。
+//   标志=1: 本次攻击追加过影子段, lo/hi = 镜像分身实际打出的伤害。
+//   标志=0: 本次攻击没有影子(例外技能 / 没挂 buff)。**这种情况也要发** ——
+//           服务端要能把"影子=0"和"客户端没上报"分开, 否则一退回猜测,
+//           例外技能又会被它误切一半。
+extern "C" void DualBlade_FlushMirrorShadowReport(void) {
+    const int nDoubled = g_dbMirrorDoubled;
+    const unsigned int lo = g_dbMirrorShadowAccLo;
+    const unsigned int hi = g_dbMirrorShadowAccHi;
+    const unsigned int bLo = g_dbMirrorBodyAccLo;
+    const unsigned int bHi = g_dbMirrorBodyAccHi;
+    const int nSeg = g_dbMirrorSegTotal;
+    const int nHalf = g_dbMirrorShadowStart;
+
+    // ★ 对账日志: 一次攻击里"本体/影子/总共"三个数全部打出来。
+    //   影子 = 本体 x ratio/100, ratio <= 100(4331002 最高 80), 所以影子**不可能**比本体大。
+    //   一旦看到 shadow > body, 就是比例那一步取错值了。
+    static int s_nDmgLogged = 0;
+    if (s_nDmgLogged < 60) {
+        ++s_nDmgLogged;
+        LOG_INFO("[DBMIRROR-DMG] seg=%d half=%d doubled=%d | body=%u shadow=%u total=%u | bHi=%u sHi=%u",
+                 nSeg, nHalf, nDoubled ? 1 : 0, bLo, lo, (unsigned int)((unsigned long long)bLo + lo),
+                 bHi, hi);
+    }
+
+    g_dbMirrorShadowAccLo = 0;
+    g_dbMirrorShadowAccHi = 0;
+    g_dbMirrorBodyAccLo = 0;
+    g_dbMirrorBodyAccHi = 0;
+    g_dbMirrorSegTotal = 0;
+    g_dbMirrorDoubled = 0;
+    g_dbMirrorShadowStart = 0;
+
+    // 本端压根没影子、也没累加到东西 -> 不必浪费一个包(其它职业 / 其它攻击路径)。
+    // 双刀挂着影子时(g_nDBShadowPartner != 0)每次攻击都要报, 哪怕份额是 0。
+    if (g_nDBShadowPartner == 0 && nDoubled == 0 && lo == 0 && hi == 0) {
         return;
     }
 
-    const DWORD rel32 = *(const DWORD*)(p + 6);
-    g_dwEncode1          = (DWORD)(DWORD_PTR)(p + 10) + rel32;  // Encode1 真实入口
-    g_dwNormalAttackBack = (DWORD)(DWORD_PTR)(p + 0x0A);        // 跳回 call 之后 (push 0, v83 @0x957769)
+    if (!CClientSocket::IsInstantiated()) {
+        return;
+    }
 
-    CodeCave(p, &NormalAttack_DualBlade_cave, 5);   // 覆盖 push 1 + lea ecx (5 字节)
+    COutPacket packet(0x3713);          // CUSTOM_PACKET
+    packet.Encode1(6);                  // sub = MIRROR_SHADOW_REPORT
+    packet.Encode1(static_cast<unsigned char>(nDoubled ? 1 : 0));
+    packet.Encode4(lo);
+    packet.Encode4(hi);
+    CClientSocket::GetInstance()->SendPacket(packet);
 
-    LOG_INFO("[DualBlade] NormalAttack dual-blade attackCount cave @0x%08X (Encode1@0x%08X, back=%08X)",
-             (uintptr_t)p, g_dwEncode1, g_dwNormalAttackBack);
-
-
+    static int s_nLogged = 0;
+    if (s_nLogged < 30) {
+        ++s_nLogged;
+        LOG_INFO("[DualBlade] mirror report: valid=%d shadow=%u hi=%u -> 0x3713 sub=6",
+                 nDoubled ? 1 : 0, lo, hi);
+    }
 }
 
+// cave A: 逐段写包时, 把影子那半段累加起来
+__declspec(naked) void DualBlade_MirrorSegAcc_cave() {
+    __asm {
+        push    eax
+        push    ecx
+        push    edx
+
+        // ★ 每一段都取出来: 先判断它是本体段还是影子段, 然后**分别累加**。
+        //   这样 flush 时才能一眼看清"本体是多少 / 影子是多少 / 总共是多少",
+        //   而不是只有一个影子的数(那个数看不出对错)。
+        mov     edx, [ebp+10h]              // a4 = 段值指针
+        mov     edx, [edx]                  // 本段最终值
+        test    edx, edx
+        jns     acc_pos
+        add     edx, 7FFFFFFFh              // 暴击编码解码(与服务端 dptDecode 一致)
+    acc_pos:
+
+        cmp     dword ptr [g_dbMirrorDoubled], 0
+        je      acc_body                    // 本次没翻段 -> 全是本体
+
+        mov     ecx, dword ptr [g_dbMirrorShadowStart]
+        cmp     [ebp+1Ch], ecx              // 剩余段数 <= 影子起点 ?
+        jg      acc_body                    //   还在本体段
+
+        add     dword ptr [g_dbMirrorShadowAccLo], edx
+        adc     dword ptr [g_dbMirrorShadowAccHi], 0
+        jmp     acc_skip
+
+    acc_body:
+        add     dword ptr [g_dbMirrorBodyAccLo], edx
+        adc     dword ptr [g_dbMirrorBodyAccHi], 0
+
+    acc_skip:
+        pop     edx
+        pop     ecx
+        pop     eax
+        mov     eax, [ebp+10h]              // 原指令 1
+        push    dword ptr [eax]             // 原指令 2
+        jmp     kDBMirrorSegBack
+    }
+}
+
+// cave B: 攻击包 send 之前, 先把上报包发出去
+__declspec(naked) void DualBlade_MirrorReport_cave() {
+    __asm {
+        pushad
+        call    DualBlade_FlushMirrorShadowReport   // __cdecl 无参
+        popad
+        mov     eax, 052EFE1h                       // 原 call 0x52EFE1 (绝对化, 不能用相对)
+        call    eax
+        jmp     kDBMirrorSendBack
+    }
+}
+
+// ============================================================
+// [2026-09-22] 影子分支开关 ---- 在 PDamage 内部直接开, 不再靠参数槽对齐
+// ------------------------------------------------------------
+// 原来是在 TryDoingMeleeAttack 的 PDamage 调用点把 `push esi` 换成 `push 1`
+// (AttachDualBladeShadowFlag @0x951E22)。日志证明那一下**没落到 PDamage 读的
+// arg_2C**([ebp+0x34]): [DBMIRROR-RATIO] 一条都没打出来, 也就是影子分支从未进入,
+// 后半段就是又独立 roll 了一遍本体伤害 -> 影子≈本体(实测 98.5%), 随机还会超过本体。
+//
+// 这里改成直接在判据处接管, 不再猜参数位置:
+//     007901DD  83 7D 34 00        cmp  [ebp+arg_2C], 0      ; arg_2C = [ebp+0x34]
+//     007901E1  0F 84 A8 00 00 00  jz   loc_79028F           ; ★ 跳过整个影子分支
+//     007901E7  81 7D ?? 3EE1ABh   cmp  [ebp+var_28], 3EE1ABh
+// 两处目标: 0x7901E7 = 继续走影子分支, 0x79028F = 原生跳过。
+//
+// ★ 判据必须是"本次攻击真的翻了段"(g_dbMirrorDoubled), 不能只看 buff:
+//   例外技能(4331003/4321002/4341003..4341004) factor=1, 段数没翻倍 ——
+//   这时后一半**全是本体段**, 再让 PDamage 按比例覆盖就把本体打没了。
+// ============================================================
+static const DWORD kDBShadowGateGo   = 0x007901E7;   // 继续原生 -> 走影子分支
+static const DWORD kDBShadowGateSkip = 0x0079028F;   // 原生跳过
+
+__declspec(naked) void DualBlade_ShadowGate_cave() {
+    __asm {
+        cmp     dword ptr [g_dbMirrorDoubled], 0
+        je      short gate_skip
+        jmp     kDBShadowGateGo
+    gate_skip:
+        jmp     kDBShadowGateSkip
+    }
+}
+
+static void AttachDualBladeShadowGate() {
+    const unsigned char kWant[10] = {
+        0x83, 0x7D, 0x34, 0x00,                 // cmp dword ptr [ebp+34h], 0
+        0x0F, 0x84, 0xA8, 0x00, 0x00, 0x00      // jz  loc_79028F
+    };
+    unsigned char* p = (unsigned char*)0x007901DD;
+    if (memcmp(p, kWant, sizeof(kWant)) != 0) {
+        LOG_WARN("[DualBlade] shadow-gate: unexpected bytes @0x7901DD (%02X %02X %02X %02X %02X), skip",
+                 p[0], p[1], p[2], p[3], p[4]);
+        return;
+    }
+    CodeCave((uintptr_t)p, &DualBlade_ShadowGate_cave, 10);
+    LOG_INFO("[DualBlade] shadow-gate cave @0x7901DD (PDamage 影子分支: 只有翻段时才开)");
+}
+
+// ============================================================
+// [2026-09-22 删除] 影子比例取值点的诊断钩子(0x79022D / 0x790265)。
+//   它完成了使命: 实测 ratio = 70, 取自 levelData +0x13C(arg_30 == 0 那条分支),
+//   影子 = 本体 x 70 / 100, 与 [DBMIRROR-DMG] 的 shadow/body 完全对得上。
+//   取值点备忘(以后要看再照这个挂):
+//     00790215  call  SKILLENTRY::GetLevelData(影子技能, 等级)
+//     00790226  call  ZtlSecureFuse<J>          ; eax = ratio
+//     0079022D  mov   edx, eax                  ; +0x148 那条路
+//     00790265  mov   edx, eax                  ; +0x13C 那条路
+//   两处原始 5 字节都是: 8B D0 8B 45 40
+// ============================================================
+
+void AttachDualBladeMirrorReport() {
+    // ---- cave A: 段值累加 ----
+    unsigned char* pA = (unsigned char*)0x00952B1D;
+    // 0x952B1D: 8B 45 10   mov  eax, [ebp+10h]
+    // 0x952B20: FF 30      push dword ptr [eax]
+    if (pA[0] != 0x8B || pA[1] != 0x45 || pA[2] != 0x10 ||
+        pA[3] != 0xFF || pA[4] != 0x30) {
+        LOG_WARN("[DualBlade] mirror-report: unexpected bytes @0x952B1D (%02X %02X %02X %02X %02X), skip",
+                 pA[0], pA[1], pA[2], pA[3], pA[4]);
+        return;
+    }
+    CodeCave((uintptr_t)pA, &DualBlade_MirrorSegAcc_cave, 5);
+    LOG_INFO("[DualBlade] mirror-report cave A @0x952B1D (shadow half accumulated)");
+
+    // ---- cave B: 发包前上报 ----
+    unsigned char* pB = (unsigned char*)0x00952BCD;
+    // 0x952BCD: E8 0F C4 BD FF   call 0x52EFE1
+    if (pB[0] != 0xE8 ||
+        pB[1] != 0x0F || pB[2] != 0xC4 || pB[3] != 0xBD || pB[4] != 0xFF) {
+        LOG_WARN("[DualBlade] mirror-report: unexpected bytes @0x952BCD (%02X %02X %02X %02X %02X), skip",
+                 pB[0], pB[1], pB[2], pB[3], pB[4]);
+        return;
+    }
+    CodeCave((uintptr_t)pB, &DualBlade_MirrorReport_cave, 5);
+    LOG_INFO("[DualBlade] mirror-report cave B @0x952BCD (report 0x3713 sub=6 before attack packet)");
+}
+
+void AttachDualBladeTwoHitDamage() {
+    unsigned char* p = (unsigned char*)0x00951C00;
+    if (p[0] != 0x89 || p[1] != 0x45 || p[2] != 0xA8 || p[3] != 0xEB || p[4] != 0x03) {
+        LOG_WARN("[DualBlade] two-hit: unexpected bytes @0x951C00 (%02X %02X %02X %02X %02X), skip",
+                 p[0], p[1], p[2], p[3], p[4]);
+        return;
+    }
+    CodeCave((uintptr_t)p, &DualBlade_TwoHit_cave, 5);
+    LOG_INFO("[DualBlade] two-hit cave @0x951C00 (normal attack v292 1->2)");
+}
+
+// ============================================================
+// PATCH S: 残影表扩表（162 -> 180）+ 全量清零  [2026-09-19]
+//
+// ★ 真修复，不是兜底。
+// 根因（CActionMan::GetWeaponAfterImage @0x40AC78，IDA 反编译实证）：
+//   sub_416864(162) / sub_416942(162)：按参数分配。sub_416864 内部是
+//     ZAllocEx<ZAllocAnonSelector>::Alloc(4*a2 + 4) ---- 每项 4 字节的指针数组，
+//     count 存在 data-4，每项由 sub_41EA97 初始化。
+//   memset(*(v76 + 16), 0, 2592)：只清 2592 字节 = 54 项x48，其余项仍是未初始化堆内存。
+//   while (v74 < 7776)：162x48 的填充循环。
+//   => 动作表扩表后新增的【动作码 162..179】索引这张残影表时越界，把表后面的堆数据
+//      当成指针解引用 ---- CreateAfterimageLayer 的 mov edi,[eax-4] 崩
+//      （crash 0x414350，ecx=0xA6=166）。
+//
+// 修法: 像动作表那样给残影表"扩表" ---- 三处硬编码改成 180 / 8640：
+//   0x40ACDA  mov esi, 0A2h             (BE A2 00 00 00) -> 0B4h   容量 162 -> 180
+//             （esi 同时传给 sub_416864 与 sub_416942，改一处两个表都扩）
+//   0x40ACFE  push 0A20h (2592)         (68 20 0A 00 00) -> 21C0h  清零覆盖全部 180 项
+//   0x40B2A2  cmp [ebp+var_30], 1E60h (7776)             -> 21C0h  填充循环覆盖全部
+// ============================================================
+static bool PatchCodeBytes(void* pAddr, const unsigned char* pNew, size_t nLen) {
+    if (!pAddr || !pNew || nLen == 0) {
+        return false;
+    }
+    DWORD flOld = 0;
+    if (!VirtualProtect(pAddr, nLen, PAGE_EXECUTE_READWRITE, &flOld)) {
+        return false;
+    }
+    std::memcpy(pAddr, pNew, nLen);
+    DWORD flDummy = 0;
+    VirtualProtect(pAddr, nLen, flOld, &flDummy);
+    return true;
+}
+
+// ============================================================
+//  PATCH S2：CreateAfterimageLayer 对"注入动作码(>=162)"跳过残影创建
+//
+//  崩点实证（crash_veh 2026-09-19 19:17，IDA 核实）：
+//    CActionMan::CreateAfterimageLayer @0x4141E8（size 0x1DE）
+//      v13 = *(*(afterimage + 12) + 4 * nActionCode);   // 按动作码索引，4 字节/项
+//      v14 = *(v13 - 4);                                // ← AV @0x414350, ecx=0xA6(=166)
+//  该表容量由 GetWeaponAfterImage 内 sub_416864(esi) 决定（原生 162）。
+//  上面的扩表 patch 只对"patch 之后新建"的表生效；一旦用到的是旧表(162)，
+//  注入的 162..179 仍会越界取到垃圾指针 -> AV。
+//
+//  v83 本就没有双刀的 Afterimage.wz：双刀残影在 v83 里本来就不存在。
+//  所以对注入动作码直接不创建残影层 ---- 既不越界，也符合 v83 原生表现。
+// ============================================================
+typedef void(__thiscall* fnCreateAfterimageLayer)(void* pThis, void* argBstr, int nActionCode, void* pLayer);
+static fnCreateAfterimageLayer g_origCreateAfterimageLayer = nullptr;
+
+// ★★ 2026-09-20 撤销"换成 O 系列兄弟码"的做法（画蛇添足）：
+//   残影是【武器驱动】的：Afterimage/<武器残影名>/<攻击类型槽>/<动作名>。
+//   引擎侧残影表的容量/清零/填充已在 AttachDualBladeAfterimageLayerGuard 的
+//   1)~3) 扩到 273 ---- 自定义码 179/180/181 的残影项由【引擎自己按动作名】建，
+//   攻击类型槽 10 里就是 swingD1/swingD2/stabD1 的官方数据 -> 原样传码即可，
+//   不做任何系列替换。
+//   之前"残影偶尔不生效 + 渲染崩溃 + 退出崩溃"的真正根因是【副手残影名 bstr 的
+//   所有权】（每次调用重赋值静态 bstr，引擎持有的 Data_t 被提前释放）----
+//   已另行修复：new 常驻 + 交给引擎前 AddRef，与动作码无关。
+// ---- 残影诊断辅助（SEH 与 C++ EH 不能同函数混用 C2712/C2713，故拆开）----
+static const wchar_t* SafeReadBstrW(void* pData) {
+    const wchar_t* p = nullptr;
+    __try {
+        p = pData ? *reinterpret_cast<const wchar_t**>(pData) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        p = nullptr;
+    }
+    return p;
+}
+
+static bool WzNodeExists(const wchar_t* pPath) {
+    bool bOk = false;
+    try {
+        IWzPropertyPtr pInfo = get_rm()->GetObjectA(pPath).GetUnknown();
+        bOk = (pInfo != nullptr);
+    } catch (...) {
+        bOk = false;
+    }
+    return bOk;
+}
+
+static void __fastcall CreateAfterimageLayer_CodeGuard(void* pThis, void* /*edx*/,
+                                                      void* argBstr, int nActionCode, void* pLayer) {
+    // ★★ 2026-09-20 诊断：武器驱动链路的最后一环 ----
+    //   Afterimage/<武器残影名>/<攻击类型槽>/<动作名> 在【引擎自己的 WZ 管理器】里
+    //   是否解析得到（工具读文件可能和游戏运行时读到的不一致，以引擎为准）。
+    //   对双刀三式各做一次：报告 1..16 哪些槽下有该动作名。
+    static int s_nDiag = 0;
+    if (s_nDiag < 6) {
+        static int s_nD1 = -2;
+        static int s_nD2 = -2;
+        static int s_nStab = -2;
+        if (s_nD1 == -2) {
+            s_nD1   = ActionTableExpand_FindNewActionCode(L"swingD1");
+            s_nD2   = ActionTableExpand_FindNewActionCode(L"swingD2");
+            s_nStab = ActionTableExpand_FindNewActionCode(L"stabD1");
+        }
+        const wchar_t* pAct = nullptr;
+        if (nActionCode == s_nD1) {
+            pAct = L"swingD1";
+        } else if (nActionCode == s_nD2) {
+            pAct = L"swingD2";
+        } else if (nActionCode == s_nStab) {
+            pAct = L"stabD1";
+        }
+        if (pAct) {
+            ++s_nDiag;
+            const wchar_t* pUol = SafeReadBstrW(argBstr);
+            int nUolLen = 0;
+            if (pUol) {
+                while (nUolLen < 32 && pUol[nUolLen]) {
+                    ++nUolLen;
+                }
+            }
+            int nSlot = 0;
+            {
+                void* pUser = *reinterpret_cast<void**>(0x00BEBF98);
+                if (pUser) {
+                    nSlot = *reinterpret_cast<int*>(static_cast<char*>(pUser) + 0x4F8);
+                }
+            }
+            wchar_t szFound[128] = L"";
+            for (int s = 1; s <= 16; ++s) {
+                wchar_t szPath[192];
+                _snwprintf_s(szPath, _countof(szPath), _TRUNCATE,
+                             L"Character/Afterimage/%ls.img/%d/%ls",
+                             (pUol && nUolLen) ? pUol : L"?", s, pAct);
+                if (WzNodeExists(szPath)) {
+                    wchar_t szOne[16];
+                    _snwprintf_s(szOne, _countof(szOne), _TRUNCATE, L"%d,", s);
+                    wcsncat_s(szFound, _countof(szFound), szOne, _TRUNCATE);
+                }
+            }
+            LOG_INFO("[DualBlade] AI-diag code=%d uol=%ls act=%ls slot=%d found=[%ls]",
+                     nActionCode, (pUol && nUolLen) ? pUol : L"?", pAct, nSlot, szFound);
+        }
+    }
+    if (nActionCode >= 162) {
+        const int nCap = g_nLastAfterimageArrCount;
+        if (nCap > nActionCode) {
+            // 表容量足够（扩表 180 生效）-> 索引合法，照常创建残影，不砍功能
+            static int s_nPass = 0;
+            if (s_nPass < 4) {
+                ++s_nPass;
+                LOG_INFO("[DualBlade] CreateAfterimageLayer: code=%d within capacity=%d -> native",
+                         nActionCode, nCap);
+            }
+            if (g_origCreateAfterimageLayer) {
+                g_origCreateAfterimageLayer(pThis, argBstr, nActionCode, pLayer);
+            }
+            return;
+        }
+        // 容量不足（旧表 162）-> 索引会越界，只能跳过，否则 AV@0x414350
+        static int s_nSkip = 0;
+        if (s_nSkip < 8) {
+            ++s_nSkip;
+            LOG_WARN("[DualBlade] CreateAfterimageLayer: code=%d beyond afterimage capacity=%d "
+                     "-> skip (would be AV@0x414350)", nActionCode, nCap);
+        }
+        return;
+    }
+    if (g_origCreateAfterimageLayer) {
+        g_origCreateAfterimageLayer(pThis, argBstr, nActionCode, pLayer);
+    }
+}
+
+void AttachDualBladeAfterimageLayerGuard() {
+    // 0) 每项构造函数（cdecl，sub_41EA97@0x41EA97）：重建"按动作码索引"的数组时
+    //    用它逐个初始化新增项。ZAlloc 依赖 AttachDualBladeButton() 已解析好的
+    //    g_pZAllocFn / g_nZAllocPool（本文件调用序里 Button 更早，已保证）。
+    g_fnAfterimageItemCtor = (fnAfterimageItemCtor)0x0041EA97;
+    // ★★ 上限统一对齐 95 的 273（不再只扩到 180）
+    //   95 的 ACTIONINFO 数组容量 = 273，残影表按动作码索引，容量必须同步 >=273，
+    //   否则动作码 180..272 索引残影表仍会越界。
+    //     容量   162 -> 273   (0x111)
+    //     清零   2592 -> 13104 (273 x 48 = 0x3330)
+    //     填充   7776 -> 13104
+    // 1) 表容量 162 -> 273
+    {
+        unsigned char* p = (unsigned char*)0x0040ACDA;
+        if (p[0] == 0xBE && p[1] == 0xA2 && p[2] == 0x00 && p[3] == 0x00 && p[4] == 0x00) {
+            static const unsigned char nb[5] = { 0xBE, 0x11, 0x01, 0x00, 0x00 };
+            if (PatchCodeBytes(p, nb, 5)) {
+                LOG_INFO("[DualBlade] afterimage table expand: capacity 162 -> 273 @0x40ACDA");
+            }
+        } else {
+            LOG_WARN("[DualBlade] afterimage capacity: unexpected bytes @0x40ACDA (%02X %02X %02X %02X %02X)",
+                     p[0], p[1], p[2], p[3], p[4]);
+        }
+    }
+    // 2) 清零大小 2592 -> 13104（273 x 48）
+    {
+        unsigned char* p = (unsigned char*)0x0040ACFE;
+        if (p[0] == 0x68 && p[1] == 0x20 && p[2] == 0x0A && p[3] == 0x00 && p[4] == 0x00) {
+            static const unsigned char nb[5] = { 0x68, 0x30, 0x33, 0x00, 0x00 };
+            if (PatchCodeBytes(p, nb, 5)) {
+                LOG_INFO("[DualBlade] afterimage table expand: memset 2592 -> 13104 @0x40ACFE");
+            }
+        } else {
+            LOG_WARN("[DualBlade] afterimage memset: unexpected bytes @0x40ACFE (%02X %02X %02X %02X %02X)",
+                     p[0], p[1], p[2], p[3], p[4]);
+        }
+    }
+    // 3) 填充循环上限 7776 -> 13104（imm32 位于指令第 4..7 字节）
+    {
+        unsigned char* p = (unsigned char*)0x0040B2A2;
+        if (p[0] == 0x81 && p[1] == 0x7D && p[3] == 0x60 && p[4] == 0x1E && p[5] == 0x00 && p[6] == 0x00) {
+            static const unsigned char nb[4] = { 0x30, 0x33, 0x00, 0x00 };
+            if (PatchCodeBytes(p + 3, nb, 4)) {
+                LOG_INFO("[DualBlade] afterimage table expand: fill loop 7776 -> 13104 @0x40B2A2");
+            }
+        } else {
+            LOG_WARN("[DualBlade] afterimage loop: unexpected bytes @0x40B2A2 (%02X %02X %02X %02X %02X %02X %02X)",
+                     p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
+        }
+    }
+    // 4) CreateAfterimageLayer: 注入动作码(>=162) 跳过残影创建（止 AV@0x414350）
+    if (!g_origCreateAfterimageLayer) {
+        void* pCAL = (void*)0x004141E8;
+        bool bOk = false;
+        __try {
+            if (!IsBadReadPtr(pCAL, 8)) {
+                g_origCreateAfterimageLayer = (fnCreateAfterimageLayer)pCAL;
+                AttachHook((void**)&g_origCreateAfterimageLayer,
+                           CastHook(&CreateAfterimageLayer_CodeGuard));
+                LOG_INFO("[DualBlade] CreateAfterimageLayer guard @0x004141E8");
+                bOk = true;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            bOk = false;
+        }
+        if (!bOk) {
+            LOG_WARN("[DualBlade] CreateAfterimageLayer guard NOT installed @0x004141E8");
+        }
+    }
+}
+
+
+// ============================================================
+// PATCH SP: 镜像分身(4331002) 影子层分流 ---- 双刀直接摘出隐士影子层
+//
+// 崩溃链(crash_veh.txt 2026-09-21 12:50 + v83 IDA 实证):
+//   MapleStory.exe+0x52EFCB  CUser::PrepareActionLayer
+//     -> PrepareShadowPartnerActionLayer @0x92EFE9
+//        -> 0x92F468 call IWzGr2DLayer::Animate(...)   返回点 0x92F46D = 崩溃栈 #03
+//           -> GR2D_DX8.DLL+0xAC1A -> MapleStory.exe+0x26C10 -> GR2D_DX8.DLL+0x7998
+//              mov eax,[esi]  AV, esi=0x54698965 (野指针)
+//
+// 起因(v83 IDA 逐条确认):
+//   0x92F307  lea esi,[ebx+88h]          ; CAvatar
+//   0x92F31F  lea eax,[edi+edi*4]        ; eax = 5 * 当前动作码
+//   0x92F323  imul ecx,5DCh              ; idx(0/1) * 0x5DC
+//   0x92F328  mov ecx,[ecx+esi+0AC8h]    ; 影子帧表基址 = CAvatar+0xAC8 + idx*0x5DC
+//   0x92F32F  cmp [ecx+eax*4+8],0        ; 表项 +8 = 帧链表
+//   0x92F33D  call [eax+40h]             ; GetJobCode()
+//   0x92F346  idiv 3E8h                  ; job/1000 (仅区分骑士团)
+//   0x92F350  dec/neg/sbb; and 0FF676982h; add 0D75118h   ; 非骑士团恒为 4111002(隐士)
+//   0x92F360  call CActionMan::LoadShadowPartnerAction
+//   0x92F383  __CxxThrowException(CTerminateException)    ; 加载失败抛异常
+//   双刀技能用扩展动作码(日志: skill 4301001 -> action code 162), 表项越界
+//   => 读到非 0 野帧链表 => Animate 收到野 canvas 指针 => AV。
+//   同时 [DBTDM] DB-skill melee cast threw 0xC0000005 - swallowed(ret 0),
+//   技能释放被打断 => 只有一段伤害。
+//
+// v95 对照(IDA: GMS_v95.0_U_DEVM.i64):
+//   CUser::PrepareShadowPartnerActionLayer @0x8E1730 首行即
+//     cmp eax,2Bh / jz  -> GetJobCode()/10 == 43(双刀 430-434) 直接跳过整个函数;
+//   双刀改由 CUser::PrepareMirrorActionLayer @0x8DF7E0 渲染:
+//     循环 5 次 GetMirrorSrcLayer(i) 取玩家自身 5 个外观层
+//     (UnderCharacter/OverCharacter/UnderFace/Face/OverFace),
+//     CreateLayer(nZ=-2) + Putcolor(0xD0808080) + Putoverlay + RelMove(±50,50),
+//   完全不加载 Skill.wz 的影子帧 ---- 所以 4331002 没有 special 节点也不影响。
+//   v83 没有这套机制, 双刀必须从这里摘出去, 否则必然越界 AV。
+//
+// 本补丁: 进入 hook 后先取 GetJobCode(), job/10 == 43 直接 return 0
+//         (不建影子层、不进原生代码、不抛异常); 其余职业原样调用。
+//         段数翻倍由 SHADOWPARTNER 状态(SecondaryStat+0x42C)在攻击与伤害侧决定,
+//         与影子层渲染无关 ---- 这里只负责不再打断技能释放。
+// 注意: 与已删除的 PATCH SM(4341006 召唤物)、已停用的 PATCH SPX(资源ID改 4331002)无关。
+// ============================================================
+
+// ============================================================
+// PATCH MI: 镜像分身(4331002) 外观 ---- 复刻 v95 CUser::PrepareMirrorActionLayer(0x8DF7E0)
+//
+// v95 做法(逐条对照):
+//     if (fuse(nShadowPartner) == 0 || fuse(rShadowPartner) != 4331002 || ...) 释放 5 个镜像层
+//     else for (i = 0; i < 5; ++i) {
+//             pSrc = GetMirrorSrcLayer(i)        // 玩家自身的一个外观层
+//             CreateLayer(nZ = -2) -> mirror[i]
+//             Putoverlay(m_pLayerUnderFace)      // 层内容跟随玩家层
+//             Putcolor(0xD0808080)               // 半透明灰 = "自己的样子"
+//             Putorigin(源层 origin)             // 对齐
+//             RelMove(±50, 50, time+200)         // 错开位置
+//             Putflip(源层 flip)
+//          }
+//   全程不加载任何 Skill.wz 帧 ---- 所以 4331002 没有 special 节点也照样有分身。
+//
+// v83 落地(IDB 实证):
+//    g_gr(IWzGr2D*)        = dword_BF14EC
+//    IWzGr2D::CreateLayer  = 0x00426C7E  (thiscall: ecx=g_gr, 栈参 &ret,left,top,w,h,z,&vCanvas,&dwFilter)
+//    CAvatar               = CUser + 0x88
+//    SecondaryStat         = CUser::GetSecondaryStat() = vtable[2] (= 0x92F00B call [eax+8])
+//    nShadowPartner        = SecondaryStat+0x42C (at) / +0x434 (CS)
+//    玩家外观层(CAvatar)   = 0x10CC / 0x10C0 / 0x10C4 / 0x10C8(UnderFace) / 0x10D4 / 0x10D0 / 0x10D8
+//                            (CAvatar::Init 的 CreateLayer nZ 依次: -2 / 1 / 2 / 0 / -1 / 0 / 0)
+//    COM vtable 索引(v83 与 v95 一致, 由 v83 自身 0x92F091[+0xE0]=put_color /
+//                    0x92F2F1[+0xD8]=put_flip 交叉验证):
+//        get_currentTime +0x58 / get_origin +0x60 / put_origin +0x64 / rel_move +0x90
+//        get_flip +0xD4 / put_flip +0xD8 / put_color +0xE0 / put_overlay +0xFC
+//
+// 只对本地玩家生效; 远程玩家不碰(保持原生行为)。
+// ============================================================
+
+// ★★★ [2026-09-21 实测结论] Gr2D 全局用回 0xBF14EC。
+//
+//   日志实证 (19:34:42):
+//       708  gr probe: new(0x00BDF430)=0x5010B840  legacy(0x00BF14EC)=0x03E95EAC
+//       709  pass: ... gr=0x5010B840 -> building 1 layers
+//       710  [WARN] [DualBlade] mirror layer #0 create AV swallowed     <- 访问违例
+//       716  [WARN] [DualBlade] mirror layer #0 create AV swallowed     <- 每帧都崩
+//
+//   0xBDF430 指向的 0x5010B840 **不是 IWzGr2D**(建层立刻 AV, 每帧一次);
+//   而 0xBF14EC 指向的 0x03E95EAC 建出的层对象完全健康 —— 尺寸/z/origin/overlay/color
+//   五个接口全部 hr=0, 对象 vtable 落在 Gr2D_DX8.dll 里(0x5042E3F0)。
+//   所以 src/wvs/weather_shared.h:68 那句 "verified" 在这里是误导, 以实测为准。
+//
+//   顺带纠正一个更根本的东西: **全项目六个模块 (weather/hairsway/hudbuttons/uiDamageRank/
+//   cashshopwnd/weathersway) 用的都是 `get_gr()->CreateLayer(...)` —— vtable 调用**,
+//   而 IWZGR2D_CREATELAYER = 0x00426C7E 只出现在注释里, 没人直接调过那个地址。
+//   我们却一直 `reinterpret_cast<fn...>(0x426C7E)(pGr, ...)` 直接调它。
+//   本轮改成走 vtable (见 DbCreateLayer), 并把槽位值打出来跟 0x426C7E 对照。
+#define V83_G_GR_ADDR           0x00BF14ECu     // 实测能建层的那一个
+#define V83_G_GR_ADDR_ALT       0x00BDF430u     // weather_shared.h 那个(实测不可用), 留作对照
+#define V83_CREATE_LAYER_ADDR   0x00426C7Eu     // 仅用于日志对照, 不再直接调用
+#define V83_LOCAL_USER_ADDR     0x00BEBF98u
+#define V83_CUSER_CAVATAR_OFF   0x88
+#define V83_CAVATAR_UNDERFACE   0x10C8      // CAvatar::GetLayerUnderFace (wvs/avatar.h + 0x00451E7E)
+#define V83_CAVATAR_BODYORIGIN  0x10B8      // CAvatar::m_pBodyOrigin  (wvs/avatar.h)
+// ★ CUser 里那条"影子层"指针 = CUser + 0x1154 = CAvatar + 0x10CC(与 UnderFace 0x10C8 相邻)。
+//   客户端自己按 CActionMan::LoadShadowPartnerAction 的动作节点建它, **是活的**(跟本体同步动作)。
+//   我们只改它的颜色, 不复刻。
+#define V83_CUSER_SHADOWLAYER   0x1154
+#define V83_SS_N_SHADOWPARTNER  0x42C
+#define V83_SS_N_SHADOWPARTNER_CS 0x434
+
+// ★★★ 客户端工厂 CreateAnimLayer ---- 唯一能把层真正画进世界的路径。
+//
+//   三处独立注释都写明了同一件事 (cashshopwnd.cpp:362 / hairsway.cpp:49 /
+//   weathersplash.cpp:49, 都是项目里跑得通的功能):
+//
+//     "The client factory is important here: it inserts the result into the same
+//      world/camera compositor used by avatar-attached effects.  CreateLayer alone
+//      only allocates a sibling object and is not enough to make an avatar child draw."
+//
+//   我们的实测完全对上: CreateLayer 建出来的层, 尺寸/z/origin/overlay/color 全部 hr=0,
+//   get_count()=1, 可把调色改成**不透明品红**之后屏幕上依然一片空白 ---- 因为它没进绘制树。
+//   所以必须换成这个工厂。
+//
+//   ABI (cashshopwnd.cpp:381):
+//     void** __cdecl CreateAnimLayer(void** ppRet, IWzProperty* pNode, int bFlip,
+//                                    IWzVector2D* pOrigin, int x, int y,
+//                                    IWzGr2DLayer* pOverlay, int nZ, int nAlpha, int n);
+//   被调者会 RELEASE pNode / pOrigin / pOverlay (0x43EEB5/EEC6/EED7), 所以每个都要先 AddRef;
+//   输出槽接收一个 owned 引用且**不会释放原值**, 每次调用前必须清零。
+#define V83_CREATE_ANIM_LAYER_ADDR 0x0043EA3Eu
+typedef void** (__cdecl *fnCreateAnimLayer)(void**, void*, int, void*, int, int, void*, int, int, int);
+
+// 16 字节 VARIANT(自带定义, 不依赖 oleauto.h)
+struct DbVar16 {
+    unsigned short vt;
+    unsigned short r1;
+    unsigned short r2;
+    unsigned short r3;
+    union {
+        long          lVal;
+        unsigned long ulVal;
+        void*         p;
+        double        dbl;    // 撑满 8 字节(保证 sizeof == 16)
+    };
+};
+static_assert(sizeof(DbVar16) == 16, "DbVar16 must be 16 bytes");
+
+enum {
+    DB_VT_I4      = 3,
+    DB_VT_ERROR   = 10,     // VT_ERROR: ATL 的 "参数缺失" 占位
+    DB_VT_UNKNOWN = 13,
+};
+// ATL Missing() 的值: VT_ERROR + DISP_E_PARAMNOTFOUND
+#define DB_VAR_MISSING_SCODE  ((int)0x80020004)
+
+static void DbVarInit(DbVar16* v) { v->vt = 0; v->r1 = v->r2 = v->r3 = 0; v->ulVal = 0; v->dbl = 0.0; }
+
+// ★ 用客户端工厂 CreateAnimLayer 建一个"锚在人物身上"的层。
+//
+//   抽成独立函数有两个原因:
+//     1) 它持有 IWzPropertyPtr (_com_ptr_t, 非 POD) ---- 含 __try 的函数不允许存在
+//        需要对象展开的对象 (C2712), 所以建层这段不能写在调用者的 __try 里;
+//     2) AddRef 的所有权约定集中在一处, 不容易漏。
+//
+//   约定 (cashshopwnd.cpp:375): 被调者 RELEASE pNode / pOrigin / pOverlay,
+//   所以三者各带一份引用进去; 输出槽接收一个 owned 引用。
+static void* DbMakeAvatarAnimLayer(char* pAvatar, int nZ, int nFlip) {
+    IWzPropertyPtr node;
+    PcCreateObject<IWzPropertyPtr>(L"Property", node, nullptr);
+    if (!node) {
+        return nullptr;
+    }
+
+    void* pRawNode   = node.GetInterfacePtr();
+    void* pBodyOrig  = *reinterpret_cast<void**>(pAvatar + V83_CAVATAR_BODYORIGIN);
+    void* pUnderFace = *reinterpret_cast<void**>(pAvatar + V83_CAVATAR_UNDERFACE);
+
+    // 被调者会 RELEASE 这三个 (0x43EEB5/EEC6/EED7), 每个都要自带一份引用
+    reinterpret_cast<IUnknown*>(pRawNode)->AddRef();
+    if (pBodyOrig) {
+        reinterpret_cast<IUnknown*>(pBodyOrig)->AddRef();
+    }
+    if (pUnderFace) {
+        reinterpret_cast<IUnknown*>(pUnderFace)->AddRef();
+    }
+
+    void* pLayer = nullptr;
+    reinterpret_cast<fnCreateAnimLayer>(V83_CREATE_ANIM_LAYER_ADDR)(
+            &pLayer, pRawNode, nFlip, pBodyOrig, 0, 0, pUnderFace, nZ, 255, 0);
+    return pLayer;
+}
+
+// CAvatar 的渲染层指针表(相对于 CAvatar = CUser+0x88)。
+// ★ 0x10CC 被移除了: CUser+0x88+0x10CC == CUser+0x1154, 那就是**影子层本身**
+//   (PrepareShadowPartnerActionLayer 操作的那个)。把它当源层复刻, 等于把黑剪影
+//   也一并复制过去 ---- 日志里 mirror #0 src 恒等于影子层地址, 就是这个问题。
+// ★★★ [2026-09-21 按 95 定死] 源层只有一个, 不再"6 个源层各复刻一份"。
+//
+// ★★★★★ [2026-09-21 定死] 镜像层要插 **5 个部件层**的画布, 不是一个。
+//
+//   我前几轮只用了 0x10C8 一层, 结果玩家看到的是"没有眼睛、没有头发"的半个身体。
+//   95 的做法是把 5 个源层的画布**全部插进同一个镜像层**:
+//
+//      008FF16D  call CUser::GetMirrorSrcLayer(i)     ; ★ i = 0..4, 循环 5 次
+//      008FF227  call IWzGr2DLayer::Getcanvas({VT_I4, 0})
+//                call IWzGr2DLayer::InsertCanvas(canvas, Missing×5)
+//
+//   GetMirrorSrcLayer 的 5 个 case (v95 0x8DF410 的跳转表):
+//      case 0 -> [CUser+0x196C]   case 1 -> [CUser+0x1968]   case 2 -> [CUser+0x1960]
+//      case 3 -> [CUser+0x1958]   case 4 -> [CUser+0x195C]
+//
+//   ★ 对齐依据: v95 的这组偏移里 0x1964 是**原生黑剪影层**
+//     (PrepareShadowPartnerActionLayer: `lea edi,[ebp+1964h]` -> Putcolor),
+//     而 v83 的黑剪影层我们已经确认是 CUser+0x1154 = CAvatar+0x10CC ----
+//     所以整组按位对齐如下:
+//
+//        v95 0x1958  0x195C  0x1960  0x1964(黑剪影)  0x1968  0x196C
+//        v83 0x10C0  0x10C4  0x10C8  0x10CC(黑剪影)  0x10D0  0x10D4
+//
+//     其中 0x1960/0x10C8 正是 put_overlay 的来源(cashshopwnd.cpp:369 写着
+//     "Nesting the effect into the AVATAR'S overlay layer (CAvatar+0x10C8)").
+//
+//   所以镜像要插的 5 个源层 = 0x10C0, 0x10C4, 0x10C8, 0x10D0, 0x10D4
+//   (跳过 0x10CC ---- 那是被我们隐藏掉的黑剪影层本身)。
+// ★★★★★★★★★★★★ [2026-09-21 定案] v95 `CUser::PrepareMirrorActionLayer` 的**逐字复刻**。
+//
+//   **它不是"拼装"。** 建层循环 (008DF914..008DFB9B) 每一步是:
+//
+//     008DF91C  pSrcLayer = GetMirrorSrcLayer(i)     ; 第 i 个部件层
+//     008DF960  mirror[i]  = CreateLayer(0,0,0,0,-2, VT_I4(0), VT_I4(0))
+//     008DFA23  mirror[i]->Putoverlay([CUser+0x1960])   ; ★ 5 个层共用同一个 overlay 宿主
+//     008DFA47  mirror[i]->Putcolor(0xD0808080)
+//     008DFAA6  vOrigin = pSrcLayer->Getorigin()        ; ★ 用它【自己那层】的 origin
+//     008DFAC1  mirror[i]->Putorigin(vOrigin)
+//     008DFB28  mirror[i]->RelMove(nX, nY, ...)         ; 见下
+//     008DFB54  nFlip = [CUser+0x1960]->Getflip()       ; ★ flip 来自【覆盖层】, 不是部件层
+//     008DFB63  mirror[i]->Putflip(nFlip)
+//     008DFB90  inc edi / 008DFB91 add esi,4 / cmp 5 / jl 008DF914
+//
+//   ★ 所以"拼接"的真相是: **每个 mirror[i] 1:1 复制一个"客户端已经摆好位置的部件层"**,
+//     连它的 origin 一起搬过来 ---- 相对关系天然正确, 不需要自己算。
+//     我之前的错就是"搬了画布、丢了 origin、再自己套一个共同偏移"。
+//
+//   RelMove 的实参 (008DFA4C..008DFA92):
+//      is_back_action(nAction, morphed) ?  (nX=0,   nY=50)
+//                                       :  (nX=(flag&1)? +50 : -50,  nY=0)
+//      其中 flag = [CUser+0x640] & 1 = CAvatar+0x5B8 = move action 的奇偶 = 朝向
+//      v83 同源证据: actiontable_expand.cpp:1473  `*pnDir = nMA & 1;`
+//                    itemeff.cpp:233            `bFlip = m_pLayerUnderFace->flip;`
+//      => 朝向就是 CAvatar+0x10C8 的 flip, nX = flip ? +50 : -50 (影子落在本体**背面**)
+//
+//   源层映射 (v95 -> v83, 用"0x1964 是黑剪影层 = v83 0x10CC = CUser+0x1154"锚定):
+//        v95  0x1958  0x195C  0x1960  0x1964(黑剪影)  0x1968  0x196C
+//        v83  0x10C0  0x10C4  0x10C8  0x10CC(黑剪影)  0x10D0  0x10D4
+//   GetMirrorSrcLayer 的 5 个 case: 0->0x196C  1->0x1968  2->0x1960  3->0x1958  4->0x195C
+//   => v83 源层 = { 0x10D4, 0x10D0, 0x10C8, 0x10C0, 0x10C4 }  (overlay 宿主固定在 0x10C8)
+static const int kMirrorSrcLayerOffs[] = { 0x10D4, 0x10D0, 0x10C8, 0x10C0, 0x10C4 };
+static const int kMirrorSrcLayerCount = (int)(sizeof(kMirrorSrcLayerOffs) / sizeof(kMirrorSrcLayerOffs[0]));
+
+// ★★★★★★★★★★ [2026-09-21 定死] **每个部件层配一个自己的镜像层**, 共 5 个。
+//
+//   我上一版把 5 个部件层的画布全插进了同一个层, 玩家看到"只有一个眼睛、身体没了"。
+//   原因是 InsertCanvas 加的是**动画帧队列**, 不是图形叠加 ----
+//   5 张画布塞进一层 = 一个 5 帧动画, 再被 RemoveCanvas 清成一张, 屏幕上就只剩最后一个元素。
+//
+//   95 的真实结构 (CUser+0x3A94 是**数组**):
+//       008FF147  add ebp, 3A94h                  ; ebp = &mirror[0]
+//       008FF150  cmp dword ptr [ebp+0], 0        ; 第 i 个镜像层存在?
+//       008FF16D  call GetMirrorSrcLayer(i)       ; 第 i 个部件层
+//       008FF1AE  call RemoveCanvas({VT_I4,-2})   ; 清 mirror[i] 的上一帧
+//       008FF227  call Getcanvas({VT_I4,0})       ; 取部件层 i 的当前画布
+//                 call InsertCanvas(c, Missing×5)  ; 插进 **mirror[i]**
+//       008FF5DF  call Putflip                    ; mirror[i]->Putflip(src[i]->flip)
+//       008FF610  inc eax / 008FF611 add ebp, 4   ; ★ i++ 且指针 +4 -> 5 个独立的层
+//       008FF614  cmp eax, 5 / jl loc_8FF150
+#define V83_CUSER_SHADOW_LAYER  0x1154                 // 原生影子层(黑剪影), 95 在 +0x1964 处设透明
+static const int kMirrorLayerCount = kMirrorSrcLayerCount;   // 5
+
+static void*    g_apMirrorLayer[kMirrorLayerCount] = { nullptr };
+static void*    g_pMirrorOwner = nullptr;
+// 上次建层时用的人物朝向 (-1 = 还没建)。变了就整层重建, 见 DbRebuildMirrorLayers。
+static int      g_nMirrorFlip = -1;
+// 影子层颜色。v95 原值 0xD0808080(半透明灰) ---- 高字节是 alpha, 之前用 0x00FFFFFF
+// 相当于 alpha=0(全透明), 层里有内容也看不见, 这就是"分身没特效"的直接原因。
+// 分身层颜色: 0xD0 = alpha 208(半透明) + RGB 全白(不变色) => "原色半透明自身副本"。
+// 注意 put_color 的 RGB 是乘性混合: 给灰值会让分身整体变暗, 给白值才是原色。
+// ★★ [2026-09-21 定案] v95 的镜像层调用的是 put_color(layer, -1) 即 0xFFFFFFFF。
+//   反汇编实证 (v95 CUser::PrepareMirrorActionLayer):
+//     008E1F89  mov  eax, [edi]          ; edi = 新建的镜像层
+//     008E1F8B  mov  ecx, [eax+0xE0]     ; IWzGr2DLayer::put_color
+//     008E1F91  push -1                  ; 0xFFFFFFFF
+//     008E1F94  call ecx
+//   put_color 的高字节是 alpha(0x00FFFFFF = alpha 0 全透明, 原生用它隐藏影子层),
+//   所以 -1 = alpha 255 + RGB 全 1.0 = "不调色、不透明"。之前写 0xD0808080 是把
+//   RGB 当调色因子乘 0.5 -> 整体变暗(就是"影子还是黑的"); 0xD0FFFFFF 同样不是 v95 的值。
+// 不调色(v95 的 put_color(-1) 同款)。源层自己的 color 是 0x80FFFFFF(半透明白),
+// 正是"影子"该有的样子, 不调色就会原样透出来。
+//
+// ★ [2026-09-21 已验证] 品红诊断做过它的活了: 屏幕上出现了品红剪影, 证明
+//   get_gr()->CreateLayer + origin + Detach() 这条路是通的。现在换成正式颜色。
+//
+//   ★ 0xD0808080 ---- v95 `CUser::PrepareMirrorActionLayer` 的真实取值:
+//       008DFA39  push 0D0808080h
+//       008DFA47  call IWzGr2DLayer::Putcolor
+//     alpha 0xD0(82%) + RGB 0x80 => 乘 0.5 整体变暗 => "半透明的暗色自己"。
+//     我之前试过的 0xFFFFFFFF / 0x80FFFFFF 都不是 95 的值。
+#define DB_MIRROR_COLOR  0xD0808080u
+static unsigned g_dwMirrorColor = DB_MIRROR_COLOR;
+
+// 镜像相对源层的偏移 ---- 95 的真实取值: y = 0x32 = 50, x = ±30
+//   (008DFA79 mov ebx, 0x32 = 背面动作; 008DFA92 是 (CUser+0x640 & 1) ? +100 : -50)
+// 我上一轮擅自把 y 改成 0 是错的, 现在改回 95 的值。
+#define DB_MIRROR_DX  50       // 95: (CUser+0x640 & 1) ? +50 : -50
+#define DB_MIRROR_DY  0        // ★ 我上一版这里是 50(注释写 0 却没改值) => 分身掉在脚下。
+                               //   同高、只左右错开才是"另一个自己"; 想还原 95 的脚下效果改 50。
+
+typedef int           (__stdcall *fnVtColor)  (void* self, unsigned color);
+typedef int           (__stdcall *fnVtIntOut)(void* self, int* pOut);
+typedef int           (__stdcall *fnVtInt)    (void* self, int v);
+typedef int           (__stdcall *fnVtVarOut)(void* self, DbVar16* pOut);
+typedef int           (__stdcall *fnVtVar)    (void* self, DbVar16 v);
+typedef int           (__stdcall *fnVtMove)   (void* self, int dx, int dy, DbVar16 t, DbVar16 type);
+typedef unsigned long (__stdcall *fnComRelease)(void* self);
+typedef unsigned long (__stdcall *fnComAddRef)(void* self);
+// ★★ IWzGr2D::CreateLayer ---- 签名照抄 src/wvs/weather_shared.h:72 (verified) 与全项目
+//    六个模块的一致用法 (hudbuttons.cpp:273 / uiDamageRank.cpp:1822 / weathersway.cpp:578 /
+//    hairsway.cpp:541 / cashshopwnd.cpp / weather):
+//
+//        layer = gr->CreateLayer(nLeft, nTop, uWidth, uHeight, z, vCanvas, dwFilter);
+//
+//    返回 IWzGr2DLayerPtr(4 字节 COM 指针, 走 eax 返回), 共 7 个参数 + this = ret 0x20。
+//
+//    我原来写成 (self, ppRet, left, top, w, h, z, &vCanvas, &vFilter) ---- 把"输出指针"插在
+//    参数 1, 于是真实的 nLeft 收到 ppRet、nTop/uWidth/uHeight/z 全收到 0、vCanvas 收到 0:
+//    层确实建出来了, 但它是个 0x0 的空壳 ---- 这正是日志里 size=0x0 / count=0 的来源,
+//    不是 overlay 语义问题。
+// ★★ 最后一个参数是 ppRet ---- 这不是我编的, 而是 ABI 决定的:
+//    IWzGr2DLayerPtr = _com_ptr_t<> 是**非 POD**(有析构/AddRef), MSVC 对"非 POD 类类型
+//    返回值"一律改用**隐藏的第一个参数**接收, 所以接口层面的
+//        layer = gr->CreateLayer(nLeft, nTop, uWidth, uHeight, z, canvas, filter)
+//    在机器码层面是
+//        CreateLayer(&out, nLeft, nTop, uWidth, uHeight, z, canvas, filter)   // ret 0x20
+//    这也解释了日志: 上一版把 ppRet 删掉后, 全部实参前移一格, 6 个层全部返回 null
+//    (只有 building 6 layers 那一行, 后面一行日志都没有)。
+// ★★★ [2026-09-21 按 95 定死] 建层的真实 ABI 就是这 8 个参数 ---- 出处是 95 的调用现场:
+//
+//     008E1E16  push edx              ; VAR_B (Missing)
+//     008E1E1B  push eax              ; VAR_A (Missing)
+//     008E1E1C  push ebx x5           ; 5 个 0    ← 尺寸**不是**在这里传的
+//     008E1E25  push edx (esp+0x30)   ; out
+//     008E1E26  call 0x42A3D0         ; -> vtbl[0x68]  (v83 在 0x426C7E -> vtbl[0x64])
+//
+//   我中途照 src/wvs/weather_shared.h:72 那个"7 参数"版本改过一次 ---- 那是**接口层**
+//   的签名(隐藏了非 POD 返回值的 out), 结果 6 个层尺寸全变 0x0、count 从 1 掉到 0。
+//   接口层写法 gr->CreateLayer(0,0,w,h,z,canvas,filter) 编译出来正是下面这个 8 参形状,
+//   只是 out 由编译器隐式补在最前面。
+typedef void*         (__thiscall *fnCreateLayer83)(void* self, void** ppRet, int a, int b,
+                                                   int c, int d, int e,
+                                                   const DbVar16* vA, const DbVar16* vB);
+
+static inline void** DbVtbl(void* p) { return *reinterpret_cast<void***>(p); }
+
+static void DualBlade_FreeMirrorLayers()
+{
+    for (int i = 0; i < kMirrorLayerCount; ++i) {
+        void* p = g_apMirrorLayer[i];
+        if (p) {
+            g_apMirrorLayer[i] = nullptr;
+            __try {
+                reinterpret_cast<fnComRelease>(DbVtbl(p)[2])(p);   // IUnknown::Release
+            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    }
+    g_pMirrorOwner = nullptr;
+}
+
+// ============================================================
+//  建立单个镜像层 ---- 独立成一个不带 __try 的函数。
+//
+//  两个必须这么做的理由:
+//   1) MSVC C2712: 用了 __try/__except 的函数里不能有"需要对象展开"(带析构)的局部对象,
+//      而 IWzGr2DLayerPtr / Ztl_variant_t 都是。所以 SEH 留在外面, C++ 对象留在里面,
+//      里面这层用 try/catch 兜 (WzLib 的接口在 HRESULT 失败时会 throw _com_error)。
+//   2) ★ 返回值必须 **Detach() 交出所有权**: _com_ptr_t 退出作用域会 Release, 层当场就没了。
+//
+//  调用方式 = 项目里两个能正常显示的功能的原样组合:
+//     hudbuttons.cpp:273/278   gr->CreateLayer(0,0,w,h,z, canvas, vtMissing); layer->origin = ..
+//     hairsway.cpp:541/548     made = get_gr()->CreateLayer(..); made->origin/overlay/flip/RelMove
+//
+//  返回 **已持有引用的** 裸层指针(调用方负责 Release), 失败返回 nullptr。
+// ============================================================
+// ============================================================
+//  ★★★★★ [2026-09-21] 斜坡修正 ---- **95 完全没有处理这件事**, 这里补上。
+//
+//   影子只是把本体的画布水平平移 ±DX。可地面在斜坡上是有高低的:
+//     本体脚下在 groundY(x), 而影子落在 x±DX 处的地面是 groundY(x±DX),
+//     两者之差就是"影子悬空"的量。95 什么都不查, 所以它在斜坡上永远悬着。
+//
+//   工具直接用 weather 模块现成的那套 (lamps.cpp 为了把灯立在地面上早就写好了):
+//     FHSEG / Lamps_CollectFootholds  (weather/lamps.h)
+//     GroundYAt                       (lamps.cpp:1144, static -> 这里复刻一份)
+// ============================================================
+static std::vector<FHSEG> g_vFhSegs;
+static IWzProperty*       g_pFhProp = nullptr;
+
+// 取当前地图的 field 属性节点 (back/obj/tile/foothold/life 都挂在它下面)。
+// 单独成一个函数: 里面只有裸指针, 可以安全地用 __try。
+static IWzProperty* DbFieldProp()
+{
+    __try {
+        CField* pF = get_field();
+        if (!pF) { return nullptr; }
+        return pF->m_pPropField.GetInterfacePtr();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// GroundYAt ---- 逐字复刻 lamps.cpp:1144:
+//   "Ground height at world x, preferring the floor nearest yHint so a lamp stays on the
+//    street rather than snapping to a rooftop that happens to span the same column."
+static bool DbGroundYAt(const std::vector<FHSEG>& segs, long x, long yHint, long* pOutY)
+{
+    bool bFound = false;
+    long lBest = yHint, lBestDist = 0x7FFFFFFF;
+    for (size_t i = 0; i < segs.size(); ++i) {
+        const FHSEG& s = segs[i];
+        if (s.x1 == s.x2) { continue; }                   // 竖线是墙, 不是地面
+        const long lLo = (s.x1 < s.x2) ? s.x1 : s.x2;
+        const long lHi = (s.x1 < s.x2) ? s.x2 : s.x1;
+        if (x < lLo || x > lHi) { continue; }
+        const long y = s.y1 + (long)((double)(s.y2 - s.y1) *
+                       (double)(x - s.x1) / (double)(s.x2 - s.x1));
+        const long d = (y > yHint) ? (y - yHint) : (yHint - y);
+        if (d < lBestDist) { lBestDist = d; lBest = y; bFound = true; }
+    }
+    if (bFound) { *pOutY = lBest; }
+    return bFound;
+}
+
+// 返回影子应该**额外下移**多少 (地面在 x+dx 处比 x 处低多少)。
+static int DbSlopeDy(long rx, long ry, int nDx)
+{
+    // 本函数不能有 __try (要构造 IWzPropertyPtr), field 的读取已经隔离在 DbFieldProp 里
+    try {
+        if (nDx == 0) { return 0; }
+        IWzProperty* pPropRaw = DbFieldProp();
+        if (!pPropRaw) { return 0; }
+
+        if (g_pFhProp != pPropRaw) {                     // 换图了 -> 重新收集 foothold
+            g_vFhSegs.clear();
+            IWzPropertyPtr spProp(pPropRaw);
+            Lamps_CollectFootholds(spProp, g_vFhSegs);
+            g_pFhProp = pPropRaw;
+            LOG_INFO("[DBMirror] foothold collected: %d segs (prop=0x%08X)",
+                     (int)g_vFhSegs.size(), (unsigned)(uintptr_t)pPropRaw);
+        }
+        if (g_vFhSegs.empty()) { return 0; }
+
+        long gHere = ry, gThere = ry;
+        const bool b0 = DbGroundYAt(g_vFhSegs, rx,       ry, &gHere);
+        const bool b1 = DbGroundYAt(g_vFhSegs, rx + nDx, ry, &gThere);
+        if (!b0 || !b1) { return 0; }
+        return (int)(gThere - gHere);
+    } catch (...) {
+        return 0;
+    }
+}
+
+static void* DbCreateMirrorLayer(void* pAvatar, int nOffs, unsigned dwColor, int nFlip)
+{
+    // ★ 这里**一个 __try 都不能有** ---- 只要函数里同时出现"带析构的局部对象"和 __try,
+    //   MSVC 就报 C2712。可能的访问违例(读 pUser+0x570)已经提到调用方的 __try 里去了,
+    //   剩下 WzLib 接口的失败走 C++ 异常, 由下面这层 catch 兜住。
+    try {
+        IWzGr2DPtr gr = get_gr();
+        if (!gr) { return nullptr; }
+
+        // overlay 来源 = CAvatar+0x10C8 (m_pLayerUnderFace)。
+        //   cashshopwnd.cpp:369 写着: "Nesting the effect into the AVATAR'S overlay layer
+        //   (CAvatar+0x10C8)" ---- 这就是"人物覆盖层", 95 的 put_overlay 也是指向它。
+        IWzGr2DLayerPtr src = *reinterpret_cast<IWzGr2DLayerPtr*>(
+                reinterpret_cast<char*>(pAvatar) + nOffs);
+        if (!src) { return nullptr; }
+
+        // ★★★★★ [2026-09-21 修正] origin 必须用 **这一层自己的** ----
+        //   5 个部件层各有各的 origin(眼睛那层 26x16 和身体层 68x66 的锚点不同),
+        //   全设成同一个 origin 就会出现玩家看到的"眼睛错位严重"。
+        //   (我上一版用的是 CAvatar+0x10B8 / m_pBodyOrigin, 5 个层共用 -> 全错位)
+        const Ztl_variant_t vOrigin = src->origin;
+
+        // 朝向: 95 取自 [CUser+0x1960](人物覆盖层) 的 flip (008DFB47)。
+        //   nFlip < 0 表示"自己去读" —— 不能在 __try 里构造 IWzGr2DLayerPtr(C2712),
+        //   所以由这里读而不是调用方。
+        if (nFlip < 0) {
+            IWzGr2DLayerPtr pOv = *reinterpret_cast<IWzGr2DLayerPtr*>(
+                    reinterpret_cast<char*>(pAvatar) + V83_CAVATAR_UNDERFACE);
+            nFlip = pOv ? pOv->flip : 0;
+            g_nMirrorFlip = nFlip;
+        }
+        //   008DFA80..A92: nX = ([CUser+0x640] & 1) ? +50 : -50
+        //   v83 的 [CUser+0x640] 等价物就是 CAvatar+0x10C8 的 flip (见上面的证据)。
+        //   ★ 极性按实测定: flip=0(朝左, 默认精灵朝向) 时影子在 -50 会跑到**面前**,
+        //     所以背面 = +50。即 nFlip ? -50 : +50。
+        const int dx = nFlip ? -DB_MIRROR_DX : DB_MIRROR_DX;
+
+        // ★★★★★★★★★★ 以下是 v95 `CUser::PrepareMirrorActionLayer` (0x8DF7E0) 的**逐字复刻**。
+        //   95 里双刀的镜像分身就是这一个函数干的, 和 PrepareShadowPartnerActionLayer
+        //   (那个进门 job/10 != 43 就 return) 完全是两码事。
+        //
+        //   建层调用 008DF9A1..008DF9B6 的 7 个实参, 一个不改地抄下来:
+        //       008DF9B0  push ebx            ; nLeft   = 0
+        //       008DF9AF  push ebx            ; nTop    = 0
+        //       008DF9AE  push ebx            ; uWidth  = 0     ← 不是层的宽!
+        //       008DF9AD  push ebx            ; uHeight = 0
+        //       008DF9AB  push 0FFFFFFFEh     ; nZ      = -2    ← 不是 0!
+        //       008DF9AA  push &vCanvas       ; VARIANT{ vt=VT_I4(3), val=0 }  ← 不是空/Missing!
+        //       008DF9A5  push &dwFilter      ; VARIANT{ vt=VT_I4(3), val=0 }
+        //   (vCanvas / dwFilter 的 vt 在 008DF975/008DF982 写成 3=VT_I4, 值在 +8 处写 0)
+        IWzGr2DLayerPtr made = gr->CreateLayer(0, 0, 0, 0, -2,
+                                               Ztl_variant_t((long)0),   // VT_I4 = 0
+                                               Ztl_variant_t((long)0));  // VT_I4 = 0
+        if (!made) {
+            LOG_WARN("[DBMirror] CreateLayer null");
+            return nullptr;
+        }
+
+        //   008DFA23  Putoverlay([CUser+0x1960])   vt=VT_UNKNOWN(0Dh) + AddRef
+        //            ---- 95 对 5 个镜像层设的都是**同一个** overlay 源, 即人物的覆盖层。
+        //            v83 对应 = CAvatar+0x10C8 (cashshopwnd.cpp:369 称它 "the AVATAR'S
+        //            overlay layer")。这里固定用它, 不要用各部件层自己。
+        {
+            IWzGr2DLayerPtr pOver = *reinterpret_cast<IWzGr2DLayerPtr*>(
+                    reinterpret_cast<char*>(pAvatar) + V83_CAVATAR_UNDERFACE);
+            if (pOver) {
+                made->overlay = static_cast<IUnknown*>(pOver);
+            }
+        }
+
+        //   008DFA47  Putcolor(0xD0808080)
+        //            ---- alpha 0xD0(82%) + RGB 0x80(乘 0.5 变暗) = "半透明的暗色自己"
+        made->color = dwColor;
+
+        //   008DFAC1  Putorigin(GetMirrorSrcLayer(i)->Getorigin())
+        //            ---- 用**这一层自己的** origin, 5 个部件层各自对齐
+        made->origin = vOrigin;
+
+        //   008DFB28  RelMove(nX, nY, nTime, nType)   ---- 建层时偏一次。
+        //   RelMove 是**相对**位移, 反复调会累加, 所以人物转身时**整层重建**而不是重调
+        //   (这正是 95 在 008DF960 的做法: flip 一变就重建)。
+        //   ★ 斜坡修正: 影子落在 x±dx 处的地面可能比脚下低/高, 用 foothold 插值算出差值补上。
+        //     (95 不做这件事, 所以在斜坡上影子永远悬空。)
+        const long rx = (long)src->rx;
+        const long ry = (long)src->ry;
+        const int  dySlope = DbSlopeDy(rx, ry, dx);
+        made->RelMove(dx, DB_MIRROR_DY + dySlope, Ztl_variant_t(), Ztl_variant_t());
+
+        made->flip    = nFlip;
+        made->visible = 1;
+
+        // ★★ [2026-09-21 补 95 没做的事] z 跟源层对齐, 让地形能正常遮挡影子。
+        //   95 建层用的是 nZ = -2 (008DF9AB push 0FFFFFFFEh) ---- 那是个固定在合成器里的 z,
+        //   不在人物的绘制带里, 所以地形前景盖不住它, 玩家看到的就是"影子穿模"。
+        //   源层自己的 z(日志里是 1 / 2 / 3)才是人物所在的绘制带, 对齐后就和本体一样受地形限制。
+        //   (本函数已经整块包在 try/catch 里, 接口失败会抛 _com_error, 由外层 catch 接住)
+        made->z = src->z;
+
+        void* pRaw = made.Detach();                     // ★ 交出所有权
+        LOG_INFO("[DBMirror] created layer=0x%08X offs=0x%X src=0x%08X flip=%d dx=%d",
+                 (unsigned)(uintptr_t)pRaw, nOffs,
+                 (unsigned)(uintptr_t)src.GetInterfacePtr(), nFlip, dx);
+        return pRaw;
+    } catch (...) {
+        LOG_WARN("[DBMirror] create threw");
+        return nullptr;
+    }
+}
+
+// ============================================================
+//  ★★★★★ 影子换边 ---- 人物转身时把影子挪到"背面那一侧"。
+//
+//  95 的做法 (PrepareMirrorActionLayer 循环首尾):
+//     008DF936  [ebp+1960h]->Getflip()          ; 人物覆盖层当前朝向
+//     008DF94C  [esi]->Getflip()                ; mirror[i] 现有朝向
+//     008DF95A  jz  loc_8DFB75                  ; 相同 -> 什么都不做
+//     008DF960  ★ 不同 -> **整个层重建**(CreateLayer + Putorigin + RelMove + Putflip)
+//
+//  ★ 为什么必须重建而不是重新 RelMove: IWzVector2D::RelMove 是**相对**位移,
+//    反复调会累加, 且 flip 一变层的镜像坐标系也跟着变 ---- 我上一版就是"只补差值",
+//    结果玩家看到"转身以后全部错位"。这里照 95 整层重建。
+//
+//  g_nMirrorFlip = 上次建层时用的人物朝向, 声明在文件上方
+// ============================================================
+// ★ pUser 要一起传进来: DualBlade_FreeMirrorLayers 会把 g_pMirrorOwner 置空,
+//   不补回来 "owner 对不上" 的判断就会每帧都拆一次。
+static void DbRebuildMirrorLayers(void* pAvatar, int nFlip, void* pUser)
+{
+    DualBlade_FreeMirrorLayers();          // 先释放旧的
+    g_nMirrorFlip = nFlip;
+    for (int i = 0; i < kMirrorLayerCount; ++i) {
+        g_apMirrorLayer[i] = DbCreateMirrorLayer(pAvatar, kMirrorSrcLayerOffs[i],
+                                                 g_dwMirrorColor, nFlip);
+    }
+    g_pMirrorOwner = pUser;
+    static int s_nRebuildLog = 0;
+    if (s_nRebuildLog < 12) {
+        ++s_nRebuildLog;
+        LOG_INFO("[DBMirror] rebuild for flip=%d -> dx=%d (layers=%d)",
+                 nFlip, nFlip ? -DB_MIRROR_DX : DB_MIRROR_DX, kMirrorLayerCount);
+    }
+}
+
+// ============================================================
+//  每帧刷新镜像层的内容 ---- 复刻 v95 `CUser::Update` (0x8FBC0E 附近, 同步点在 0x8FF16D)。
+//
+//  ★ 这是整套机制里最关键的一步, 我之前完全没有:
+//    镜像层**不是**靠 overlay 自动活的。95 每帧做的是:
+//
+//      008FF16D  pSrc = CUser::GetMirrorSrcLayer(i)        ; i = 0..4
+//      008FF1A4  mirror->RemoveCanvas(VARIANT{VT_I4, -2})  ; 清掉上一帧
+//      008FF227  c = pSrc->Getcanvas(VARIANT{VT_I4, 0})    ; ★ 源层【当前】那一帧
+//      008FF2A3  ZComVariantCopy(vtMissing) × N
+//                mirror->InsertCanvas(c, Missing × 5)       ; 刷进镜像层
+//
+//    也就是说: 每帧把源层当前的画布取出来重新插一遍。源层是活的 => 镜像就跟着动,
+//    攻击/走路/跳跃全都有动作。overlay 只负责"贴到源层所在的合成位置"。
+//
+//  调用方负责 SEH, 这里只用 try/catch (C2712 限制同 DbCreateMirrorLayer)。
+// ============================================================
+static void DbRefreshMirrorLayer(void* pRawLayer, void* pAvatar, int nOffs)
+{
+    try {
+        if (!pRawLayer) { return; }
+
+        IWzGr2DLayerPtr mirror = *reinterpret_cast<IWzGr2DLayerPtr*>(&pRawLayer);
+        IWzGr2DLayerPtr src    = *reinterpret_cast<IWzGr2DLayerPtr*>(
+                reinterpret_cast<char*>(pAvatar) + nOffs);
+        if (!mirror || !src) { return; }
+
+        // 两个特殊索引, 和 95 的 VARIANT 完全一致
+        const Ztl_variant_t vIdxMinus2((long)-2);    // RemoveCanvas 用
+        const Ztl_variant_t vIdxZero  ((long) 0);    // Getcanvas   用
+        // ATL 的 Missing 占位 (VT_ERROR + DISP_E_PARAMNOTFOUND)
+        const Ztl_variant_t vMissing((long)0x80020004, VT_ERROR);
+
+        // ★ mirror[i] 只放**它自己那个部件层**的当前画布 ---- 和 95 的循环一一对应。
+        //   5 个部件层的画布绝不能塞进同一个层: InsertCanvas 加的是动画帧队列而非叠加。
+        mirror->RemoveCanvas(vIdxMinus2);            // 清掉上一帧
+
+        IWzCanvasPtr c = src->Getcanvas(vIdxZero);   // 部件层当前帧
+        if (!c) { return; }
+        mirror->InsertCanvas(c.GetInterfacePtr(),
+                             vMissing, vMissing, vMissing, vMissing, vMissing);
+
+        //   008FF5DF  mirror[i]->Putflip(src[i]->Getflip())  ← 95 在循环里也做这一步
+        mirror->flip = src->flip;
+    } catch (...) {
+        // 接口失败(_com_error)在每帧路径上不能外抛; 单帧丢失无所谓, 下一帧还会刷
+    }
+}
+
+// ★ 每帧刷新入口 ---- 由 avatar.cpp 的 CUser::Update_hook 调用。
+//   对应 v95 `CUser::Update` 里那段 GetMirrorSrcLayer/RemoveCanvas/Getcanvas/InsertCanvas。
+//   独立函数, 因为它要 C++ 对象(智能指针), 不能和 __try 共存 (C2712)。
+static void DbUpdateMirrorFrame(void* pAvatar, void* pUser)
+{
+    // ★ 人物覆盖层的当前朝向 ---- 95 的 flip 就是从这里读的
+    //   (008DFB47 lea this,[ebp+1960h] -> Getflip() -> mirror[i]->Putflip())
+    int nFlip = 0;
+    try {
+        IWzGr2DLayerPtr ov = *reinterpret_cast<IWzGr2DLayerPtr*>(
+                reinterpret_cast<char*>(pAvatar) + V83_CAVATAR_UNDERFACE);
+        if (!ov) { return; }
+        nFlip = ov->flip;
+    } catch (...) {
+        return;
+    }
+
+    // ★ 朝向变了 -> 整层重建 (95 的 008DF960 同款)。不能只 RelMove: 它是相对位移会累加,
+    //   而且 flip 一变镜像坐标系也跟着变 ---- 上一版"只补差值"就是玩家看到的"转身全错位"。
+    if (g_nMirrorFlip != nFlip || !g_apMirrorLayer[0]) {
+        DbRebuildMirrorLayers(pAvatar, nFlip, pUser);
+    }
+
+    // 内容每帧从本体压平画布刷一遍
+    for (int i = 0; i < kMirrorLayerCount; ++i) {
+        if (!g_apMirrorLayer[i]) { continue; }
+        DbRefreshMirrorLayer(g_apMirrorLayer[i], pAvatar, kMirrorSrcLayerOffs[i]);
+    }
+}
+
+void DB_UpdateMirrorLayers(void* pUser)
+{
+    if (!pUser) { return; }
+    if (pUser != *reinterpret_cast<void**>(V83_LOCAL_USER_ADDR)) { return; }   // 只管本机
+
+    // ★★★★★ [2026-09-21 按 95] 拆除条件逐条对齐 `CUser::PrepareMirrorActionLayer`
+    //   (跳转目标 `$LN146_15` = 0x8DFBC2, 那里做的是 "5 个 ZRef 置空 + Release"):
+    //
+    //     008DF89D  jz  $LN146_15   ; buff 状态 == 0        -> 拆
+    //     008DF8BE  jnz $LN146_15   ; 技能 != 4331002       -> 拆
+    //     008DF8CD  jnz $LN146_15   ; 骑着坐骑              -> 拆
+    //     008DF902  jz  $LN146_15   ; nAction == 0x30       -> 拆
+    //     (另外还有 is_back_action / is_alert_back_action 两条, v83 没有对应判定, 略过)
+    //
+    //   ★ 之前这里只有 `if (!g_nDBShadowPartner) return;` ---- 一 return 就没人销毁,
+    //     所以"清掉 buff 之后分身还挂着"。拆除必须挂在这个每帧入口上。
+    bool bKeep = (g_nDBShadowPartner != 0);
+
+    // 技能 ID: 只有读出来正好是 4331002 才留; 读不到(0)时不动它, 免得误伤。
+    if (bKeep && g_nDBShadowSkillFromClient != 0 && g_nDBShadowSkillFromClient != 4331002) {
+        bKeep = false;
+    }
+
+    __try {
+        const char* pAv = reinterpret_cast<const char*>(pUser) + V83_CUSER_CAVATAR_OFF;
+        if (*reinterpret_cast<const int*>(pAv + 0x4BC) != 0) { bKeep = false; }   // m_nRidingVehicleID
+        typedef int (__thiscall *fnGetCurAction)(void* self, int* pnDir);
+        const int nAction = reinterpret_cast<fnGetCurAction>(0x00451E4C)(
+                const_cast<char*>(pAv), nullptr);
+        //   008DF902  jz  $LN146_15   ; nAction == 0x30
+        if (nAction == 0x30) { bKeep = false; }
+
+        // ★★ [2026-09-21] 梯 / 绳 ---- **95 没有做这件事**, 这里补上一刀。
+        //
+        //   95 的 `PrepareMirrorActionLayer` 全部 15 个 call 目标里没有一个跟梯绳有关;
+        //   `CUser::Update` 的每帧镜像块也只有 GetMirrorSrcLayer / RemoveCanvas / Getcanvas /
+        //   InsertCanvas 五个。95 确实有梯绳代码, 但那在 `CUser::SetLayerZ`(0x8DFC10):
+        //   它 `call _ZtlSecureFuse<CLadderOrRope*>` 之后重设 `CAvatar::SetLayerZ`,
+        //   只管"人物 vs 梯子"的 z 序 ---- 该函数里**一个镜像数组(0x3A90/0x3A94/0x3A98)
+        //   的引用都没有**。所以 95 的镜像在梯子上就是"照抄爬梯姿势 + 固定 ±50 横偏
+        //   + z 固定 -2", 一样飘在梯子旁边。
+        //   动作码出处: cashshopwnd.cpp:194/269 (字节级确认过的客户端固有枚举)
+        //       31=heal 32=proneStab 33=prone 34=fly 35=jump 36=ladder 37=rope 38=dead 39=sit
+        if (nAction == 36 || nAction == 37) { bKeep = false; }   // ladder / rope
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+
+    if (!bKeep || (g_pMirrorOwner && g_pMirrorOwner != pUser)) {
+        if (g_pMirrorOwner || g_apMirrorLayer[0]) {
+            __try {
+                DualBlade_FreeMirrorLayers();
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+            g_nMirrorFlip = -1;        // 下次要建时按新朝向重新算
+            LOG_INFO("[DBMirror] mirror removed (95 teardown: buff/skill/riding/action)");
+        }
+        return;
+    }
+
+    __try {
+        DbUpdateMirrorFrame(reinterpret_cast<char*>(pUser) + V83_CUSER_CAVATAR_OFF, pUser);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+
+typedef int (__thiscall *fnShadowPartnerPAL)(void* self);
+
+static fnShadowPartnerPAL g_origShadowPAL = 0;
+static int g_nShadowPALSwallow = 0;
+
+static int __fastcall ShadowPartnerPAL_Guard(void* self, void* edx)
+{
+    if (!g_origShadowPAL) { return 0; }
+
+    // ★ 双刀: 把原生那条"隐士黑剪影"隐藏掉, 自己那套镜像由 DB_UpdateMirrorLayers 每帧维护
+    //   (avatar.cpp 的 CUser::Update_hook 调用, 对应 v95 CUser::Update)。
+    //   v95 的同款处理在 PrepareShadowPartnerActionLayer 的 008E1C5B:
+    //     008E1805  cmp eax, 0x4215fa     ; == 4331002(镜像分身)?
+    //     008E180A  je  0x8E1C5B          ; 是 -> 跳过黑剪影逻辑
+    //     008E1CC5  put_color(层, 0x00FFFFFF)
+    //   判定必须**当场**做(不能用 g_nDBShadowPartner 那个每帧缓存): buff 生效的第一帧缓存还是 0,
+    //   放行原生就会先冒出个黑剪影再消失。
+    __try {
+        void** vtbl = *reinterpret_cast<void***>(self);
+        typedef int (__fastcall *fnGetJobCode)(void* self, void* edx);
+        if (reinterpret_cast<fnGetJobCode>(vtbl[0x40 / 4])(self, nullptr) / 10 == 43) {
+            typedef void* (__fastcall *fnGetSS)(void* self, void* edx);
+            typedef int   (__cdecl   *fnFuseJ)(const void* pValue, unsigned nCheck);
+            void* pSS = reinterpret_cast<fnGetSS>(vtbl[2])(self, nullptr);
+            if (pSS) {
+                const char* pTear = reinterpret_cast<const char*>(pSS) + V83_SS_N_SHADOWPARTNER;
+                const unsigned chk = *reinterpret_cast<const unsigned*>(
+                        reinterpret_cast<const char*>(pSS) + V83_SS_N_SHADOWPARTNER_CS);
+                if (reinterpret_cast<fnFuseJ>(0x00416563)(pTear, chk) != 0) {
+                    void* pOld = *reinterpret_cast<void**>(
+                            reinterpret_cast<char*>(self) + V83_CUSER_SHADOWLAYER);
+                    if (pOld) {
+                        reinterpret_cast<fnVtColor>(DbVtbl(pOld)[0xE0 / 4])(pOld, 0x00FFFFFFu);
+                    }
+                    return 0;                        // 不走原生的黑剪影
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+
+    int nRet = 0;
+    bool bOk = false;
+    __try {
+        nRet = g_origShadowPAL(self);
+        bOk = true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (g_nShadowPALSwallow < 30) {
+            ++g_nShadowPALSwallow;
+            LOG_WARN("[DualBlade] shadow-partner layer AV swallowed (n=%d)", g_nShadowPALSwallow);
+        }
+    }
+
+    // ★ 不要再自己 put_color! 原生的调色逻辑必须原样放行 ---- 它管三件事:
+    //   CUser::PrepareShadowPartnerActionLayer 0x92EFE9:
+    //     cmp [ebx+568h],0  -> 非0 直接 return            ; 层已就绪
+    //     fuse = _ZtlSecureFuse(&SecondaryStat+0x42C, [SecondaryStat+0x434])
+    //     if (fuse == 0)  goto 0x92F526                   ; 没 buff
+    //     if (动作 == 0x26) goto 0x92F526                 ; 特定动作不显示
+    //     if (0x8C4633(SecondaryStat) != 0)               ; 隐身术(暗器/隐身)中
+    //         put_color(layer, 0x00FFFFFF)  -> alpha=0 隐藏
+    //     else
+    //         put_color(layer, 0xFFFFFFFF)  -> 不透明 显示
+    //   0x92F526 (无 buff / 动作0x26):
+    //     if ((get_color(layer) & 0xFF000000) != 0)       ; 层还残留不透明
+    //         put_color(layer, 0x00FFFFFF)  -> 复位成隐藏 ★
+    // 我们原来无条件 put_color(0xD0808080)
+    //   (a) 无 buff 时: 原生刚在 0x92F526 把层复位成透明, 我们立刻调回不透明
+    //       => 症状"进游戏就有影子跟着跑"
+    //   (b) 有 buff 且隐身时: 原生的隐藏被覆盖 => 隐身时影子还在
+    //   (c) get_color 与 0x92F526 的判据脱节 => 反复 hide/show, 症状"闪啊闪"
+    // 因此这里只做诊断读取, 颜色一律交给原生; 需要改色时改 g_dwMirrorColor 的用途,
+    // 不要恢复无条件写入。
+    __try {
+        void** vtbl = *reinterpret_cast<void***>(self);
+        typedef int (__fastcall *fnGetJobCode)(void* self, void* edx);
+        const int nJob = reinterpret_cast<fnGetJobCode>(vtbl[0x40 / 4])(self, nullptr);
+        if (nJob / 10 == 43) {
+            void* pLayer = *reinterpret_cast<void**>(reinterpret_cast<char*>(self) + 0x1154);
+            if (pLayer) {
+                void** lvt = *reinterpret_cast<void***>(pLayer);
+                typedef int (__stdcall *fnIntOut)(void* self, int* out);
+
+                unsigned nCount = 0u, dwCur = 0u;
+                int nZ = 0, nVisible = -1, nAlpha = -1;
+                reinterpret_cast<fnIntOut>(lvt[0x1C / 4])(pLayer, reinterpret_cast<int*>(&nCount));
+                reinterpret_cast<fnIntOut>(lvt[0xB0 / 4])(pLayer, &nZ);
+                reinterpret_cast<fnIntOut>(lvt[0xDC / 4])(pLayer, reinterpret_cast<int*>(&dwCur));
+                reinterpret_cast<fnIntOut>(lvt[0xE4 / 4])(pLayer, &nAlpha);
+                reinterpret_cast<fnIntOut>(lvt[0x118 / 4])(pLayer, &nVisible);
+
+                static int s_nColorLog = 0;
+                if (s_nColorLog < 12) {
+                    ++s_nColorLog;
+                    LOG_INFO("[DualBlade] mirror layer: ptr=0x%08X count=%u visible=%d z=%d alpha=%d color=0x%08X (native-driven)",
+                             (unsigned)(uintptr_t)pLayer, nCount, nVisible, nZ, nAlpha, dwCur);
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+
+    return bOk ? nRet : 0;
+}
+
+void AttachDualBladeShadowPartnerGuard()
+{
+    // CUser::PrepareShadowPartnerActionLayer 入口:
+    //   mov eax,offset loc_ADB86F / call __EH_prolog / sub esp,7Ch
+    //   push ebx / push esi / push edi / mov ebx,ecx / xor edi,edi
+    //   cmp [ebx+568h],edi
+    static const char* kPattern =
+        "B8 6F B8 AD 00 E8 ?? ?? ?? ?? 83 EC 7C 53 56 57 8B D9 33 FF 39 BB 68 05 00 00";
+
+    void* pHit = GetAddressByPatternQuiet(NULL, kPattern);
+    if (!pHit) {
+        LOG_WARN("[DualBlade] PrepareShadowPartnerActionLayer pattern not found, PATCH SP skipped");
+        return;
+    }
+
+    g_origShadowPAL = (fnShadowPartnerPAL)pHit;
+    AttachHook((void**)&g_origShadowPAL, CastHook(&ShadowPartnerPAL_Guard));
+    LOG_INFO("[DualBlade] PATCH SP shadow-partner layer guard @0x%08X",
+             (DWORD)(DWORD_PTR)g_origShadowPAL);
+}
+
+
+// ============================================================
+// [2026-09-22 删除] PATCH SPX: 影子帧资源改用 4331002。
+//   停用原因(保留结论): 4331002 没有 specialUOL 节点, 把资源 ID 换成 4331002 会让
+//   LoadShadowPartnerAction 拿不到资源 -> 影子直接消失。v83 的影分身资源写死走
+//   4111002(隐士)/14111000(骑士团), 这条路在 v83 上行不通。
+//   以后要再试, 锚点是 CUser::PrepareShadowPartnerActionLayer 内 0x0092F350 那 15 字节:
+//       48 F7 D8 1B C0 25 82 69 67 FF 05 18 51 D7 00 50
+//   (dec eax / neg eax / sbb eax,eax / and eax,0FF676982h / add eax,0D75118h / push eax)
+// ============================================================
