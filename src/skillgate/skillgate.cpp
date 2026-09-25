@@ -50,8 +50,18 @@ bool SkillGate_CaveAt(const char* sTag, void* pAddr,
                       const unsigned char* pOrig, size_t nOrig, void* pCave) {
     if (!pAddr) return false;
     if (memcmp(pAddr, pOrig, nOrig) != 0) {
-        LOG_WARN("[SkillGate] %s: unexpected bytes @0x%08X, skip",
-                 sTag, (unsigned)(uintptr_t)pAddr);
+        // [2026-09-23] 原来只报一句 "unexpected bytes", 定位不了是哪个字节 —— 于是出现
+        //   "summon.gate 装不上但看不出原因"这种卡死(那次是 39 字节全量比对失败)。
+        //   现在把【第一个不同字节】的位置/实际值/期望值一起打出来, 一次就能定案:
+        //   若差异出现在 +0 就是特征码撞了别处; 出现在中段多为 IDB build 与实跑 exe 不同。
+        const unsigned char* pA = (const unsigned char*)pAddr;
+        size_t nBad = 0;
+        while (nBad < nOrig && pA[nBad] == pOrig[nBad]) ++nBad;
+        LOG_WARN("[SkillGate] %s: unexpected bytes @0x%08X, skip "
+                 "(first diff @+%d: have 0x%02X want 0x%02X, len=%d)",
+                 sTag, (unsigned)(uintptr_t)pAddr, (int)nBad,
+                 nBad < nOrig ? (unsigned)pA[nBad] : 0u,
+                 nBad < nOrig ? (unsigned)pOrig[nBad] : 0u, (int)nOrig);
         return false;
     }
     CodeCave((uintptr_t)pAddr, pCave, nOrig);
@@ -99,13 +109,19 @@ bool SkillGate_HookAt(const char* sTag, void* pAddr, void** ppTarget, void* pDet
 void AttachSkillGateBoundJump();
 void AttachSkillGateDoubleJump();
 void AttachSkillGateSummon();
+void AttachSkillGatePuppet();
+void AttachSkillGatePuppetArt();   // L3 处理器: 召唤动作帧技能号重映射(4341006->3111002)
 void AttachSkillGateRushMove();
 void AttachSkillGatePrepareGate();
+void AttachSkillGateFreeProbe();   // 诊断探针(纯日志, 不改行为)
 
 void AttachSkillGateMod() {
     AttachSkillGateBoundJump();    // L3 处理器: BoundJump 技能 ID 白名单
     AttachSkillGateDoubleJump();   // L1 输入层: 双击跳跃 -> 二段跳
-    AttachSkillGateSummon();        // L3 处理器: Summon 落点距离 (含 4341006 分身)
+    AttachSkillGateSummon();       // L3 处理器: Summon 门禁+落点距离 (含 4341006 分身)
+    AttachSkillGatePuppet();       // L3 处理器: 傀儡/召唤三处名单 (4341006)
+    AttachSkillGatePuppetArt();    // L3 处理器: 傀儡动作帧重映射 (4341006 -> 3111002)
     AttachSkillGateRushMove();     // L4 攻击路径: 命中后前冲位移白名单
     AttachSkillGatePrepareGate();  // L3 处理器 : 蓄力(Prepare)入口放行白名单
+    AttachSkillGateFreeProbe();    // 诊断: 野 free 探针 (只在指针可疑时写日志)
 }

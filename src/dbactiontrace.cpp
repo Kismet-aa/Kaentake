@@ -71,6 +71,40 @@ static int __fastcall DoActiveSkill_Guard(void* t, void* /*edx*/, int a1, unsign
 // ---- TryDoingMeleeAttack 异常隔离(双刀 melee 技能) ----
 typedef int(__thiscall* tdm_t)(void*, void*, void*, int, void*, int, void*, void*);
 static tdm_t Real_TDM = reinterpret_cast<tdm_t>(0x00950921);
+
+// ============================================================================
+// [2026-09-24 诊断] 普攻"多打"定位 —— 纯只读，不改任何参数/返回值。
+//   hook CUserLocal::TryDoingNormalAttack：引擎每一次"出手开始"都会走它。
+//   打印三个数：
+//     dt    = 与上一次出手的间隔(ms)
+//     delay = 引擎给这一刀算出的动作时长(ms)（*pDelay，见 0x9576B0 那条公式）
+//     spd   = 动作时长公式里用到的两个速度系数字段
+//   判读：dt 很小而 delay 正常 -> 这一刀被【重复触发】；delay 本身就很小 -> 时长被算短。
+// ============================================================================
+typedef int (__fastcall* fnTryNormalAttackDiag)(void* pThis, void* /*edx*/,
+                                                void* arcArea, int* pDelay, int bHitReactor);
+static fnTryNormalAttackDiag g_origTryNormalAttackDiag = nullptr;
+
+static int __fastcall TryNormalAttack_Diag(void* pThis, void* /*edx*/,
+                                           void* arcArea, int* pDelay, int bHitReactor) {
+    const int r = g_origTryNormalAttackDiag(pThis, nullptr, arcArea, pDelay, bHitReactor);
+    static int   s_nLog  = 0;
+    static DWORD s_dwLast = 0;
+    if (pDelay && s_nLog < 150) {
+        ++s_nLog;
+        const DWORD dwNow = GetTickCount();
+        const DWORD dt = s_dwLast ? (dwNow - s_dwLast) : 0;
+        s_dwLast = dwNow;
+        int nCode = -1, nSpd1 = -1, nSpd2 = -1;
+        __try {
+            nCode = *reinterpret_cast<int*>(static_cast<char*>(pThis) + 136 + 0x4E8) >> 1;
+            nSpd1 = *reinterpret_cast<int*>(static_cast<char*>(pThis) + 1408);
+            nSpd2 = *reinterpret_cast<int*>(static_cast<char*>(pThis) + 2908);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    return r;
+}
+
 static volatile long g_tdmSwallowed = 0;
 
 // [2026-09-16 诊断] 攻击/技能无伤害:
@@ -158,7 +192,10 @@ static int __cdecl TDM_DBFilter(PEXCEPTION_POINTERS pEP, void* pSkill) {
         }
         // 栈扫描: EBP 链回溯会穿过 hook trampoline 断链(读到幽灵帧),
         // 改为直接扫异常点栈上方 24KB, 收集落在主模块代码段的潜在返回地址。
-        if (pEP && pEP->ContextRecord && n <= 3) {
+        // ★[2026-09-23] 默认关闭：它是"登录后第一下攻击卡屏"的嫌疑人之一
+        //   （VirtualQuery + 扫异常栈上方 24KB + 最多 80 行日志）。要深挖时改回 true。
+        static const bool kTdmDeepStackScan = false;
+        if (kTdmDeepStackScan && pEP && pEP->ContextRecord && n <= 3) {
             const uintptr_t esp = (uintptr_t)pEP->ContextRecord->Esp;
             HMODULE hMain2 = GetModuleHandleA(nullptr);
             const uintptr_t lo = (uintptr_t)hMain2 + 0x1000;
@@ -195,6 +232,38 @@ static int __cdecl TDM_DBFilter(PEXCEPTION_POINTERS pEP, void* pSkill) {
 static int __fastcall TryDoingMeleeAttack_hook(void* pUser, void* /*edx*/, void* pSkill,
     void* a3, int a4, void* a5, int a6,
     void* a7, void* a8) {
+    // ============================================================================================
+    // [DbgBuff] 攻速实测探针: 每次近战出手记录时间戳, 打印"相邻两次出手间隔"的 8 次均值。
+    //   攻速生效 => 间隔变小(单位 ms); 对比"开/关 booster"两次日志即可判定, 不再靠感觉。
+    //   只在 2 秒内最多打一条日志, 不影响战斗逻辑; 用完删掉这一段即可。
+    // ★ [2026-09-24 口径豁免] 它在职业判定之前跑 —— 按本项目定下的口径 (B) 豁免：
+    //   零引擎写 + 2 秒节流 + 只读静态计数；且"攻速基线"必须在所有出手上采样，
+    //   下移到判定之后会恰好丢掉非双刀基线数据（探针本意就是判断门有没有误伤）。
+    // ============================================================================================
+    {
+        static unsigned s_dwLastAtk = 0;
+        static unsigned s_aInt[8] = {};
+        static int      s_nIntCnt = 0;
+        const unsigned dwNow = GetTickCount();
+        if (s_dwLastAtk != 0) {
+            const unsigned d = dwNow - s_dwLastAtk;
+            if (d > 0 && d < 5000) {
+                s_aInt[s_nIntCnt & 7] = d;
+                ++s_nIntCnt;
+                const int n = (s_nIntCnt < 8) ? s_nIntCnt : 8;
+                unsigned sum = 0;
+                for (int i = 0; i < n; ++i) {
+                    sum += s_aInt[i];
+                }
+                static unsigned s_dwLastLog = 0;
+                if (s_dwLastLog == 0 || dwNow - s_dwLastLog >= 2000) {
+                    s_dwLastLog = dwNow;
+                }
+            }
+        }
+        s_dwLastAtk = dwNow;
+    }
+
     int r = 0;
     // [DIAG] is the attack accepted, and does the avatar action code change?
     const bool bDiag = (g_tdmDiag < 20);
@@ -231,8 +300,14 @@ static int __fastcall TryDoingMeleeAttack_hook(void* pUser, void* /*edx*/, void*
 
 
 void AttachLoadItemActionTrace() {
-    ATTACH_HOOK(Real_PlaySkillSound, PlaySkillSound_hook);
+    // ★ [2026-09-24 用户指令：撤掉全局吞异常] 不再挂 play_skill_sound 的 SEH 包装：
+    //   它对所有职业/所有技能静默吞异常。双刀技能(43xxxx)的异常已由 DoActiveSkill_Guard
+    //   按技能码精确接住，不需要这层全局兜底。
+    // ATTACH_HOOK(Real_PlaySkillSound, PlaySkillSound_hook);
     ATTACH_HOOK(Real_DoActiveSkill, DoActiveSkill_Guard);
-    ATTACH_HOOK(Real_GetWeaponType, GetWeaponType_hook);
+    // ★ [2026-09-24 收口] 撤掉：0x460AA0 get_weapon_type 已由 dualblade.cpp 的
+    //   GetWeaponType_DualFix 挂钩（且那个已改为"先走原生、只补 katara"）。
+    //   同一地址双重 Detour 会让行为依赖安装顺序，这里不再重复挂。
+    // ATTACH_HOOK(Real_GetWeaponType, GetWeaponType_hook);
     ATTACH_HOOK(Real_TDM, TryDoingMeleeAttack_hook);
 }

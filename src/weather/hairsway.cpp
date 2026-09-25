@@ -699,6 +699,21 @@ void EnsureInsertCapture(CAvatar* avatar) {
 } // namespace
 
 bool HairSway_Applies(void* pAvatar, int hairId) {
+    // [2026-09-25] TEMP KILL SWITCH (for diagnosis).
+    //   This path is always true for the local player: it hooks RawInsertCanvas on
+    //   m_pLayerUnderFace and SUBSTITUTES the inserted canvas, and its decision uses
+    //   per-pixel template matching (ReplacementHairSource). It is the only part of
+    //   this plugin whose compositing behaviour can diverge per skin.
+    //   Default OFF. To re-enable, set env var KAENTAKE_HAIRSWAY=1.
+    {
+        static int s_nEnable = -1;
+        if (s_nEnable < 0) {
+            wchar_t buf[8] = { 0 };
+            s_nEnable = (GetEnvironmentVariableW(L"KAENTAKE_HAIRSWAY", buf, 8) > 0
+                         && buf[0] == L'1') ? 1 : 0;
+        }
+        if (!s_nEnable) return false;
+    }
     // anHairEquip[0] is structurally the active hairstyle slot, so it needs no
     // guessed numeric range.  This covers every Hair.wz id this client supports,
     // including imported or future styles outside the classic 3xxxx families.

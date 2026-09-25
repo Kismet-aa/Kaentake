@@ -57,6 +57,11 @@ void AttachMobHpTagMod();          // Boss 血条数值显示
 void AttachToolTipMod();
 void AttachIconIconMod();
 void AttachTempStatMod();
+void AttachQuestSubJobMod();
+void DbgBuff_PollSecondaryStat();   // [DbgBuff] buff 生效值探针(tempstat.cpp)，每帧调用、内部 1 秒节流
+void DbgBuff_DumpGiveBuff(CInPacket* pPacket);   // [DbgBuff] 只读解析 GIVE_BUFF(0x1F) 原始字段
+void DbgBuff_HandleThornsCrit(CInPacket* pPacket); // 荆棘(4341007) 暴击真值(0x371A)，我们自己消费
+void DbgBuff_HandleOwlSpiritDeath(CInPacket* pPacket); // 猫头鹰之灵(4331003) 伤害奖励(0x371B)，我们自己消费
 void AttachMapInfoToolTip();
 void AttachClientSocketProcessMod();
 void AttachQuickLoginMod();
@@ -101,7 +106,12 @@ int  GetDailyCheckinCurrentDay();
 void OpenDailyCheckinWindow();      // sends REQ_OPEN, server replies with snapshot -> window opens
 bool IsDailyCheckinWindowOpen();   // true if the window currently visible
 void CloseDailyCheckinWindow();    // destroy the window instance
-void ToggleDailyCheckinWindow();    // open if closed, close if open (for button toggle)
+void ToggleDailyCheckinWindow();
+
+// [2026-09-23] v95 avatar-type summoned objects (src/summoned/summoned_avatar.cpp).
+// A summon that carries an AvatarLook is rendered as a clone of its caster instead of
+// Skill.wz frames; the Dark Blade puppet 4341006 is exactly such a summon.
+void AttachSummonedAvatarMod();    // open if closed, close if open (for button toggle)
 inline void AttachClientHooks() {
     AttachClientBypass();
     AttachClientInlink();
@@ -122,7 +132,8 @@ inline void AttachClientHooks() {
     AttachF12test();//F12 测试功能
     AttachDamageSkinMod();
     AttachSixRingsMod();
-    AttachDualBladeMod();   // 暗影双刀 创建入口解锁
+    AttachDualBladeMod();       // 暗影双刀 创建入口解锁
+    AttachSummonedAvatarMod();  // v95 avatar-type summons (puppet = clone of caster)
     AttachSkillGateMod();    // 技能白名单统公共模块（src/skillgate/，不绑定职业）（动作表注入延迟到 CWvsApp::SetUp 之后，见 bypass.cpp）
     AttachSkillDispatchFix();   // 新技能施放路由公共补丁（在职业模块注册之后安装，日志可见注册数量）
     AttachActionTableExpand();  // 动作表扩容（代码空间补丁；表搬迁在 bypass.cpp 的 Init 之前）

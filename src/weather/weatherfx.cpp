@@ -408,6 +408,9 @@ static void WeatherFx_ProbeArt() {
     }
 }
 
+// [reverted 2026-09-23] The resource probe that used to live here has been removed:
+// the weather code is back to its original state.
+
 // ------------------------------------------------- wind on the clouds and the fog
 //
 // THE ENGINE SCROLLS THESE ITSELF, AND NOTHING HERE MAY TRANSLATE THEM.

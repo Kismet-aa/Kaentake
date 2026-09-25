@@ -192,6 +192,17 @@ static LONG CrashVectoredHandlerImpl(PEXCEPTION_POINTERS ep) {
         case 0xC0000374: codeName = "HEAP_CORRUPTION"; break;
     }
 
+    // [2026-09-23] C++ exceptions (0xE06D7363) are NORMAL control flow here: the client and
+    //   our own code all use try/catch, and /EHsc makes every throw a first-chance VEH event.
+    //   Logging each one as FATAL buried the real fault: in the 09-23 15:11 dump, four
+    //   identical MSVC_CPP_EXCEPTION stacks (all from lamps' __catch$FindObjList) drowned out
+    //   the single ACCESS_VIOLATION that actually killed the process.
+    //   An UNCAUGHT C++ exception does not disappear: it ends in abort()/terminate, which we
+    //   still record as 0x40000015 / 0xC0000409. So skipping the throw itself loses nothing.
+    if (code == 0xE06D7363) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
     // 定位崩溃地址所属模块（VirtualQuery + GetModuleFileNameA，VEH 内安全）
     char modName[MAX_PATH] = "?";
     uintptr_t modBase = 0;
@@ -522,6 +533,8 @@ void AttachSystemHooks() {
     // 天气/昼夜 + 风 + 灯 系统（定义于 PacketDispatcher.cpp）
     extern void AttachWeatherSystemsMod();
     AttachWeatherSystemsMod();
+    // 双刀任务: nSubJob 消费 + subJobFlags 可接性判定(quest_subjob.cpp)
+    AttachQuestSubJobMod();
 
     LOG_INFO("AttachSystemHooks - Completed");
 }

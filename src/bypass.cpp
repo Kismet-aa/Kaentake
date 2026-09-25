@@ -14,6 +14,7 @@
 #include "uiDamageRank.h"
 #include "hudbuttons.h"
 #include "cashshopwnd.h"
+#include "battlestats.h"
 
 #include <windows.h>
 #include <comdef.h>
@@ -237,6 +238,8 @@ void CWvsApp::CallUpdate_hook(int tCurTime) {
     QuestAlertButton_Update();
     CashShopWnd_Tick();
     ChatEmoticon_Update();   // 聊天表情包：按钮对齐 / 悬停播放 / 头顶动画回收
+    BattleStats_Update();    // 战斗统计：左侧三态按钮 + 吸附伤害统计底部的 mini 面板
+    DbgBuff_PollSecondaryStat();   // [DbgBuff] buff 生效值探针（每秒轮询 CTS，只打变化项）
 }
 
 void CWvsApp::Run_hook(int* pbTerminate) {
@@ -366,6 +369,90 @@ int CLogin::SendCheckPasswordPacket_hook(char* sID, char* sPasswd) {
     reinterpret_cast<void(__thiscall*)(CClientSocket*, const COutPacket&)>(0x0049637B)(CClientSocket::GetInstance(), oPacket);
     return 1;
 }
+// ============================================================================
+// [2026-09-23] 键盘焦点自愈 —— "NPC/任务对话框按空格/Y 关不掉"的修法
+// ----------------------------------------------------------------------------
+// 客户端机制（IDA 实证）：
+//   1) 对话框的键盘焦点来自 CDialog::DoModal(0x4EDBA1) 开头的 sub_4EDBE9：
+//        CWndMan::SetCaptureWnd(dlg+4) + CWndMan::SetFocus(dlg+4)。
+//   2) CWndMan::Unlink(0x9E3454)（由 CWnd::Destroy 调用）在"被销毁的窗口正是当前焦点
+//      窗口"时把 m_pFocus(CWndMan+0x88) 清 0；m_pActiveWnd 是 CWndMan+0x80。
+//   3) CWndMan::ProcessKey(0x9E40F1) 里 m_pFocus==0 时会 SetFocus(CWndMan 自己)：
+//        下一次按键 => 键盘判给地图层 CField::OnKey => 空格 = NPC对话键
+//        => 对话框按空格/Y 毫无反应，再按一次空格反而又重新和 NPC 说话。
+//   4) m_pActiveWnd 由 CWndMan 自己维护（对话框打开时就是该对话框；活动窗口被销毁时
+//      Unlink 会安全地把它改回主窗口），所以一定是活指针，可以拿来"还焦点"。
+// 修法：按键按下时，若"最上层模态对话框"就是当前活动窗口、但键盘不在它身上
+//   （且它内部的子控件——编辑框/列表——也没拿着键盘），就用原生 SetFocus 把键盘还给
+//   这个对话框。只在"模态对话框 == m_pActiveWnd"时动手：不碰商城/预览这类非模态窗口，
+//   也不会去抢对话框内部子控件的键盘。
+// ============================================================================
+extern void* QuestAlert_TopModalDialog();
+
+namespace {
+
+unsigned s_nKbdFixLogs = 0;
+
+// 该指针看起来还像一个活着的 CWnd 吗？只读 vtable / m_pLayer 两个字段，用来过滤悬空值。
+static bool LooksLikeLiveWnd(const void* p) {
+    if (!p || IsBadReadPtr(p, 0x20)) {
+        return false;
+    }
+    const void* pVt = *reinterpret_cast<const void* const*>(p);
+    if (!pVt || IsBadReadPtr(pVt, 4)) {
+        return false;
+    }
+    const uintptr_t uVt = reinterpret_cast<uintptr_t>(pVt);
+    const uintptr_t uBase = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+    if (uVt < uBase + 0x1000 || uVt >= uBase + 0xA95000) {
+        return false;   // 不在主模块代码段 -> 不是本游戏的窗口对象
+    }
+    const void* pLayer = *reinterpret_cast<const void* const*>(
+            reinterpret_cast<const char*>(p) + 0x18);   // CWnd::m_pLayer
+    return pLayer != nullptr;
+}
+
+static void RepairKeyboardFocus(CWndMan* pMan, unsigned int vk) {
+    if (!pMan) {
+        return;
+    }
+    char* pBase = reinterpret_cast<char*>(pMan);
+    void* pFocus  = *reinterpret_cast<void**>(pBase + 0x88);   // CWndMan::m_pFocus
+    void* pActive = *reinterpret_cast<void**>(pBase + 0x80);   // CWndMan::m_pActiveWnd
+    void* pModal  = QuestAlert_TopModalDialog();
+    if (!pModal) {
+        return;   // 没有模态对话框时不参与键盘投递
+    }
+
+    const bool bModalAlive  = LooksLikeLiveWnd(pModal);
+    char* pDlgHandler = reinterpret_cast<char*>(pModal) + 4;   // CWnd 的 IUIMsgHandler 子对象
+    const bool bModalActive = bModalAlive && (pActive == pModal);
+    const bool bFocusOnDlg  = (pFocus == pDlgHandler);
+    void* pChild = bModalAlive
+            ? *reinterpret_cast<void**>(reinterpret_cast<char*>(pModal) + 0x60)  // 已取得焦点的子控件
+            : nullptr;
+    const bool bChildOwns = (pChild != nullptr && pChild == reinterpret_cast<char*>(pFocus) - 4);
+
+    if (s_nKbdFixLogs < 80) {
+        ++s_nKbdFixLogs;
+        LOG_INFO("[KbdFix] vk=%u dlg=%p active=%p focus=%p child=%p", vk, pModal, pActive, pFocus, pChild);
+    }
+
+    if (!bModalActive || bFocusOnDlg || bChildOwns) {
+        return;
+    }
+
+    typedef void (__thiscall* t_SetFocus)(CWndMan*, void*);
+    reinterpret_cast<t_SetFocus>(0x009E3264)(pMan, pDlgHandler);
+
+    if (s_nKbdFixLogs < 80) {
+        LOG_INFO("[KbdFix] vk=%u -> keyboard handed back to modal dialog %p", vk, pModal);
+    }
+}
+
+} // anonymous namespace
+
+
 int CWndMan::TranslateMessage_hook(
         UINT& msg,
         WPARAM& wParam,
@@ -389,6 +476,12 @@ int CWndMan::TranslateMessage_hook(
     CheckinButton_HandleMouseMessage(msg, wParam, lParam, plResult);
     CashShopButton_HandleMouseMessage(msg, wParam, lParam, plResult);
     QuestAlertButton_HandleMouseMessage(msg, wParam, lParam, plResult);
+    BattleStats_HandleMouseMessage(msg, wParam, lParam, plResult);
+
+    // [2026-09-23] 键盘焦点自愈（见本函数上方注释块）
+    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        RepairKeyboardFocus(this, static_cast<unsigned int>(wParam));
+    }
 
     return CWndMan::TranslateMessage(this, msg, wParam, lParam, plResult);
 }

@@ -38,23 +38,105 @@ static constexpr int kLvUpH       = 136;
 static constexpr int kLayerZ      = -1073343500;
 static constexpr int kDefPadX     = 10;
 static constexpr int kAnimPeriod  = 1200;
-// ---- 左侧按钮容器（父窗口）模型 ----下赛季再见
-// 所有左侧按钮挂靠在同一容器上：容器 x 固定左侧(kDefPadX)；y 随分辨率(sh)与容器高度(H)变化（垂直居中）；
-// 容器高度随按钮数量变化 = 上下内边距 + 各按钮高度 + 按钮间间距。
-static constexpr int kCSBtnW     = 45;              // 商城按钮尺寸（容器成员，先于容器高度定义）
+// ---- 左侧按钮容器：栈式垂直布局（hudbar）----
+// 所有左侧按钮挂靠同一个容器：x 固定左侧(kDefPadX)，按 Slot 顺序从上到下排列，
+// 间距固定 kBtnGap，整组在屏幕垂直居中。某个按钮不可见时从布局摘除、其余自动补位（不留空隙）。
+// 各按钮只需：Register(标称尺寸) + SetVisible(真实显隐) + 每帧 GetCenter 后 RelMove。
+static constexpr int kCSBtnW     = 45;              // 商城按钮尺寸
 static constexpr int kCSBtnH     = 45;
-static constexpr int kQABtnW     = 36;              // 任务灯泡按钮尺寸（容器第三位）
+static constexpr int kQABtnW     = 36;              // 任务灯泡按钮尺寸
 static constexpr int kQABtnH     = 36;
 static constexpr int kBarPadY    = 5;               // 容器上下内边距
 static constexpr int kBtnGap     = 8;               // 按钮间固定间距（不随分辨率变化）
-// 容器高随按钮数量变化：上边距 + 签到 + 间距 + 商城 + 间距 + 任务 + 下边距
-static constexpr int kBarH       = kBarPadY + kBtnH + kBtnGap + kCSBtnH + kBtnGap + kQABtnH + kBarPadY;
-static constexpr int kBarOff     = 0;               // 容器相对屏幕中线的额外垂直偏移（正=下移，微调用）
-static inline int BarY(int sh)   { return sh / 2 - kBarH / 2 + kBarOff; }  // 容器 y
-// 按钮相对容器顶部的挂靠偏移（新增按钮时：kBarH 公式与这里各加一项）
-static constexpr int kSigninOff  = kBarPadY;                    // 签到：容器顶 + 上边距
-static constexpr int kCSBtnCYOff = kBarPadY + kBtnH + kBtnGap;  // 商城：签到下方固定间距
-static constexpr int kQAOff      = kBarPadY + kBtnH + kBtnGap + kCSBtnH + kBtnGap; // 任务：商城下方固定间距
+static constexpr int kBarOff     = 22;              // 整组相对屏幕中线的额外偏移（正=下移）
+// ↑ 22 = 新增按钮占位(36+8)的一半：容器从 3 个按钮变 4 个后整组若居中，原有按钮会上移 22px；
+//   这里 +22 抵消掉，使签到/商城/任务三个按钮的位置与重构前完全一致（新按钮落在任务下方）。
+//   若希望四个按钮整组重新居中，把 22 改成 0 即可。
+
+namespace {
+struct BarEntry {
+    int w = 0;
+    int h = 0;
+    bool visible = false;
+    int cx = 0;
+    int cy = 0;
+};
+
+BarEntry g_barEntries[hudbar::kSlotCount];
+bool g_barDirty = true;
+int g_barLastW = 0;
+int g_barLastH = 0;
+
+// 重排：总高 = 上下内边距 + 各可见按钮高 + 间距×(可见数-1)，整组垂直居中
+void RelayoutBar() {
+    int total = kBarPadY * 2;
+    int count = 0;
+    for (int i = 0; i < hudbar::kSlotCount; ++i) {
+        const BarEntry& e = g_barEntries[i];
+        if (!e.visible || e.h <= 0) continue;
+        total += e.h;
+        ++count;
+    }
+    if (count > 1) total += kBtnGap * (count - 1);
+
+    int y = get_screen_height() / 2 - total / 2 + kBarPadY + kBarOff;
+    int placed = 0;
+    for (int i = 0; i < hudbar::kSlotCount; ++i) {
+        BarEntry& e = g_barEntries[i];
+        if (!e.visible || e.h <= 0) {
+            e.cx = 0;
+            e.cy = 0;
+            continue;
+        }
+        if (placed > 0) y += kBtnGap;
+        e.cx = kDefPadX + e.w / 2;
+        e.cy = y + e.h / 2;
+        y += e.h;
+        ++placed;
+    }
+}
+}  // namespace
+
+namespace hudbar {
+
+void Register(Slot slot, int width, int height) {
+    if (slot < 0 || slot >= kSlotCount) return;
+    BarEntry& e = g_barEntries[slot];
+    if (e.w == width && e.h == height) return;
+    e.w = width;
+    e.h = height;
+    g_barDirty = true;
+}
+
+void SetVisible(Slot slot, bool visible) {
+    if (slot < 0 || slot >= kSlotCount) return;
+    BarEntry& e = g_barEntries[slot];
+    if (e.visible == visible) return;
+    e.visible = visible;
+    g_barDirty = true;
+}
+
+bool GetCenter(Slot slot, int& outX, int& outY) {
+    if (slot < 0 || slot >= kSlotCount) return false;
+    const int w = get_screen_width();
+    const int h = get_screen_height();
+    if (w != g_barLastW || h != g_barLastH) {
+        g_barLastW = w;
+        g_barLastH = h;
+        g_barDirty = true;          // 分辨率变化也重排
+    }
+    if (g_barDirty) {
+        RelayoutBar();
+        g_barDirty = false;
+    }
+    const BarEntry& e = g_barEntries[slot];
+    if (!e.visible || e.h <= 0) return false;
+    outX = e.cx;
+    outY = e.cy;
+    return true;
+}
+
+}  // namespace hudbar
 
 static constexpr unsigned int COL_BG_NORMAL  = 0xD0202020;
 static constexpr unsigned int COL_BG_HOVER   = 0xD8303038;
@@ -257,11 +339,14 @@ static void EnsureCreated() {
 
     int sw = get_screen_width(), sh = get_screen_height();
     s_posX = kDefPadX;
-    s_posY = BarY(sh) + kSigninOff;   // 挂靠容器顶部内（上边距 kBarPadY）
-    // 按钮几何中心：以 36x36 常态按钮的中心为固定锚点，136->36 缩放时中心不动
+    // 容器栈式布局：注册尺寸 + 入列，中心由 hudbar 统一给出（不可见时自动不占位）
+    hudbar::Register(hudbar::kSlotSignin, kBtnW, kBtnH);
+    hudbar::SetVisible(hudbar::kSlotSignin, s_visible && s_statusBarReady);
     s_centerX = kDefPadX + kBtnW / 2;
-    s_centerY = BarY(sh) + kSigninOff + kBtnH / 2;
-    LOG_INFO("[HUD] signin centerY=%d kSigninOff=%d  cashshop posY=%d", s_centerY, kSigninOff, BarY(sh) + kCSBtnCYOff);
+    s_centerY = sh / 2;
+    hudbar::GetCenter(hudbar::kSlotSignin, s_centerX, s_centerY);
+    s_posY = s_centerY - kBtnH / 2;
+    LOG_INFO("[HUD] signin center=(%d,%d)", s_centerX, s_centerY);
 
     // 初始画面优先用常态 idle 第一帧（正常按钮图标），避免未 ready 时露出黑框占位；
     // 若动画尚未加载（异常兜底）才保留黑框。
@@ -363,6 +448,8 @@ void CheckinButton_SetVisible(bool v) {
     if (s_layer) { try { s_layer->visible = v ? 1 : 0; } catch (...) {} }
 }
 void CheckinButton_Update() {
+    // 未就绪 / 被下架时退出布局，让下面的按钮自动上移补位
+    hudbar::SetVisible(hudbar::kSlotSignin, s_visible && s_statusBarReady);
     if (!s_visible || !s_statusBarReady) return;
 
     EnsureTextures();
@@ -377,18 +464,15 @@ void CheckinButton_Update() {
         }
     }
 
+    // 容器重排后同步自己的中心（其它按钮显隐变化 / 分辨率变化都会触发）
     {
-        static int lastSW = 0, lastSH = 0;
-        int sw = get_screen_width(), sh = get_screen_height();
-        if (sw != lastSW || sh != lastSH) {
-            lastSW = sw;  lastSH = sh;
+        int cx = 0, cy = 0;
+        if (hudbar::GetCenter(hudbar::kSlotSignin, cx, cy) && (cx != s_centerX || cy != s_centerY)) {
+            s_centerX = cx;
+            s_centerY = cy;
             s_posX = kDefPadX;
-            s_posY = BarY(sh) + kSigninOff;   // 挂靠容器顶部内（上边距 kBarPadY）
-            // 按钮几何中心随分辨率更新（以 36x36 常态按钮中心为锚点）
-            s_centerX = kDefPadX + kBtnW / 2;
-            s_centerY = BarY(sh) + kSigninOff + kBtnH / 2;
-            // 以中心为锚点重定位（保持当前播放画布尺寸，中心不动）
-            if (s_layer) RelMoveCentered(s_btnW, s_btnH);
+            s_posY = cy - kBtnH / 2;
+            if (s_layer) RelMoveCentered(s_btnW, s_btnH);   // 以中心为锚点，保持当前画布尺寸
         }
     }
 
@@ -465,9 +549,16 @@ void __fastcall StatusBarOnCreate_hook(void* pThis, void* /*edx*/, void* pData) 
 static void* g_pQAListDlg = nullptr;     // currently-topmost task dialog (CUtilDlgEx*) captured via DoModal hook
 static void* g_pQAListDlgPrev = nullptr; // previous top (for nested DoModal, e.g. task detail opened from list)
 static bool  g_bQAOpening = false;      // true only while ShowAutoStartQuestList's DoModal chain is running
+// [2026-09-23] 键盘焦点自愈用：无条件跟踪"当前最上层模态对话框"。
+//   与 g_pQAListDlg 的区别：那一对只在灯泡流程(g_bQAOpening)期间记账；这一对任何时候都记账，
+//   供 bypass.cpp 的按键投递修正判断"现在正开着一个模态对话框，键盘本该归它"。
+static void* g_pTopModalDlg = nullptr;
+static void* g_pTopModalDlgPrev = nullptr;
 typedef int (__thiscall* t_DoModal)(void*);
 static t_DoModal DoModal_orig = (t_DoModal)0x4EDBA1;
 static int __fastcall DoModal_hook(void* pThis, void* /*edx*/) {
+    g_pTopModalDlgPrev = g_pTopModalDlg;
+    g_pTopModalDlg = pThis;
     if (g_bQAOpening) {                  // push: track the currently-topmost task dialog
         g_pQAListDlgPrev = g_pQAListDlg;
         g_pQAListDlg = pThis;
@@ -475,7 +566,14 @@ static int __fastcall DoModal_hook(void* pThis, void* /*edx*/) {
     int r = DoModal_orig(pThis);
     if (g_bQAOpening)                     // pop: restore to the previous (or none) on close
         g_pQAListDlg = g_pQAListDlgPrev;
+    g_pTopModalDlg = g_pTopModalDlgPrev;
     return r;
+}
+
+// [2026-09-23] 当前最上层模态对话框(CDialog*/CWnd*)；没有则为 nullptr。
+//   调用方只做"比较 + 空判"，不直接解引用（见 bypass.cpp 的 LooksLikeLiveWnd 校验）。
+void* QuestAlert_TopModalDialog() {
+    return g_pTopModalDlg;
 }
 
 void AttachCheckinBtnMod() {
@@ -494,7 +592,7 @@ void AttachCheckinBtnMod() {
 //  3. 点击浮窗内的皮肤图标，直接打开商城并跳到“伤害皮肤”子页(tab99/cat1)。
 // ============================================================
 
-// 商城按钮专属常量（尺寸 kCSBtnW/H 与挂靠偏移 kCSBtnCYOff 已统一上移到"左侧按钮容器模型"处定义）
+// 商城按钮专属常量（尺寸 kCSBtnW/H 由上面的容器常量定义，位置由 hudbar 栈式布局统一分配）
 static constexpr int kCSPanelWDef = 150;             // 面板固定宽（由您指定）
 static constexpr int kCSPanelHDef = 38;              // 面板固定高
 static constexpr DWORD kCSAnimMs  = 340;              // 缓动时长(ms)，稍慢一点的滑出
@@ -801,10 +899,14 @@ static bool CSEnsureCreated() {
     if (!gr) return false;
 
     int sh = get_screen_height();
-    cs_posX = kDefPadX;
-    cs_posY = BarY(sh) + kCSBtnCYOff;   // 挂靠容器：商城在签到下方固定间距
+    // 容器栈式布局：注册尺寸 + 入列（商城按钮默认常驻显示）
+    hudbar::Register(hudbar::kSlotCashShop, kCSBtnW, kCSBtnH);
+    hudbar::SetVisible(hudbar::kSlotCashShop, true);
     cs_centerX = kDefPadX + kCSBtnW / 2;
-    cs_centerY = cs_posY + kCSBtnH / 2;
+    cs_centerY = sh / 2;
+    hudbar::GetCenter(hudbar::kSlotCashShop, cs_centerX, cs_centerY);
+    cs_posX = cs_centerX - kCSBtnW / 2;
+    cs_posY = cs_centerY - kCSBtnH / 2;
     cs_panelCurX = cs_posX + kCSBtnW;   // 面板默认落在按钮右缘
     cs_panelTopY = cs_posY + kCSBtnH - cs_panelH - 2;  // 面板底边与商城按钮底边对齐，再上提2px
 
@@ -885,18 +987,21 @@ static bool CSHitTestPanel(int x, int y) {
 
 // ---- 每帧 ----
 void CashShopButton_Update() {
+    // 不可见时立刻退出布局（早退也要先登记，否则下面的按钮不会补位）
+    hudbar::SetVisible(hudbar::kSlotCashShop, cs_visible);
     if (!cs_visible) return;
     if (!CSEnsureCreated()) return;
 
     // 分辨率变化时重定位商城按钮/面板（与签到按钮的 lastSW/lastSH 检测一致），
     // 保证两按钮上下顺序、间距固定，且整组随分辨率一起移动。
     {
-        static int lastSW = 0, lastSH = 0;
-        int sw = get_screen_width(), sh = get_screen_height();
-        if (sw != lastSW || sh != lastSH) {
-            lastSW = sw;  lastSH = sh;
-            cs_posY = BarY(sh) + kCSBtnCYOff;   // 挂靠容器：商城在签到下方固定间距
-            cs_centerY = cs_posY + kCSBtnH / 2;
+        hudbar::SetVisible(hudbar::kSlotCashShop, cs_visible);
+        int cx = 0, cy = 0;
+        if (hudbar::GetCenter(hudbar::kSlotCashShop, cx, cy) && (cx != cs_centerX || cy != cs_centerY)) {
+            cs_centerX = cx;
+            cs_centerY = cy;
+            cs_posX = cx - kCSBtnW / 2;
+            cs_posY = cy - kCSBtnH / 2;
             cs_panelCurX = cs_posX + kCSBtnW;
             cs_panelTopY = cs_posY + kCSBtnH - cs_panelH - 2;  // 面板底边对齐商城按钮底边，再上提2px
             try { cs_btnLayer->RelMove(cs_posX, cs_posY); } catch (...) {}
@@ -1224,10 +1329,14 @@ static void QAEnsureCreated() {
     auto gr = get_gr();
     if (!gr) return;
     int sh = get_screen_height();
+    // 容器栈式布局：注册尺寸 + 入列（无任务时 SetVisible(false)，其它按钮自动补位）
+    hudbar::Register(hudbar::kSlotQuestAlert, kQABtnW, kQABtnH);
+    hudbar::SetVisible(hudbar::kSlotQuestAlert, qa_visible && g_qaAnyQuest);
     qa_posX = kDefPadX;
-    qa_posY = BarY(sh) + kQAOff;            // 挂靠容器第三位
     qa_centerX = kDefPadX + kQABtnW / 2;
-    qa_centerY = qa_posY + kQABtnH / 2;
+    qa_centerY = sh / 2;
+    hudbar::GetCenter(hudbar::kSlotQuestAlert, qa_centerX, qa_centerY);
+    qa_posY = qa_centerY - kQABtnH / 2;
 
     // 初始帧：优先可接 /0，缺失则用可交 /2
     AnimClip* first = qa_clipC[0].empty() ? &qa_clipC[2] : &qa_clipC[0];
@@ -1270,6 +1379,8 @@ static bool QAHitTest(int x, int y) {
 }
 
 void QuestAlertButton_Update() {
+    // 不可见 / 无任务时立刻退出布局（早退也要先登记，否则下面的按钮不会补位）
+    hudbar::SetVisible(hudbar::kSlotQuestAlert, qa_visible && g_qaAnyQuest);
     if (!qa_visible) return;
     if (!qa_created) QAEnsureCreated();
     if (!qa_layer) return;
@@ -1281,14 +1392,17 @@ void QuestAlertButton_Update() {
         qa_appearUntil = GetTickCount() + 1200;
     }
 
-    // 分辨率变化重定位（与签到/商城按钮一致）
-    static int lastSW = 0, lastSH = 0;
-    int sw = get_screen_width(), sh = get_screen_height();
-    if (sw != lastSW || sh != lastSH) {
-        lastSW = sw; lastSH = sh;
-        qa_posY = BarY(sh) + kQAOff;
-        qa_centerY = qa_posY + kQABtnH / 2;
-        try { qa_layer->RelMove(qa_posX, qa_posY); } catch (...) {}
+    // 容器重排后同步位置（无任务时退出布局，其它按钮自动补位）
+    hudbar::SetVisible(hudbar::kSlotQuestAlert, qa_visible && g_qaAnyQuest);
+    {
+        int cx = 0, cy = 0;
+        if (hudbar::GetCenter(hudbar::kSlotQuestAlert, cx, cy) && (cx != qa_centerX || cy != qa_centerY)) {
+            qa_centerX = cx;
+            qa_centerY = cy;
+            qa_posX = kDefPadX;
+            qa_posY = cy - kQABtnH / 2;
+            try { qa_layer->RelMove(qa_posX, qa_posY); } catch (...) {}
+        }
     }
 
     // 动态态：依原生任务判定（g_qaAnyQuest/g_qaReady 由 itemeff.cpp 维护）

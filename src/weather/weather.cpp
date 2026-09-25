@@ -2143,6 +2143,8 @@ void CMapLoadable::LoadMap_hook() {
         // the plain identity colour instead of whatever the engine happened to build it
         // with. Snapped rather than warmed up, for the same reason the night tint snaps
         // on arrival: a town warming its lamps up after every portal reads as a bug.
+        // 换地图: 清空 "只报一次" 的诊断去重表(容器本身在 DLL 加载期就已构造好, 见 debug.h)
+        LogOnceReset();
         Lamps_OnFieldLoaded();
         try {
             Lamps_RelightScenery(g_vTiles, g_vObjs, g_vNpc, EffectiveNight(), NPC_TINT_SCALE);

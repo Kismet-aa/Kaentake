@@ -8,6 +8,69 @@
 static FILE* g_pLogFile = nullptr;
 static CRITICAL_SECTION g_csLog;
 
+// ===================================================================================================
+// LOG_ONCE_PER_ID 的去重表(见 debug.h 的详细说明)
+//
+//   ★[2026-09-23 根因修复] 旧实现是**每个调用点一个函数局部 static std::unordered_set**:
+//     首次执行才做动态构造, 而调用点在逐帧渲染/更新路径上 => 首次构造发生在任意时刻,
+//     实测就在 ApplyGlows() 处崩了客户端:
+//        crash_veh: ACCESS_VIOLATION eip=kaentake.dll+0x98D90
+//        map 符号: ??__F_weather_once_ids@?BB@??ApplyGlows@@YAXXZ@YAXXZ (该静态量的初始化 thunk)
+//
+//   现在改成 **POD 固定容量开放寻址表**: 放在 .bss 由加载器零初始化 ——
+//     · 没有任何动态构造(不存在"首次执行才构造"的窗口, 也没有静态初始化顺序问题);
+//     · 不分配内存, 不会因分配/失败把客户端搞崩;
+//     · 表满时退化为"不去重"(仍打日志), 绝不吞诊断信息。
+//   语义与原来一致: (调用点, id) 各打一次; 换地图由 LogOnceReset() 清空。
+// ===================================================================================================
+namespace {
+    struct OnceEntry {                 // POD: pToken == nullptr 表示空槽
+        const void* pToken;
+        long long   id;
+    };
+    constexpr int kOnceCap = 4096;     // 2 的幂, 供掩码取模
+    OnceEntry g_aOnceIds[kOnceCap];    // .bss 零初始化, 无动态构造
+
+    CRITICAL_SECTION g_csOnceIds;
+    struct OnceIdsCsGuard { OnceIdsCsGuard() { InitializeCriticalSection(&g_csOnceIds); } };
+    OnceIdsCsGuard g_onceIdsCsGuard;
+
+    inline unsigned HashOnce(const void* pToken, long long id) {
+        unsigned long long h = (unsigned long long)(uintptr_t)pToken;
+        h ^= (unsigned long long)id + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+        return (unsigned)(h & (kOnceCap - 1));
+    }
+}
+
+bool LogOnceMark(const void* pCallSiteToken, long long id) {
+    bool bSeen = false;
+
+    EnterCriticalSection(&g_csOnceIds);
+    const unsigned uStart = HashOnce(pCallSiteToken, id);
+    for (int i = 0; i < kOnceCap; ++i) {
+        OnceEntry& e = g_aOnceIds[(uStart + i) & (kOnceCap - 1)];
+        if (e.pToken == nullptr) {                 // 空槽 => 首次
+            e.pToken = pCallSiteToken;
+            e.id = id;
+            break;
+        }
+        if (e.pToken == pCallSiteToken && e.id == id) {   // 已打过
+            bSeen = true;
+            break;
+        }
+    }
+    // 表满(循环走完且没插入): bSeen 仍为 false => 返回 true(退化为不去重), 不吞日志。
+    LeaveCriticalSection(&g_csOnceIds);
+
+    return !bSeen;
+}
+
+void LogOnceReset() {
+    EnterCriticalSection(&g_csOnceIds);
+    memset(g_aOnceIds, 0, sizeof(g_aOnceIds));
+    LeaveCriticalSection(&g_csOnceIds);
+}
+
 static void EnsureLogFile() {
     if (g_pLogFile != nullptr) return;
 
@@ -53,7 +116,12 @@ static bool LogIsMuted(const char* sFormat) {
     if (!kQuietLogs || sFormat == nullptr) return false;
     static const char* const kMuted[] = {
         // 动作表扩展(97 处, 最大的噪音源)
-        "[ActionTable]", "[Probe]", "[WpnAction]",
+        // [2026-09-24] [ActionTable] / [WpnAction] 解除静音：注册结果、每项可用性、
+        //   普攻/技能行的实际码表是排查"某式不进随机池"的唯一直接证据（每局只打几十行）。
+        //   [Probe] 保持静音（逐帧探针，量大）。
+        // [2026-09-24] 解禁 [Probe]：逐帧探针是查"身体部件错位"的唯一数据源
+        //   （非 armed 段原来在 kDiagVerbose=false 时直接 return，原生普攻一行都看不到）。
+        //   [Probe] / [ProbeOT] 都靠这条解禁。
         // 镜像层渲染 / 残影 / 技能分发 —— 与伤害数值无关
         "[DBMirror]", "[DBTDM]", "[DBSound]", "[DBDoActive]",
         "fterimage", "AI-diag", "main weapon",

@@ -23,6 +23,7 @@ bool DualBlade_IsDualBladeSkill(int skillId);
 // 当前角色是否装备 katara（主手 itemid/10000==134，或盾牌位 bodyPart10==134）。
 // 供普攻动作覆盖等需要装备态判断的点使用；非必需时优先用 job 判断。
 bool DualBlade_HasKatara(void);
+
 // [2026-09-01] 读盾牌槽(10)的 itemid（双刀的副手 katara 装在这里）。
 int DualBlade_GetShieldItemId(void);
 

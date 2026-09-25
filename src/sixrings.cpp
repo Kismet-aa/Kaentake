@@ -362,6 +362,10 @@ void InstallDecodeShadowCave() {
 // bool __cdecl is_correct_bodypart(int nItemID, int nBodyPart, int nGender) @0x460358
 typedef bool(__cdecl* is_correct_bodypart_fn)(int, int, int);
 static is_correct_bodypart_fn orig_is_correct_bodypart = nullptr;
+// [2026-09-24] 134(katara) 穿戴三轮校验（定义在 dualblade.cpp）：
+//     job/10==43 && 主武器类别==133 && subJob==1
+extern "C" int DualBlade_CanWearKatara(void);
+
 static bool __cdecl hook_is_correct_bodypart(int nItemID, int nBodyPart, int nGender) {
     g_nSixRingsGender = nGender;   // cache gender for HitTest coordinate table selection
     if ((nBodyPart == 52 || nBodyPart == 53) && (nItemID / 10000) == 111) {
@@ -369,8 +373,15 @@ static bool __cdecl hook_is_correct_bodypart(int nItemID, int nBodyPart, int nGe
     }
     // Dual Blade katara (134xxxx): allow SHIELD(10) or WEAPON(11) so the off-hand
     // katara can sit in the shield slot next to the main-hand kukri.
+    // ★★ [2026-09-24 用户口径] 这里是【穿戴合法性】判定，是"134 能不能穿"的正确关口：
+    //   三轮校验 job/10==43 && 主武器 133 && subJob==1（DualBlade_CanWearKatara）。
+    //   ★ 不能在这里用"盾位已是 katara"那种判定 —— 此刻 katara 还没穿上，会自锁。
+    //   （映射层 get_bodypart_from_item 只做"134 -> 槽位 10"，不加校验。）
     if ((nItemID / 10000) == 134 && (nBodyPart == 10 || nBodyPart == 11)) {
-        return true;
+        if (DualBlade_CanWearKatara()) {
+            return true;
+        }
+        return orig_is_correct_bodypart(nItemID, nBodyPart, nGender);   // 非双刀：原生判定
     }
     return orig_is_correct_bodypart(nItemID, nBodyPart, nGender);
 }

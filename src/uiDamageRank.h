@@ -80,6 +80,11 @@ public:
     bool EnsureCreated();
     void SetVisible(bool visible);
     bool IsVisible() const;
+    // 供战斗统计 mini 面板吸附：面板屏幕位置 / 当前层高 / 最小化状态
+    int GetScreenPosX() const { return m_posX; }
+    int GetScreenPosY() const { return m_posY; }
+    int GetPanelHeight() const { return GetCurrentLayerHeight(); }
+    bool IsMinimized() const { return m_minimized; }
 
     void PositionToTopRight();
     static void Show();

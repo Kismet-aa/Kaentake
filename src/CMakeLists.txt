@@ -22,6 +22,7 @@ add_library(injector SHARED
     iconprovider.cpp
     quicklogin.cpp
     uiDamageRank.cpp
+    battlestats.cpp
     F12test.cpp
     dailycheckin.cpp
     hudbuttons.cpp
@@ -32,19 +33,26 @@ add_library(injector SHARED
     userinfodetail.cpp
     equipview.cpp
     dualblade.cpp
-    # ¼¼ÄÜ°×Ãûµ¥¹«¹²Ä£¿é£¨Ã¿ÕÅ±íÒ»¸öÎÄ¼ş£¬ĞÂÔö±íÔÚ´Ë×·¼ÓÒ»ĞĞ£©
+    # æŠ€èƒ½ç™½åå•å…¬å…±æ¨¡å—ï¼ˆæ¯å¼ è¡¨ä¸€ä¸ªæ–‡ä»¶ï¼Œæ–°å¢è¡¨åœ¨æ­¤è¿½åŠ ä¸€è¡Œï¼‰
     skillgate/skillgate.cpp
     skillgate/skillgate_boundjump.cpp
     skillgate/skillgate_doublejump.cpp
     skillgate/skillgate_summon.cpp
     skillgate/skillgate_rushmove.cpp
     skillgate/skillgate_preparegate.cpp
+    skillgate/skillgate_puppet.cpp
+    skillgate/skillgate_puppetart.cpp
+    skillgate/skillgate_freeprobe.cpp
+    # v95 avatar-type summoned objects: a summon carrying an AvatarLook is drawn as
+    # a clone of its caster (Dark Blade puppet 4341006) instead of Skill.wz frames.
+    summoned/summoned_avatar.cpp
     dualblade_tab.cpp
+    quest_subjob.cpp
     SkillDispatchFix.cpp
     actiontable_expand.cpp
     dbactiontrace.cpp
     chatemoticon.cpp
-    # ÌìÆø/ÖçÒ¹ÏµÍ³£¨MapleMoon ÒÆÖ²£».inc Í¨¹ı #include ÄÚÁª£¬ÎŞĞèµ¥¶ÀÁĞ£©
+    # å¤©æ°”/æ˜¼å¤œç³»ç»Ÿï¼ˆMapleMoon ç§»æ¤ï¼›.inc é€šè¿‡ #include å†…è”ï¼Œæ— éœ€å•ç‹¬åˆ—ï¼‰
     weather/weather.cpp
     weather/lamps.cpp
     weather/weatheraccum.cpp
@@ -57,14 +65,14 @@ add_library(injector SHARED
     weather/weathersway.cpp
     weather/weatherwind.cpp
     weather/hairsway.cpp
-    # ×¢Òâ£ºweather/hairswayhost.cpp ²»ÔÚ´Ë´¦ ¡ª¡ª Æä PrepareActionLayer hook ÒÑÓë
-    # itemeff.cpp Í¬µØÖ· hook ºÏ²¢£¬±ÜÃâÖØ¸´¹Ò½Ó¡£
+    # æ³¨æ„ï¼šweather/hairswayhost.cpp ä¸åœ¨æ­¤å¤„ â€”â€” å…¶ PrepareActionLayer hook å·²ä¸
+    # itemeff.cpp åŒåœ°å€ hook åˆå¹¶ï¼Œé¿å…é‡å¤æŒ‚æ¥ã€‚
   )
 
 target_precompile_headers(injector PRIVATE pch.h)
 
-# ÌìÆø×ÓÄ¿Â¼(src/weather)ÏÂµÄÔ´ÎÄ¼şÍ¨¹ı #include "pch.h" ÒıÓÃÔ¤±àÒëÍ·£¬
-# Æä×ÔÉíÄ¿Â¼ÀïÃ»ÓĞ pch.h£¬Ğè°Ñ src/ ¼ÓÈë°üº¬Â·¾¶²ÅÄÜÔÚ×ÓÄ¿Â¼ÖĞ½âÎöµ½ src/pch.h¡£
+# å¤©æ°”å­ç›®å½•(src/weather)ä¸‹çš„æºæ–‡ä»¶é€šè¿‡ #include "pch.h" å¼•ç”¨é¢„ç¼–è¯‘å¤´ï¼Œ
+# å…¶è‡ªèº«ç›®å½•é‡Œæ²¡æœ‰ pch.hï¼Œéœ€æŠŠ src/ åŠ å…¥åŒ…å«è·¯å¾„æ‰èƒ½åœ¨å­ç›®å½•ä¸­è§£æåˆ° src/pch.hã€‚
 target_include_directories(injector PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_link_libraries(injector PRIVATE
@@ -72,11 +80,13 @@ target_link_libraries(injector PRIVATE
     WzLib
 )
 
-# º¯Êı¼¶Á´½Ó + Î´ÓÃ´úÂë/Êı¾İ°şÀë£¬ËõĞ¡ Release DLL Ìå»ı
-# (Detours ¾²Ì¬¿âº¬ÍêÕû·´»ã±àÒıÇæ£¬²»¿ª /Gy+/OPT:REF »áÈ«Á¿±àÈë)
-target_compile_options(injector PRIVATE /Gy)
-# /MAP Éú³É kaentake.map£¬±ãÓÚ°ÑÔËĞĞÊ±±ÀÀ£Æ«ÒÆ(.dmp/crash_veh)Ó³Éäµ½¾ßÌåº¯Êı
-target_link_options(injector PRIVATE /OPT:REF /OPT:ICF /MAP)
+# å‡½æ•°çº§é“¾æ¥ + æœªç”¨ä»£ç /æ•°æ®å‰¥ç¦»ï¼Œç¼©å° Release DLL ä½“ç§¯
+# (Detours é™æ€åº“å«å®Œæ•´åæ±‡ç¼–å¼•æ“ï¼Œä¸å¼€ /Gy+/OPT:REF ä¼šå…¨é‡ç¼–å…¥)
+target_compile_options(injector PRIVATE /Gy /Zi)
+# /MAP ç”Ÿæˆ kaentake.map(å¯æŠŠå´©æºƒåç§»æ˜ å°„åˆ°å‡½æ•°) + /DEBUG ç”Ÿæˆ kaentake.pdb
+#   â˜…[2026-09-23] åªæœ‰ map æ—¶, è½åœ¨"æ—  public ç¬¦å·"çš„ä»£ç åŒº(æ¨¡æ¿/å±€éƒ¨é™æ€åˆå§‹åŒ–ç­‰)åªèƒ½é åç§»çŒœ;
+#     å¸¦ä¸Š PDB åä»»ä½•å´©æºƒéƒ½èƒ½ç›´æ¥å®šæ ¼åˆ°å‡½æ•°ä¸è¡Œå·ã€‚
+target_link_options(injector PRIVATE /OPT:REF /OPT:ICF /MAP /DEBUG)
 
 set_target_properties(injector PROPERTIES
     OUTPUT_NAME ${PROJECT_NAME}
@@ -86,10 +96,15 @@ add_custom_command(TARGET injector POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/Custom.wz"
         "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
-    # Í¬²½µ½¿Í»§¶ËÄ¿Â¼£¬·ÀÖ¹²âÊÔÊ±ÔØÈë¾É DLL£¨Â·¾¶°´±¾»ú²¼¾ÖĞ´ËÀ£©
+    # åŒæ­¥åˆ°å®¢æˆ·ç«¯ç›®å½•ï¼Œé˜²æ­¢æµ‹è¯•æ—¶è½½å…¥æ—§ DLLï¼ˆè·¯å¾„æŒ‰æœ¬æœºå¸ƒå±€å†™æ­»ï¼‰
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:injector>"
         "D:/beidou083/BeiDou-Client-V15_fix/Kaentake.dll"
+    # â˜… [2026-09-22] å®é™…åœ¨è·‘çš„å®¢æˆ·ç«¯æ˜¯ D:/beidou083/clientASMï¼ˆæœ‰ maplestory.exe + WZï¼‰ï¼Œ
+    #   è¿™é‡Œä¸€å¹¶åŒæ­¥ï¼Œå…å¾—åˆå‡ºç°"æ”¹äº† DLL ä½†å®¢æˆ·ç«¯åŠ è½½çš„æ˜¯æ—§æ–‡ä»¶"ã€‚
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:injector>"
+        "D:/beidou083/clientASM/Kaentake.dll"
 )
 
 

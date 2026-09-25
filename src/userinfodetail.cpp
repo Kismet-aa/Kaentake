@@ -123,7 +123,13 @@ static DWORD g_dwLastReqTick = 0;
 // 每次打开面板只打一次诊断日志
 static bool g_bDiagLogged = false;
 // 服务端下发的被查看玩家套装件数缓存（0x3716 回包套装块解析，setId->件数）
-static std::map<int, int> g_targetSetCounts;
+// [2026-09-23] Intentional leak: as a plain static this std::map registers a destructor that
+//   runs during DLL_PROCESS_DETACH, and THAT is where the client died
+//   (VEH: ACCESS_VIOLATION at kaentake.dll+0x98470 == the thunk for g_targetSetCounts,
+//   called from ucrtbase's exit table via dllmain_crt_process_detach; ecx was garbage, so the
+//   teardown walked a corrupt/freed node). Allocating it once and never freeing it removes the
+//   teardown entirely - behaviour is identical, we just leak a few KB at process exit.
+static std::map<int, int>& g_targetSetCounts = *new std::map<int, int>();
 static int g_targetSetCharID = -1;
 
 // tooltip 相关（BurgerKing 参考实现已验证，Angel 同 build）

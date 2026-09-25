@@ -45,10 +45,59 @@ void ProcessConfigFile() {
 }
 
 
+// ------------------------------------------------------------------------------------------------
+// [2026-09-23] Stop the CRT from running THIS module's static destructors on process detach.
+//
+//   Evidence (crash_veh.txt, two independent builds - symbols resolved from Kaentake.map):
+//     [FATAL] VEH: ACCESS_VIOLATION addr=kaentake.dll+0x98470 / +0x98460
+//     callstack: +0x8D081 ___scrt_dllmain_uninitialize_c(+0x13)
+//                +0x8DB3C dllmain_crt_dispatch(+0x4E)
+//                +0x8DDB9 dllmain_dispatch(+0xB7)
+//                +0x8DE57 __DllMainCRTStartup@12(+0x1C)
+//     The faulting instruction writes 0 through a garbage pointer inside a container teardown,
+//     and the victim is a DIFFERENT static object on every build (first g_targetSetCounts in
+//     userinfodetail.cpp, then a function-local static inside GetSubJobFlagsInner). Leaking the
+//     globals one at a time can therefore never cover them all - it is systemic.
+//
+//   Nothing of ours needs to be torn down: the process is going away and Windows reclaims the
+//   memory. So the first byte of ___scrt_dllmain_uninitialize_c becomes a bare `ret` (it is
+//   __cdecl, so the caller cleans the stack) and the destructor walk never starts.
+//   Static INITIALISATION is untouched - only the detach path is skipped. Behaviour while the
+//   game runs is unchanged, and our logger flushes every line, so no log text is lost by
+//   skipping the stdio flush that would have happened at exit.
+// ------------------------------------------------------------------------------------------------
+extern "C" void __cdecl __scrt_dllmain_uninitialize_c(void);          // lives in this module (see map)
+extern "C" void __cdecl __scrt_dllmain_uninitialize_critical(void);   // init_seg('.CRT$XCA') objects
+
+static void NopOutUninit(const char* szName, void* pTarget) {
+    unsigned char* p = reinterpret_cast<unsigned char*>(pTarget);
+    if (p[0] == 0xC3) {
+        LOG_INFO("CrtDetach: %s already a bare ret", szName);
+        return;
+    }
+    DWORD flOld = 0;
+    if (!VirtualProtect(p, 1, PAGE_EXECUTE_READWRITE, &flOld)) {
+        LOG_WARN("CrtDetach: VirtualProtect(%s) failed, err=%lu", szName, GetLastError());
+        return;
+    }
+    p[0] = 0xC3;
+    VirtualProtect(p, 1, flOld, &flOld);
+    FlushInstructionCache(GetCurrentProcess(), p, 1);
+    LOG_INFO("CrtDetach: %s neutralised at %p (no teardown at exit)", szName, p);
+}
+
+static void DisableCrtDetachTeardown() {
+    NopOutUninit("___scrt_dllmain_uninitialize_c",
+                 reinterpret_cast<void*>(&__scrt_dllmain_uninitialize_c));
+    NopOutUninit("___scrt_dllmain_uninitialize_critical",
+                 reinterpret_cast<void*>(&__scrt_dllmain_uninitialize_critical));
+}
+
 BOOL WINAPI DllMain(HINSTANCE hModule, DWORD fdwReason, LPVOID lpvReserved) {
     switch (fdwReason) {
     case DLL_PROCESS_ATTACH:
         LOG_INFO("DllMain - DLL_PROCESS_ATTACH");
+        DisableCrtDetachTeardown();
         DisableThreadLibraryCalls(hModule);
         LOG_INFO("DllMain - Processing command line");
         ProcessCommandLine();

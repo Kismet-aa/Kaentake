@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "hook.h"
+#include "debug.h"
 #include "wvs/avatar.h"
 #include "wvs/wvsapp.h"
 #include "wvs/iteminfo.h"
@@ -93,9 +94,31 @@ public:
 
 void CUser::Update_hook() {
     CUser::Update(this);
-    POINT p = GetAvatar()->m_pCustomData->ptBodyRelMove;
-    if (p.x || p.y) {
-        GetAvatar()->m_pBodyOrigin->RelMove(p.x, p.y);
+    // ★ [2026-09-25] 症状"头在地上、身子前挥"的第一嫌疑就在这里：
+    //   RelMove 是【相对移动】，每帧无条件调用就会一直累积 ? 身体/头一路滑到地上。
+    //   正常角色 ptBodyRelMove 应为 {0,0}（只有坐带 bodyRelMove 的椅子才被赋值），
+    //   但如果 m_pCustomData 是空/野指针（构造钩子没覆盖到的 avatar），
+    //   这里就会读到垃圾值并按它每帧挪 —— 而且这是【按 avatar 实例】发生的，
+    //   所以只会命中某一个角色。先记日志取证，再决定怎么修。
+    CAvatar* pAv = GetAvatar();
+    if (!pAv || !pAv->m_pCustomData) {
+        static int s_nNull = 0;
+        if (s_nNull < 20) {
+            ++s_nNull;
+            LOG_WARN("[BodyRelMove] avatar=0x%08X has NO CustomData -> skip (would read garbage)",
+                     reinterpret_cast<unsigned>(pAv));
+        }
+        return;    // ★ 判空后再谈：没有数据就绝不动原点
+    }
+    POINT p = pAv->m_pCustomData->ptBodyRelMove;
+    static int s_nLog = 0;
+    if (s_nLog < 20) {
+        ++s_nLog;
+        LOG_INFO("[BodyRelMove] avatar=0x%08X p=(%d,%d) bodyOrigin=%p",
+                 reinterpret_cast<unsigned>(pAv), p.x, p.y, pAv->m_pBodyOrigin);
+    }
+    if ((p.x || p.y) && pAv->m_pBodyOrigin) {
+        pAv->m_pBodyOrigin->RelMove(p.x, p.y);
     }
     // [dual-blade two-hit] refresh the per-frame dual-blade flag the attack cave reads (safe context)
     DB_RefreshDualAttackState();

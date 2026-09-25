@@ -29,7 +29,9 @@
 //                DoActiveSkill 主分发 jumptable / IsCorrectWeaponType +
 //                get_weapon_type              -> dualblade.cpp PATCH A/B
 //   L3 处理器  : BoundJump                    -> skillgate_boundjump.cpp
-//                Summon 落点距离                 -> skillgate_summon.cpp
+//                Summon 落点距离/门禁            -> skillgate_summon.cpp
+//                傀儡/召唤三处名单 (槽位->技能id /
+//                   追怪 / 形态动作层)           -> skillgate_puppet.cpp
 //                Prepare 入口(蓄力放行)          -> skillgate_preparegate.cpp
 //                MeleeAttack / ShootAttack / StatChange
 
@@ -126,6 +128,11 @@ void AttachSkillGateRushMove();
 
 // L3 处理器: DoActiveSkill_Prepare 蓄力入口放行白名单 -> skillgate_preparegate.cpp
 void AttachSkillGatePrepareGate();
+
+// L3 处理器: 傀儡/召唤三处硬编码名单 -> skillgate_puppet.cpp
+//   A 召唤槽位->技能id (sub_765D49, detour)   B "让怪追傀儡"名单 (sub_95ADEC)
+//   C 形态/动作层名单 (sub_7A64EB)            ← 均补入 4341006
+void AttachSkillGatePuppet();
 
 // ---- 统一安装入口 (hook.h 的 AttachClientHooks 里调用) ----------------
 void AttachSkillGateMod();

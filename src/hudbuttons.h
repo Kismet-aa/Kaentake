@@ -11,6 +11,25 @@
 //
 // 贴图大小建议：36×36，与按钮区域匹配。
 
+
+// ---- 左侧按钮容器：栈式垂直布局 ----
+// 按钮按 Slot 顺序从上到下排列，间距固定(kBtnGap)，整组在屏幕垂直居中；
+// 某个按钮不可见（下架 / 无任务 / 未就绪）时自动从布局里摘除并重排，不留空隙。
+// 用法：Register(标称尺寸) → SetVisible(真实显隐，每帧调即可) → GetCenter(取中心) → RelMove。
+namespace hudbar {
+enum Slot {
+    kSlotSignin = 0,     // 签到（最上）
+    kSlotCashShop,       // 商城
+    kSlotQuestAlert,     // 任务灯泡
+    kSlotBattleStats,    // 战斗统计（最下）
+    kSlotCount,
+};
+
+void Register(Slot slot, int width, int height);
+void SetVisible(Slot slot, bool visible);
+bool GetCenter(Slot slot, int& outX, int& outY);
+} // namespace hudbar
+
 bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
                                       LRESULT* plResult);
 void CheckinButton_SetVisible(bool v);  // 服务端下架/未开放时隐藏左侧按钮
