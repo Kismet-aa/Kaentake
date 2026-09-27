@@ -127,7 +127,7 @@ static bool LogIsMuted(const char* sFormat) {
         "fterimage", "AI-diag", "main weapon",
         // 其它功能模块的常规输出
         "[SixRings]", "[ChatEmoticon]", "[BossHP]",
-        "[UserInfoDetail]", "[EquipView]", "[SetItem]",
+        "[UserInfoDetail]", "[SetItem]",
         "[QA]", "[HUD]",
         // 以下已完成任务, 留着只是重复:
         //   [DBMIRROR-RATIO] 影子比例已定位 = 70

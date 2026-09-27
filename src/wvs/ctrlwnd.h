@@ -62,7 +62,11 @@ public:
         // 若 pad 太小，ctor 越界写穿结构体 → 栈损坏崩溃。
         int bDisableCaret;       // +0  已知语义
         char sDefaultRaw[4];     // +4  已知语义（游戏 ZXString<char> 的 _m_pStr 原始字节，不用 C++ ZXString 避免双重释放 -1 导致闪退）
-        unsigned char padUnknown[0x30 - 0x8]; // 补足到 0x30，容纳 ctor 写入的其余字段
+                // [2026-09-27] 0x30 -> 0x80：崩溃现场（Kaentake.dll+0x5F505）是 rep movsd 源地址跨页，
+        // 指向"栈被写穿"：原版 ctor 0x46A2CF 的真实写入长度未经实测，若超过 0x30 会破坏调用者
+        // （EquipView_AddCheckBox）的栈帧，之后指针被踩 -> 复制操作读出垃圾地址 -> 崩。
+        // 扩大后即使 ctor 写到 0x80 也不再越界；CreateCtrl 只读 <=0x30 的字段，多出部分无害。
+        unsigned char padUnknown[0x80 - 0x8]; // 补足到 0x80
 
         CREATEPARAM() {
             reinterpret_cast<void(__thiscall*)(CREATEPARAM*)>(0x46A2CF)(this);
@@ -71,7 +75,7 @@ public:
             reinterpret_cast<void(__thiscall*)(CREATEPARAM*)>(0x46BA38)(this);
         }
     };
-    static_assert(sizeof(CREATEPARAM) == 0x30);
+    static_assert(sizeof(CREATEPARAM) == 0x80);
 
     unsigned char pad0[0x6C - sizeof(CCtrlWnd)];
     MEMBER_AT(bool, 0x48, m_bChecked)  // *(ctrl+72) is checked state

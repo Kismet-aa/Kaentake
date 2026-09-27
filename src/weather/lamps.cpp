@@ -12,6 +12,72 @@
 #include <vector>
 #include <cmath>
 
+// weather.cpp 的三态存活校验（见那边的 ClassifyLayer）。本文件每个写路径都必须先过
+// 这一关：引擎释放图层不认 COM refcount，留下的死指针上任何一次调用——连 Release
+// 都算——都是 call [vtable+slot] on freed memory（crash_veh: eip=0）。
+extern bool Weather_LayerIsWritable(void* pLayer);
+
+// ============================================================
+// [2026-09-27] SEH 写/读包装（真因修复，与 weather.cpp 的 ApplyList 对齐）。
+//   引擎释放图层不擦 vtable 字段：ClassifyLayer 会把"已释放但内存未复用"的图层
+//   误判为 alive，随后一次属性写就落进他人内存 —— 不会当场崩，而是几秒后渲染
+//   对象被踩坏，在 Gr2D / WzFlashRenderer 上 eip=0 崩（crash_veh 实测）。
+//   本文件调用点持 IWzGr2DLayerPtr（需对象展开），不能直接写 __try（C2712），
+//   所以 SEH 收敛到这些只收裸指针的小函数；失败返回 false 由调用点决定处理。
+//   注意：智能指针列表不能置空（赋 nullptr 会 Release 死内存），只能跳过。
+// ============================================================
+// [2026-09-27] 写失败的累计计数：在写路径上不做 I/O，只计数，由 Lamps_Update
+// 限流报告一次 —— 否则"修复生效了"和"没再触发"在日志上无法区分。
+static int g_nSehFaults = 0;
+
+static bool SehWriteColor(void* pLayer, unsigned int uColor) {
+    __try {
+        reinterpret_cast<IWzGr2DLayer*>(pLayer)->color = uColor;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ++g_nSehFaults;
+        return false;
+    }
+}
+static bool SehWriteVisible(void* pLayer, int nVisible) {
+    __try {
+        reinterpret_cast<IWzGr2DLayer*>(pLayer)->visible = nVisible;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ++g_nSehFaults;
+        return false;
+    }
+}
+static bool SehWriteZ(void* pLayer, int nZ) {
+    __try {
+        reinterpret_cast<IWzGr2DLayer*>(pLayer)->z = nZ;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ++g_nSehFaults;
+        return false;
+    }
+}
+static bool SehWriteBlend(void* pLayer, LAYER_BLENDTYPE nBlend) {
+    __try {
+        reinterpret_cast<IWzGr2DLayer*>(pLayer)->blend = nBlend;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ++g_nSehFaults;
+        return false;
+    }
+}
+static bool SehReadLayerXY(void* pLayer, int* px, int* py) {
+    __try {
+        IWzGr2DLayer* p = reinterpret_cast<IWzGr2DLayer*>(pLayer);
+        *px = p->x;
+        *py = p->y;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ++g_nSehFaults;
+        return false;
+    }
+}
+
 // Street lamps and their light. See lamps.h for the shape of the feature.
 //
 // THE ONE IDEA: the POST and the LIGHT are different objects with different lives.
@@ -1586,7 +1652,7 @@ static bool g_bObjMinZDone = false;
 // the two are comparable; mixing a layer corner with an obj entry's origin anchor is off
 // by a different constant for every sprite.
 static bool LayerBox(const IWzGr2DLayerPtr& p, RECT* pr) {
-    if (!p) {
+    if (!p || !Weather_LayerIsWritable(p.GetInterfacePtr())) {
         return false;
     }
     try {
@@ -1702,12 +1768,12 @@ static void SinkLampsBehindArt() {
     int nSunk = 0;
     for (size_t i = 0; i < g_vLamp.size(); ++i) {
         IWzGr2DLayer* q = g_vLamp[i].GetInterfacePtr();
-        if (!q) continue;
+        if (!q || !Weather_LayerIsWritable(q)) continue;
         if (i < g_vLampFront.size() && g_vLampFront[i]) {
             // Into the band, one step above the glows, rather than left out at
             // LAMP_FRONT_Z. It still covers its own light; it no longer covers the
             // player.
-            try { q->z = g_nObjMinZ + 1; } catch (const _com_error&) {}
+            SehWriteZ(q, g_nObjMinZ + 1);
             continue;
         }
         // A per-lamp row wins outright over the overlap rule, for this post only. That is
@@ -1740,7 +1806,7 @@ static void SinkLampsBehindArt() {
                 ++nSunk;
             }
         }
-        try { q->z = nWant; } catch (const _com_error&) {}
+        SehWriteZ(q, nWant);
     }
     // The GLOWS come down with the posts.
     //
@@ -1760,13 +1826,13 @@ static void SinkLampsBehindArt() {
     // over its own glow, which is the ordering it wanted from LAMP_FRONT_Z anyway.
     int nGlowSunk = 0;
     for (size_t i = 0; i < g_vGlow.size(); ++i) {
-        if (!g_vGlow[i]) {
+        IWzGr2DLayer* pGlow = g_vGlow[i].GetInterfacePtr();
+        if (!pGlow || !Weather_LayerIsWritable(pGlow)) {
             continue;
         }
-        try {
-            g_vGlow[i]->z = g_nObjMinZ;
+        if (SehWriteZ(pGlow, g_nObjMinZ)) {
             ++nGlowSunk;
-        } catch (const _com_error&) {}
+        }
     }
     DEBUG_MESSAGE("lamps: %u posts, fallback z %d, %d sunk to their own overlap, "
                   "%d glow(s) to the band",
@@ -2026,16 +2092,17 @@ static void StepSwitch(bool bSnap) {
     // between the sky starting to darken and the lamps tripping.
     g_nLights = 0;
     for (size_t i = 0; i < g_vGlow.size() && g_nLights < MAX_LIGHTS; ++i) {
+        IWzGr2DLayer* p = g_vGlow[i].GetInterfacePtr();
         const float on = (i < g_vLampOn.size()) ? g_vLampOn[i] : 0.0f;
-        if (on <= 0.0f || !g_vGlow[i]) {
+        if (on <= 0.0f || !p || !Weather_LayerIsWritable(p)) {
             continue;
         }
         try {
             if (i < g_vGlowPlan.size() && g_vGlowPlan[i].bNoLight) {
                 continue;   // a filament lights its own glass; the wash is only air
             }
-            g_aLights[g_nLights].x  = (float)g_vGlow[i]->x;
-            g_aLights[g_nLights].y  = (float)g_vGlow[i]->y;
+            g_aLights[g_nLights].x  = (float)p->x;
+            g_aLights[g_nLights].y  = (float)p->y;
             g_aLights[g_nLights].on = on;
             g_aLights[g_nLights].r  = LIGHT_R_OUTER
                     * ((i < g_vGlowPlan.size() && g_vGlowPlan[i].fRange > 0.0f)
@@ -2104,12 +2171,14 @@ static void ApplyLampPosts() {
     // to Weather_SceneryColor(1.0f) with a night of 0, i.e. the plain identity, which is
     // exactly what an untouched object already carries.
     for (size_t i = 0; i < g_vLamp.size(); ++i) {
-        if (!g_vLamp[i]) continue;
-        try {
-            const float lf = LightFactorAt((float)g_vLamp[i]->x, (float)g_vLamp[i]->y);
-            g_vLamp[i]->color = Weather_TintColor(1.0f, EffectiveNightSafe() * (1.0f - lf * LAMP_SELF_LIFT));
-        } catch (const _com_error&) {
-        }
+        IWzGr2DLayer* p = g_vLamp[i].GetInterfacePtr();
+        if (!p || !Weather_LayerIsWritable(p)) continue;
+        // [2026-09-27] 读+写都过 SEH：漏判的死图层在这里是"写进他人内存"，
+        // 不会当场报错，而是几秒后在渲染路径（Gr2D/WzFlashRenderer）上崩。
+        int nx = 0, ny = 0;
+        if (!SehReadLayerXY(p, &nx, &ny)) continue;
+        const float lf = LightFactorAt((float)nx, (float)ny);
+        SehWriteColor(p, Weather_TintColor(1.0f, EffectiveNightSafe() * (1.0f - lf * LAMP_SELF_LIFT)));
     }
 }
 
@@ -2158,7 +2227,8 @@ static void ApplyGlows() {
         }
     }
     for (size_t i = 0; i < g_vGlow.size(); ++i) {
-        if (!g_vGlow[i]) continue;
+        IWzGr2DLayer* p = g_vGlow[i].GetInterfacePtr();
+        if (!p || !Weather_LayerIsWritable(p)) continue;
         const float on = (i < g_vLampOn.size()) ? g_vLampOn[i] : 0.0f;
         try {
             if (on <= 0.0f) {
@@ -2167,10 +2237,10 @@ static void ApplyGlows() {
                 // into LB_ADD, and with the post now permanently visible a daytime halo
                 // would read as an art choice rather than as the bug it is. This also
                 // skips the flicker trig for every lamp on every map all day.
-                g_vGlow[i]->visible = 0;
+                SehWriteVisible(p, 0);
                 continue;
             }
-            g_vGlow[i]->visible = 1;
+            SehWriteVisible(p, 1);
             const int nSeq = (i < g_vGlowPlan.size()) ? g_vGlowPlan[i].nLampSeq : (int)i;
             const float fScale = (i < g_vGlowPlan.size()) ? g_vGlowPlan[i].fAlphaScale : 1.0f;
             const bool bCore = (i < g_vGlowPlan.size()) && g_vGlowPlan[i].bCore;
@@ -2181,7 +2251,7 @@ static void ApplyGlows() {
             // three globes are 30 px apart -- inside GLOW_CROWD_R of each other -- so
             // applying it here would dim all three for standing on the same lamp.
             if (!bNoLight) {
-                a *= CrowdScale((float)g_vGlow[i]->x, (float)g_vGlow[i]->y);
+                { int cx = 0, cy = 0; if (SehReadLayerXY(p, &cx, &cy)) { a *= CrowdScale((float)cx, (float)cy); } }
             }
             if (IsFaultyLamp(nSeq)) {
                 a *= Flicker(tick, nSeq);
@@ -2191,10 +2261,10 @@ static void ApplyGlows() {
             // A halo is light in the air and ADDS to what is behind it. A core is the lit
             // glass itself and REPLACES it; see GLOW_CORE_ALPHA_MAX for why that is not a
             // stylistic preference.
-            g_vGlow[i]->blend = bCore ? LB_NORMAL : LB_ADD;
+            SehWriteBlend(p, bCore ? LB_NORMAL : LB_ADD);
             const unsigned int uRgb = (i < g_vGlowPlan.size() && g_vGlowPlan[i].uRgb)
                                     ? g_vGlowPlan[i].uRgb : 0x00FFFFFFu;
-            g_vGlow[i]->color = ((unsigned int)a << 24) | uRgb;
+            SehWriteColor(p, ((unsigned int)a << 24) | uRgb);
         } catch (const _com_error&) {
         }
     }
@@ -2203,6 +2273,16 @@ static void ApplyGlows() {
 void Lamps_Update() {
     if (!g_bLampField) {
         return;
+    }
+    // [2026-09-27] 限流报告：SEH 写/读失败数（死图层漏判的真实发生率）。
+    {
+        static int s_nLastReported = 0;
+        if (g_nSehFaults != s_nLastReported) {
+            const int nDelta = g_nSehFaults - s_nLastReported;
+            s_nLastReported = g_nSehFaults;
+            LOG_WARN("lamps: %d layer write/read fault(s) caught by SEH (total %d) - dead layer misjudged, retired",
+                     nDelta, g_nSehFaults);
+        }
     }
     StepSwitch(false);
     ApplyLampPosts();
@@ -2233,6 +2313,7 @@ void Lamps_RelightScenery(std::vector<IWzGr2DLayer*>& vTiles,
     if (g_nLights <= 0) {
         return;
     }
+    static int s_nRelightRetired = 0;   // 只为了让日志不刷屏
     std::vector<IWzGr2DLayer*>* aLists[3] = { &vTiles, &vObjs, &vNpc };
     const float aScale[3] = { 1.0f, 1.0f, fNpcScale };
     for (int l = 0; l < 3; ++l) {
@@ -2259,6 +2340,9 @@ void Lamps_RelightScenery(std::vector<IWzGr2DLayer*>& vTiles,
             pts.v.reserve(v.size());
             for (size_t i = 0; i < v.size(); ++i) {
                 POINT pt = {0, 0};
+                if (v[i] && !Weather_LayerIsWritable(v[i])) {
+                    v[i] = nullptr;     // 死内存或陌生 vtable：原地剔除，与 ApplyList 同款
+                }
                 if (v[i]) {
                     try {
                         // Centre, not corner. The canvas read happens here and only here.
@@ -2277,13 +2361,21 @@ void Lamps_RelightScenery(std::vector<IWzGr2DLayer*>& vTiles,
         }
         for (size_t i = 0; i < v.size() && i < pts.v.size(); ++i) {
             if (!v[i]) continue;
+            if (!Weather_LayerIsWritable(v[i])) {
+                if (s_nRelightRetired < 8) {
+                    ++s_nRelightRetired;
+                    LOG_WARN("lamps: relight dropped dead layer (list %d)", l);
+                }
+                v[i] = nullptr;
+                continue;
+            }
             const float lf = LightFactorAt((float)pts.v[i].x, (float)pts.v[i].y);
             if (lf <= 0.0f) {
                 continue;   // outside every pool: the uniform pass already got it right
             }
-            try {
-                v[i]->color = Weather_TintColor(1.0f, fNight * aScale[l] * (1.0f - lf * LIGHT_STRENGTH));
-            } catch (const _com_error&) {
+            // [2026-09-27] 写失败（死图层漏判）→ 原地剔除；裸指针列表可以安全置空。
+            if (!SehWriteColor(v[i], Weather_TintColor(1.0f, fNight * aScale[l] * (1.0f - lf * LIGHT_STRENGTH)))) {
+                v[i] = nullptr;
             }
         }
     }
@@ -2550,12 +2642,12 @@ static void StepDrifters() {
         const int dx = x - d.nX;
         const int dy = y - d.nY;
         try {
-            if (d.pSprite) {
+            if (d.pSprite && Weather_LayerIsWritable(d.pSprite.GetInterfacePtr())) {
                 d.pSprite->InterLockedOffset(dx, dy, dx, dy);
             }
             // The same delta, so the light stays centred on the animal it comes from.
             for (int i = 0; i < d.nGlows; ++i) {
-                if (d.pGlow[i]) {
+                if (d.pGlow[i] && Weather_LayerIsWritable(d.pGlow[i].GetInterfacePtr())) {
                     d.pGlow[i]->InterLockedOffset(dx, dy, dx, dy);
                 }
             }

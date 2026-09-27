@@ -1102,10 +1102,119 @@ unsigned int Weather_RainColor(float fAlpha) {
     return Argb(fAlpha, EffectiveNight() * RAIN_TINT_SCALE);
 }
 
-static void ApplyList(std::vector<IWzGr2DLayer*>& v, unsigned int uColor) {
-    for (auto& p : v) {
-        if (p) {
-            try { p->color = uColor; } catch (const _com_error&) {}
+// ---------------------------------------------------------------------------
+// [2026-09-26] Layer liveness -- the dead-pointer crash fix.
+//
+// The lists below hold BORROWED pointers (see the note by g_vTiles): the field
+// frees its layers WITHOUT honouring the COM refcount, so a torn-down layer leaves
+// a dangling pointer behind and the next write is `call [vtable+slot]` on freed
+// memory. Measured: eip=0 ACCESS_VIOLATION with the whole stack inside this
+// function (crash_veh.txt + Kaentake.map, four separate sessions).
+//
+// NPC layers have no rebuild edge of their own -- OnNpcEnterField is the only
+// NPC-side hook -- so an NPC or a puppet leaving the field is enough to plant a
+// dead pointer in g_vNpc. The other lists only have more complete clear points,
+// not a safer kind of pointer.
+//
+// The interface vtable is learned while the engine builds the layer and checked
+// before every write:
+//   dead    -- unreadable, or the first word reads back zero (freed / zeroed)
+//   foreign -- readable but a DIFFERENT vtable (the block has been reused)
+//   alive   -- starts with a vtable this module has seen the engine build
+// A dead entry is nulled IN PLACE. Erasing would misalign the parallel arrays
+// (g_vObjs has five siblings and g_vSway stores indexes into it), while every
+// reader already skips a null pointer. Writes are SEH-guarded as well, so a
+// half-destroyed object (live vtable, null slot) is retired instead of crashing.
+// ---------------------------------------------------------------------------
+static void* g_aLayerVtbl[8] = {};
+static int   g_nLayerVtbl = 0;
+
+static void RememberLayerVtbl(void* pLayer) {
+    if (!pLayer) return;
+    __try {
+        void* pVtbl = *reinterpret_cast<void**>(pLayer);
+        if (!pVtbl) return;
+        for (int i = 0; i < g_nLayerVtbl; ++i) {
+            if (g_aLayerVtbl[i] == pVtbl) return;
+        }
+        if (g_nLayerVtbl < (int)(sizeof(g_aLayerVtbl) / sizeof(g_aLayerVtbl[0]))) {
+            g_aLayerVtbl[g_nLayerVtbl++] = pVtbl;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+// 0 = dead, 1 = alive, 2 = foreign (readable, but not a layer we captured)
+static int ClassifyLayer(void* pLayer) {
+    if (!pLayer) return 0;
+    void* pVtbl = nullptr;
+    __try {
+        pVtbl = *reinterpret_cast<void**>(pLayer);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    if (!pVtbl) return 0;
+    if (g_nLayerVtbl == 0) return 1;    // nothing learned yet: trust the capture
+    for (int i = 0; i < g_nLayerVtbl; ++i) {
+        if (g_aLayerVtbl[i] == pVtbl) return 1;
+    }
+    return 2;
+}
+
+// lamps.cpp 共用同一道判断：只有 vtable 是本模块见过、引擎亲手建过的图层才允许碰。
+// 那边只能"跳过"死指针、不能置空——给已 free 的 IWzGr2DLayerPtr 赋 nullptr 会调
+// Release()，而 Release 本身就是 call [vtable+slot] on freed memory。
+bool Weather_LayerIsWritable(void* pLayer) {
+    return ClassifyLayer(pLayer) == 1;
+}
+
+static bool WriteLayerColor(IWzGr2DLayer* pLayer, unsigned int uColor) {
+    try {
+        pLayer->color = uColor;
+        return true;
+    } catch (const _com_error&) {
+        return true;                    // alive; the engine just refused the write
+    }
+}
+
+static bool WriteLayerVisible(IWzGr2DLayer* pLayer, int nVisible) {
+    try {
+        pLayer->visible = nVisible;
+        return true;
+    } catch (const _com_error&) {
+        return true;
+    }
+}
+
+static void ApplyList(std::vector<IWzGr2DLayer*>& v, unsigned int uColor, const char* sTag) {
+    static int s_nRetired = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        IWzGr2DLayer* p = v[i];
+        if (!p) continue;
+        const int nState = ClassifyLayer(p);
+        if (nState == 0) {
+            v[i] = nullptr;             // freed memory: retire it in place
+            if (s_nRetired < 8) {
+                ++s_nRetired;
+                LOG_WARN("weather: dropped dead layer %p (%s list)", p, sTag ? sTag : "?");
+            }
+            continue;
+        }
+        if (nState == 2) {
+            continue;                   // foreign vtable: leave it for a later frame
+        }
+        bool bOk = false;
+        __try {
+            bOk = WriteLayerColor(p, uColor);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            bOk = false;                // live vtable but dead slot
+        }
+        if (!bOk) {
+            v[i] = nullptr;
+            if (s_nRetired < 8) {
+                ++s_nRetired;
+                LOG_WARN("weather: layer %p faulted on write, retired (%s list)", p, sTag ? sTag : "?");
+            }
         }
     }
 }
@@ -1121,6 +1230,8 @@ IWzGr2DLayerPtr* __fastcall IWzGr2D__CreateLayer_hook(
         Ztl_variant_t* pvCanvas, Ztl_variant_t* pvFilter) {
     IWzGr2DLayerPtr* pResult = IWzGr2D__CreateLayer(pThis, pRet, nLeft, nTop, uWidth, uHeight, nZ, pvCanvas, pvFilter);
     if (pResult && *pResult) {
+        // Learn the interface vtable for the liveness check in ApplyList.
+        RememberLayerVtbl((*pResult).GetInterfacePtr());
         try {
             // Order is a priority list, not a set of independent tests.
             //
@@ -1208,7 +1319,18 @@ IWzGr2DLayerPtr* __fastcall IWzGr2D__CreateLayer_hook(
 // ---------------------------------------------------------------- field hooks
 
 void CMapLoadable::RestoreTile_hook() {
-    ScopedSet<bool> g(&g_bCapture, g_bSceneryScope);
+    // [2026-09-27 机制层根治] RestoreTile 重建 tile 图层 = 旧图层全部销毁。
+    // 非 LoadMap 路径（分辨率/缩放/图形细节）不经过 ReleaseField，会在 g_vTiles 里
+    // 留下死指针（随后每帧写 → 踩坏渲染对象，本次事故的机制来源之一），所以：
+    //   1) 非 LoadMap 路径先清空 g_vTiles；
+    //   2) 夜空场景下同时重新捕获，否则清空后再也补不回来（重建的 tile 没有夜色）。
+    const bool bFromLoadMap = g_bSceneryScope;
+    if (!bFromLoadMap) {
+        g_vTiles.clear();
+        // [2026-09-27] NPC 图层同样在重建中作废（见 OnNpcEnterField_hook 的停用说明）
+        g_vNpc.clear();
+    }
+    ScopedSet<bool> g(&g_bCapture, bFromLoadMap || g_bInSkyField);
     ScopedSet<bool> go(&g_bCaptureObj, false);
     CMapLoadable::RestoreTile(this);
 }
@@ -1223,8 +1345,15 @@ void CMapLoadable::RestoreTile_hook() {
 // Re-arm for any rebuild that happens while already in a sky field, and drop the
 // old object refs first so the vector cannot accumulate a set per apply.
 void CMapLoadable::RestoreObj_hook() {
-    const bool bRearm = !g_bSceneryScope && g_bInSkyField;
-    if (bRearm) {
+    // [2026-09-27 机制层根治] 清空不再绑 bRearm（夜空场景）。RestoreObj 必然销毁并
+    // 重建全部对象（含我们捕获的图层），与白天黑夜无关；旧代码只在夜空场景清，非夜空
+    // 重建（System Options 等）后列表里全是死指针 —— 随后每帧写进他人内存，几秒后在
+    // Gr2D / WzFlashRenderer 上 eip=0 崩（本次事故的机制来源）。
+    // 着色仍然只在夜空场景做（白天没有夜色可上），所以只解耦"清空"这一半。
+    const bool bFromLoadMap = g_bSceneryScope;   // LoadMap 作用域内：ReleaseField 已清
+    const bool bRearm = !bFromLoadMap && g_bInSkyField;
+    if (!bFromLoadMap) {
+        g_vNpc.clear();   // [2026-09-27] NPC 图层随对象重建一起作废（防死指针）
         g_vObjs.clear();
         g_vObjSway.clear();
         g_vObjPlant.clear();
@@ -1248,7 +1377,11 @@ void CMapLoadable::RestoreObj_hook() {
     ScopedSet<bool> go(&g_bCaptureObj, true);
     CMapLoadable::RestoreObj(this);
     if (bRearm) {
-        try { ApplyList(g_vObjs, Argb(1.0f, EffectiveNight())); } catch (const _com_error&) {}
+        try { ApplyList(g_vObjs, Argb(1.0f, EffectiveNight()), "objs"); } catch (const _com_error&) {}
+        // Retire dead pointers in the other two lists as well: the relight call below
+        // walks all three and its own guards only catch COM errors, not AVs.
+        try { ApplyList(g_vTiles, Argb(1.0f, EffectiveNight()), "tiles"); } catch (const _com_error&) {}
+        try { ApplyList(g_vNpc, Argb(1.0f, EffectiveNight() * NPC_TINT_SCALE), "npc"); } catch (const _com_error&) {}
         // Unconditional, like the apply above: this path is reached from the System
         // Options dialog at any hour, and at full day the gated per-frame apply never
         // runs, so nothing else would ever colour the rebuilt lamps.
@@ -1816,13 +1949,31 @@ static void ApplyBareSky() {
     if (bWant == g_bBareSkyApplied || g_vSkyBackLayer.empty()) {
         return;
     }
+    static int s_nRetired = 0;
     for (size_t i = 0; i < g_vSkyBackLayer.size(); ++i) {
-        if (!g_vSkyBackLayer[i]) {
+        IWzGr2DLayer* p = g_vSkyBackLayer[i];
+        if (!p) {
             continue;
         }
-        try {
-            g_vSkyBackLayer[i]->visible = bWant ? 0 : 1;
-        } catch (const _com_error&) {}
+        const int nState = ClassifyLayer(p);
+        if (nState == 0) {
+            g_vSkyBackLayer[i] = nullptr;
+            if (s_nRetired < 8) { ++s_nRetired; LOG_WARN("weather: bare-sky layer %p dead, retired", p); }
+            continue;
+        }
+        if (nState == 2) {
+            continue;
+        }
+        bool bOk = false;
+        __try {
+            bOk = WriteLayerVisible(p, bWant ? 0 : 1);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            bOk = false;
+        }
+        if (!bOk) {
+            g_vSkyBackLayer[i] = nullptr;
+            if (s_nRetired < 8) { ++s_nRetired; LOG_WARN("weather: bare-sky layer %p faulted, retired", p); }
+        }
     }
     g_bBareSkyApplied = bWant;
     DEBUG_MESSAGE("weather: bare sky %s, %u sky layer(s)",
@@ -1847,7 +1998,7 @@ static void SweepFoliageSway() {
                     continue;
                 }
                 IWzGr2DLayer* p = g_vObjs[s.uIdx];
-                if (p) {
+                if (p && Weather_LayerIsWritable(p)) {
                     try {
                         p->InterLockedOffset(-s.nApplied, 0, -s.nApplied, 0);
                     } catch (const _com_error&) {}
@@ -1887,7 +2038,7 @@ static void SweepFoliageSway() {
             continue;
         }
         IWzGr2DLayer* p = g_vObjs[s.uIdx];
-        if (!p) {
+        if (!p || !Weather_LayerIsWritable(p)) {
             continue;
         }
         try {
@@ -1922,7 +2073,7 @@ void CMapLoadable::RestoreBack_hook() {
     ScopedSet<bool> g(&g_bSceneryScope, true);
     CMapLoadable::RestoreBack(this);
     try {
-        ApplyList(g_vBacks, Argb(1.0f, EffectiveNight()));
+        ApplyList(g_vBacks, Argb(1.0f, EffectiveNight()), "backs");
     } catch (const _com_error&) {}
     WeatherFx::Reapply();
     g_bNeutral = (EffectiveNight() <= 0.0f);
@@ -2000,7 +2151,16 @@ void* CMapLoadable::MakeBack_hook(int nIndex, void* pProp) {
 // it is NOT a member of CNpcPool in this codebase, so the hook is a free __fastcall function.
 inline static auto OnNpcEnterField = reinterpret_cast<void(__thiscall*)(void*, void*)>(0x006D9993);
 void __fastcall OnNpcEnterField_hook(void* pThis, void* _EDX, void* pPacket) {
-    ScopedSet<bool> g(&g_bCaptureNpc, g_bInSkyField);
+    // [2026-09-27 安全停用] NPC 图层是【借用指针】且没有任何"重建/离场"边界：
+    //   捕获只在 OnNpcEnterField（本函数），清空只在 ReleaseField（换地图）。
+    //   一个 NPC 走出视野（图层被引擎销毁、不按 COM 引用计数）就留下死指针；
+    //   堆块被新对象复用后，vtable 存活检查无法识别，每帧写会把"别人的图层/对象"
+    //   改坏 —— 实测症状：贴图成片消失，几秒后 WzFlashRenderer eip=0/ecx=0 崩。
+    // 在拿到"NPC 离场入口"（可按图层移除单条记录）之前，这里不再捕获，
+    // 彻底断开这条死指针写入路径。代价：夜空场景 NPC 暂不染夜色（视觉小差）。
+    // TODO(恢复): hook CNpc 离场入口 -> 从 g_vNpc 按图层移除，然后可重开捕获。
+    g_vNpc.clear();
+    ScopedSet<bool> g(&g_bCaptureNpc, false);
     OnNpcEnterField(pThis, pPacket);
 }
 
@@ -2134,9 +2294,10 @@ void CMapLoadable::LoadMap_hook() {
         g_fNight = NightFromMinute(g_fMinuteOfDay);
         const unsigned int uScenery = Argb(1.0f, EffectiveNight());
         try {
-            ApplyList(g_vTiles, uScenery);
-            ApplyList(g_vObjs, uScenery);
-            ApplyList(g_vBacks, uScenery);
+            ApplyList(g_vTiles, uScenery, "tiles");
+            ApplyList(g_vObjs, uScenery, "objs");
+            ApplyList(g_vBacks, uScenery, "backs");
+            ApplyList(g_vNpc, Argb(1.0f, EffectiveNight() * NPC_TINT_SCALE), "npc");
         } catch (const _com_error&) {}
         // Unconditional, NOT inside the g_bNeutral gate: at full day that gate skips
         // the per-frame apply entirely, so this is the write that leaves a lamp post at
@@ -2285,10 +2446,10 @@ void CMapLoadable::Update_hook() {
     // lamps burned over a noon town until the player changed map or night actually fell.
     if (!bNeutral || !g_bNeutral || bChasing || Lamps_HasLights()) {
         const unsigned int uScenery = Argb(1.0f, EffectiveNight());
-        try { ApplyList(g_vTiles, uScenery); } catch (const _com_error&) {}
-        try { ApplyList(g_vObjs, uScenery); } catch (const _com_error&) {}
-        try { ApplyList(g_vBacks, uScenery); } catch (const _com_error&) {}
-        try { ApplyList(g_vNpc, Argb(1.0f, EffectiveNight() * NPC_TINT_SCALE)); } catch (const _com_error&) {}
+        try { ApplyList(g_vTiles, uScenery, "tiles"); } catch (const _com_error&) {}
+        try { ApplyList(g_vObjs, uScenery, "objs"); } catch (const _com_error&) {}
+        try { ApplyList(g_vBacks, uScenery, "backs"); } catch (const _com_error&) {}
+        try { ApplyList(g_vNpc, Argb(1.0f, EffectiveNight() * NPC_TINT_SCALE), "npc"); } catch (const _com_error&) {}
         // AFTER the uniform pass, because it overwrites the colour of just the layers
         // near a lit lamp. Lamps_Update first so the switch levels and the light list
         // are current for the relight that follows.
@@ -2306,6 +2467,16 @@ void CMapLoadable::Update_hook() {
 }
 
 void AttachWeatherMod() {
+    // [2026-09-27] 二分总开关：KAENTAKE_NO_WEATHER=1 时整个天气/灯光模块不安装任何 hook。
+    //   用途：若"贴图成片消失 + 几秒后 WzFlashRenderer 崩"仍复现，用它一键排除本模块。
+    {
+        char sBuf[8] = {};
+        const DWORD n = GetEnvironmentVariableA("KAENTAKE_NO_WEATHER", sBuf, sizeof(sBuf));
+        if (n > 0 && sBuf[0] == '1') {
+            LOG_INFO("[weather] DISABLED by KAENTAKE_NO_WEATHER=1 (all weather/lamps hooks skipped)");
+            return;
+        }
+    }
     ATTACH_HOOK(CMapLoadable::LoadMap, CMapLoadable::LoadMap_hook);
     ATTACH_HOOK(CMapLoadable::Update, CMapLoadable::Update_hook);
     ATTACH_HOOK(CMapLoadable::RestoreTile, CMapLoadable::RestoreTile_hook);

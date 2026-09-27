@@ -743,8 +743,8 @@ void ShowTooltip(const std::string& street, const std::string& map, int mapId, i
             yPos += ui::CATEGORY_GAP;
 
         std::string hdr = (data.playersState == 2)
-            ? "??????? (" + std::to_string(data.players.size()) + ")"
-            : "??????? (?????)";
+            ? "玩家 (" + std::to_string(data.players.size()) + ")"
+            : "玩家信息 (加载中)";
         DrawShadowText(canvas, CenterText(hdr.c_str(), tt->m_nWidth), yPos, hdr.c_str(), g_fontPlayers);
         yPos += ui::SECTION_LABEL_H;
 

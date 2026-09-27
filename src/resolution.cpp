@@ -5,10 +5,16 @@
 #include "constants.h"
 #include "wvs/config.h"
 #include "wvs/wnd.h"
-// ×°±¸²é¿´¹´Ñ¡¿òÂß¼­£¨ÊµÏÖ¼û equipview.cpp£¬¹ÒÔÚÕæÊµÓÎÏ·ÉèÖÃ´° CUIGameOpt ÉÏ£©
+// è£…å¤‡æŸ¥çœ‹å‹¾é€‰æ¡†é€»è¾‘ï¼ˆå®ç°è§ equipview.cppï¼ŒæŒ‚åœ¨çœŸå®æ¸¸æˆè®¾ç½®çª— CUIGameOpt ä¸Šï¼‰
 void EquipView_AddCheckBox(CWnd* pParent);
 void EquipView_OnChildNotify(CWnd* pThis, int a2, int a3, int a4);
 void EquipView_FlushIfDirty();
+void EquipView_ReassertChecked();   // [2026-09-27] åŸç‰ˆ"é…ç½®->æ§ä»¶"å†™å›åæ ¡æ­£æˆ‘ä»¬çš„å¤é€‰æ¡†
+void EquipView_OnWindowDestroyed(); // [2026-09-27] çª—å£é”€æ¯æ—¶æ¸…ç©ºæ§ä»¶æŒ‡é’ˆï¼ˆé˜²æ‚¬ç©ºæŒ‡é’ˆå´©æºƒï¼‰
+void EquipView_RequestDeferredRecheck();  // [2026-09-27] è¯·æ±‚çª—å£å°±ç»ªåçš„å»¶è¿Ÿè§†è§‰æ ¡æ­£
+void EquipView_PollDeferredRecheck();     // [2026-09-27] ç”±æ¶ˆæ¯å¾ªç¯ hook æ¯å¸§è½®è¯¢æ‰§è¡Œ
+void EquipView_SetGlobalSlot(int v);      // [2026-09-27 æ‰©æ§½] å†™å…¥åŸç”ŸæŒä¹…æ§½ [0xBEBF9C]+0x60
+int  EquipView_GetGlobalSlot();           // [2026-09-27 æ‰©æ§½] è¯»å–åŸç”ŸæŒä¹…æ§½ï¼ˆæ— æ§½æ—¶å…œåº• gï¼‰
 #include "wvs/wndman.h"
 #include "wvs/tooltip.h"
 #include "wvs/tempstat.h"
@@ -75,12 +81,12 @@ __declspec(naked) void canSendPkgTimeCave() {
 void SomeFunction() {
     // ?????????
     PatchStr(0x00AF2B28, "??????     ");
-    // µ÷Õû½çÃæÔªËØÎ»??
+    // è°ƒæ•´ç•Œé¢å…ƒç´ ä½??
     Patch1(0x008E55ED + 1, 0x0B);
-    // µ÷Õû½çÃæÔªËØÎ»??
+    // è°ƒæ•´ç•Œé¢å…ƒç´ ä½??
     Patch1(0x008E557A + 1, 0x0B);
     Patch1(0x008E565E + 1, 0x0B);
-    // µ÷Õû½çÃæÔªËØÎ»??
+    // è°ƒæ•´ç•Œé¢å…ƒç´ ä½??
     Patch1(0x0090142E + 1, 0x5E); //  60->5E
     Patch1(0x00901400 + 1, 1);    //  type
     // ???????x
@@ -91,7 +97,7 @@ void SomeFunction() {
     Patch4(0x008C510A + 1, 218);
     // ?????????x
     Patch4(0x008C4EA2 + 1, 205);
-    // µ÷Õû½çÃæÔª?? X ×ø??
+    // è°ƒæ•´ç•Œé¢å…ƒ?? X å??
     Patch4(0x008C5760 + 1, 205);
     // ????????x
     Patch4(0x008C7AD9 + 1, 185);
@@ -99,10 +105,10 @@ void SomeFunction() {
     Patch4(0x008C2754 + 1, 195);
     // ???????????x
     Patch4(0x008C6C72 + 1, 205);
-    // AP Ã÷Ï¸°´Å¥Î»??
+    // AP æ˜ç»†æŒ‰é’®ä½??
     CodeCave(0x008C4E1B, apDetailBtn, 7);
     Patch4(0x0045A5BE + 1, 9999); // ????
-    // µ÷Õû½çÃæÔªËØ×ø??
+    // è°ƒæ•´ç•Œé¢å…ƒç´ å??
     Patch4(0x009A3D81, 480);
     // ????????????????????
     Patch1(0x008EC4A7 + 1, 0x23); // ??
@@ -110,7 +116,7 @@ void SomeFunction() {
     Patch1(0x008EC5D1 + 1, 0x7A); // ??????
     Patch1(0x008EC660 + 1, 0xA9); // ????
     Patch1(0x008EC6CF + 1, 0xC8); // ????
-    // CodeCave£º¸ÄÔìÁ³??/·¢ĞÍÑ¡ÔñÂß??
+    // CodeCaveï¼šæ”¹é€ è„¸??/å‘å‹é€‰æ‹©é€»??
     CodeCave(0x005C94F3, faceHairCave, 18);
     CodeCave(0x00485C28, canSendPkgTimeCave, 10);
     // ??????????
@@ -119,10 +125,10 @@ void SomeFunction() {
 }
 static ZRef<CCtrlComboBox> g_cbResolution;
 static int g_nResolution = 0;
-int g_nScreenWidth = 1600;   // ?? static£¬?? system.cpp AttachSystemHooks Ìá? patch
+int g_nScreenWidth = 1600;   // ?? staticï¼Œ?? system.cpp AttachSystemHooks æ? patch
 int g_nScreenHeight = 900;
 static int g_nAdjustCenterY = 0;
-static int g_nBossBarStartX = 0; // Boss ÑªÌõÆğ? X
+static int g_nBossBarStartX = 0; // Boss è¡€æ¡èµ·? X
 void set_screen_resolution(int nResolution, bool bSave);
 int get_screen_width() {
     return g_nScreenWidth;
@@ -198,6 +204,9 @@ void get_default_position(int nUIType, int* pnDefaultX, int* pnDefaultY) {
     }
 }
 static auto set_stage = reinterpret_cast<void(__cdecl*)(CStage*, void*)>(0x00777347);
+// [2026-09-27] dualblade.cppï¼šrace-row ç¼“å­˜ç”Ÿå‘½å‘¨æœŸï¼ˆè§è¯¥æ–‡ä»¶çš„ DualBlade_RaceStageSetï¼‰ã€‚
+void DualBlade_RaceStageSet(bool bLoginFamily);
+
 void __cdecl set_stage_hook(CStage* pStage, void* pParam) {
     const bool isField =
             pStage &&
@@ -205,6 +214,14 @@ void __cdecl set_stage_hook(CStage* pStage, void* pParam) {
     const bool isInterStage =
             pStage &&
             pStage->IsKindOf(reinterpret_cast<const CRTTI*>(0x00BED874)); // CInterStage
+    // [2026-09-27 å·²åºŸå¼ƒ->æ”¹ç”¨çª—å£ hook] æœ¬è°ƒç”¨ï¼ˆset_stage æ—¶æœºé€€å½¹ï¼‰ä¼šæå‰é‡Šæ”¾ WZ
+    // èµ„æºï¼Œå¯¼è‡´"é€‰å®Œè§’è‰²è¿›æ¸¸æˆé—ªé€€"ã€‚ç°æ”¹ç”± dualblade.cpp çš„çª—å£ææ„ hook
+    // ï¼ˆRaceWndSlot0_Hookï¼‰åœ¨ CUINewCharRaceSelect é”€æ¯ç¬é—´é€€å½¹ï¼Œä¿ç•™æ­¤æ³¨é‡Šå¤‡æŸ¥ã€‚
+    // [2026-09-27 æ¢å¤] ä¸Šä¸€ç‰ˆå¤±è´¥çš„çœŸæ­£åŸå› æ˜¯"é€€å½¹é‡Œ Release äº† WZ èµ„æº"ï¼›ç°åœ¨
+    // DualBlade_RaceCachesRetire åªåš Detachï¼ˆä¸ Releaseï¼‰â€”â€”æ— æå‰é‡Šæ”¾é£é™©ã€‚
+    // ç»æ—¥å¿—å®é”¤ï¼ˆcaches retired (paint fault)ï¼Œè¿›æ¸¸æˆ 15s åï¼‰æ ¹æ²»ï¼šè¿›å…¥ CField/ä¸­è½¬
+    // ç¬é—´é€€å½¹ race ç¼“å­˜å¹¶æ¸…é—¸é—¨ï¼Œæœç»"æ¸¸æˆå†…æ¯å¸§è¡¥ç”»å·²é”€æ¯çª—å£"è¸©å†…å­˜ã€‚
+    DualBlade_RaceStageSet(!isField && !isInterStage && pStage != nullptr);
     if (isField) {
         set_screen_resolution(g_nResolution, 0);
         set_stage(pStage, pParam);
@@ -249,8 +266,8 @@ void CConfig::LoadGlobal_hook() {
 void CConfig::SaveGlobal_hook() {
     CConfig::SaveGlobal(this);
     SetOpt_Int(GLOBAL_OPT, "soScreenResolution", g_nResolution);
-    // ÓÎÏ·ÉèÖÃ´°¹Ø±ÕÊ±»á×ß SaveGlobal£ºÔÚ´ËÍ³Ò» flush "×°±¸²é¿´"¿ª¹ØµÄÑÓ³ÙÉÏ±¨
-    // £¨CUIGameOpt Ã»ÓĞ"È·ÈÏ"°´Å¥£¬¹Ê²»ÔÚÃ¿´Îµã»÷Ê±·¢°ü£¬¼û equipview.cpp£©
+    // æ¸¸æˆè®¾ç½®çª—å…³é—­æ—¶ä¼šèµ° SaveGlobalï¼šåœ¨æ­¤ç»Ÿä¸€ flush "è£…å¤‡æŸ¥çœ‹"å¼€å…³çš„å»¶è¿Ÿä¸ŠæŠ¥
+    // ï¼ˆCUIGameOpt æ²¡æœ‰"ç¡®è®¤"æŒ‰é’®ï¼Œæ•…ä¸åœ¨æ¯æ¬¡ç‚¹å‡»æ—¶å‘åŒ…ï¼Œè§ equipview.cppï¼‰
     EquipView_FlushIfDirty();
 }
 void CConfig::ApplySysOpt_hook(void* pSysOpt, int bApplyVideo) {
@@ -263,10 +280,19 @@ class CUISysOpt : public CWnd {
 public:
     MEMBER_HOOK(void, 0x00994163, OnCreate, void* pData)
     MEMBER_HOOK(void, 0x007FF4AA, Destructor)
-    MEMBER_HOOK(void, 0x00993F2C, OnChildNotify, int a2, int a3, int a4)
+    // [2026-09-27 å…³é”®ä¿®å¤] åŸä¸º 0x00993F2C â€”â€” é‚£æ˜¯ CUIGameOpt(æ¸¸æˆè®¾ç½®çª—) çš„ OnChildNotifyï¼
+    //   CUISysOpt(ç³»ç»Ÿè®¾ç½®çª—) çš„é€šçŸ¥å‡½æ•°åœ¨ vtable 0xB38B18 = 0x009948ECã€‚
+    //   æŒ‚é”™åœ°å€ -> ç©å®¶åœ¨ç³»ç»Ÿè®¾ç½®çª—é‡Œçš„ä¸€åˆ‡å‹¾é€‰/ç‚¹å‡»éƒ½æ”¶ä¸åˆ°ï¼ˆæ¢é’ˆå…¨é™é»˜çš„æ ¹å› ï¼‰ã€‚
+    MEMBER_HOOK(void, 0x009948EC, OnChildNotify, int a2, int a3, int a4)
 };
 void CUISysOpt::OnCreate_hook(void* pData) {
-    CUISysOpt::OnCreate(this, pData);
+    LOG_INFO("[EquipView] CUISysOpt::OnCreate FIRED ptr=%p", (void*)CUISysOpt::OnCreate);
+    // [2026-09-27 å´©æºƒé˜²æŠ¤] åŸå‡½æ•°æŒ‡é’ˆå¼‚å¸¸(0)æ—¶è·³è¿‡è°ƒç”¨ï¼Œé¿å… call 0 é—ªé€€
+    if (CUISysOpt::OnCreate) {
+        CUISysOpt::OnCreate(this, pData);
+    } else {
+        LOG_ERROR("[EquipView] CUISysOpt::OnCreate ptr NULL, native call skipped");
+    }
     CCtrlComboBox::CREATEPARAM paramComboBox;
     paramComboBox.nBackColor = 0xFFEEEEEE;
     paramComboBox.nBackFocusedColor = 0xFFA5A198;
@@ -285,34 +311,103 @@ void CUISysOpt::OnCreate_hook(void* pData) {
         g_cbResolution->AddItem(sResolution, dwResolutionParam++);
     }
     g_cbResolution->SetSelect(g_nResolution);
+
+    // [2026-09-27 ä¿®å¤] "è£…å¤‡æŸ¥çœ‹"å¤é€‰æ¡†åŒæ—¶æ³¨å…¥ç³»ç»Ÿè®¾ç½®çª—ï¼ˆç©å®¶å®é™…æ“ä½œçš„å¤šåŠæ˜¯è¿™ä¸ªçª—å£ï¼‰
+    EquipView_AddCheckBox(this);
 }
 void CUISysOpt::Destructor_hook() {
     CUISysOpt::Destructor(this);
     g_cbResolution = nullptr;
+    EquipView_OnWindowDestroyed();   // [2026-09-27] æ¸…ç©ºæˆ‘ä»¬çš„å¤é€‰æ¡†æŒ‡é’ˆï¼Œé˜²å†™å›è·¯å¾„æ‚¬ç©ºè®¿é—®
 }
 void CUISysOpt::OnChildNotify_hook(int a2, int a3, int a4) {
-    // Ô­Éú OnChildNotify£¨MEMBER_HOOK ÒÑÌøµ½ÕæÔ­°æ£©£¬±£Ö¤·Ö±æÂÊÏÂÀ­µÈ¿Ø¼şÍ¨Öª²»¶ª¡£
+    LOG_INFO("[EquipView] sysopt-notify a2=%d a3=%d a4=%d", a2, a3, a4);
+    // åŸç”Ÿ OnChildNotifyï¼ˆMEMBER_HOOK å·²è·³åˆ°çœŸåŸç‰ˆï¼‰ï¼Œä¿è¯åˆ†è¾¨ç‡ä¸‹æ‹‰ç­‰æ§ä»¶é€šçŸ¥ä¸ä¸¢ã€‚
     CUISysOpt::OnChildNotify(this, a2, a3, a4);
+    // [2026-09-27 ä¿®å¤] ç³»ç»Ÿè®¾ç½®çª—çš„"è£…å¤‡æŸ¥çœ‹"å¤é€‰æ¡†ç‚¹å‡»ä¹Ÿèµ°åŒä¸€å¤„ç†
+    EquipView_OnChildNotify(this, a2, a3, a4);
 }
 
 // ---------------------------------------------------------------------------
-// CUIGameOpt£¨ÕæÊµµÄ"ÓÎÏ·ÉèÖÃ"´°¿Ú£¬OnCreate @ 0x993a30 / OnChildNotify @ 0x993f2c£©
-// ×°±¸²é¿´¹´Ñ¡¿ò¹ÒÔÚÕâÀï£¨¼û equipview.cpp£©¡£
+// CUIGameOptï¼ˆçœŸå®çš„"æ¸¸æˆè®¾ç½®"çª—å£ï¼ŒOnCreate @ 0x993a30 / OnChildNotify @ 0x993f2cï¼‰
+// è£…å¤‡æŸ¥çœ‹å‹¾é€‰æ¡†æŒ‚åœ¨è¿™é‡Œï¼ˆè§ equipview.cppï¼‰ã€‚
 // ---------------------------------------------------------------------------
 class CUIGameOpt : public CWnd {
 public:
     MEMBER_HOOK(void, 0x00993A30, OnCreate, void* pData)
     MEMBER_HOOK(void, 0x00993F2C, OnChildNotify, int a2, int a3, int a4)
 };
+
+// [2026-09-27 ä¿®å¤] åŸç‰ˆ"é…ç½®å­—æ®µ -> æ§ä»¶"å†™å›å‡½æ•°ï¼ˆé‡å¼€çª—å£æ—¶æ¢å¤å¤é€‰æ¡†çŠ¶æ€çš„åŸç”Ÿæœºåˆ¶ï¼‰ï¼š
+//   CUISysOpt(ç³»ç»Ÿè®¾ç½®çª—) = 0x00994A41ï¼ˆ12æ§½: 0x124..0x150 -> 0x80..0xE8ï¼‰
+//   CUIGameOpt(æ¸¸æˆè®¾ç½®çª—) = 0x00993FFCï¼ˆ11æ§½: 0x138..0x164 -> 0x88..0xE0ï¼‰
+//   æˆ‘ä»¬çš„å¤é€‰æ¡†ä¸åœ¨è¿™äº›æ§½ä½å†…ï¼ŒåŸç”Ÿä¸ä¼šæ¢å¤å®ƒ -> åœ¨å†™å›ä¹‹åæ ¡æ­£ä¸€æ¬¡ã€‚
+class CUISysOptWritebackProbe {
+public:
+    // [2026-09-27 å´©æºƒä¿®å¤] åŸå†™ 0x00994A41 â€”â€” é‚£æ˜¯å‰ä¸€ä¸ªå‡½æ•° ret 4 çš„å°¾éƒ¨ï¼ˆé”™ 8 å­—èŠ‚ï¼‰ï¼
+    //   çœŸæ­£å…¥å£ = 0x00994A49ï¼ˆ56 8B F1 FF B6 24 = push esi;mov esi,ecx;push [esi+0x124]ï¼‰ã€‚
+    MEMBER_HOOK(void, 0x00994A49, Writeback)
+};
+void CUISysOptWritebackProbe::Writeback_hook() {
+    CUISysOptWritebackProbe::Writeback(this);
+    EquipView_ReassertChecked();
+}
+class CUIGameOptWritebackProbe {
+public:
+    // [2026-09-27 å´©æºƒä¿®å¤] åŸå†™ 0x00993FFC â€”â€” é‚£æ˜¯å‰ä¸€ä¸ªå‡½æ•° ret 4 çš„å°¾éƒ¨ï¼ˆé”™ 1 å­—èŠ‚ï¼‰ï¼
+    //   çœŸæ­£å…¥å£ = 0x00993FFDï¼ˆ56 8B F1 FF B6 38 = push esi;mov esi,ecx;push [esi+0x138]ï¼‰ã€‚
+    MEMBER_HOOK(void, 0x00993FFD, Writeback)
+};
+void CUIGameOptWritebackProbe::Writeback_hook() {
+    CUIGameOptWritebackProbe::Writeback(this);
+    EquipView_ReassertChecked();
+}
+
+// [2026-09-27 è¯Šæ–­] å¤é€‰æ¡†"çŠ¶æ€å˜æ›´é€šçŸ¥"å‘é€å‡½æ•°æ¢é’ˆï¼ˆ0x4C1D31ï¼‰ã€‚
+//   ä»»ä½•çª—å£é‡Œä»»ä½•å¤é€‰æ¡†è¢«"ç”¨æˆ·ç‚¹å‡»"éƒ½ä¼šç»è¿‡è¿™é‡Œï¼›æ‰“å° æ§ä»¶ID/æ§ä»¶æŒ‡é’ˆ/çˆ¶çª—å£/çˆ¶çª—å£vtableï¼Œ
+//   ç”¨äºå®šä½"ç©å®¶å®é™…æ“ä½œçš„å¤é€‰æ¡†åˆ°åº•å±äºå“ªä¸ªçª—å£"ã€‚
+//   å‚è€ƒï¼šæˆ‘ä»¬æ³¨å…¥å¤é€‰æ¡†çš„çª—å£ï¼ˆCUIGameOptï¼‰vtable åŸºå€ = 0x00B3F71Cã€‚
+class CCheckBoxNotifyProbe {
+public:
+    MEMBER_HOOK(void, 0x004C1D31, Notify)
+};
+void CCheckBoxNotifyProbe::Notify_hook() {
+    const int nId = *reinterpret_cast<int*>((char*)this + 0x14);
+    const int nChecked = *reinterpret_cast<int*>((char*)this + 0x48);
+    void* pParent = *reinterpret_cast<void**>((char*)this + 0x24);
+    void* pParentVtbl = pParent ? *reinterpret_cast<void**>(pParent) : nullptr;
+    LOG_INFO("[EquipView] checkbox-notify id=%d checked=%d ctrl=%p parent=%p parentVtbl=%p",
+             nId, nChecked, this, pParent, pParentVtbl);
+    // [2026-09-27 é“¾è·¯ä¿®å¤] 0x4C1D31 æ˜¯"ç”¨æˆ·ç‚¹å‡»å¤é€‰æ¡†"çš„å”¯ä¸€å¿…ç»æºå¤´
+    //   ï¼ˆå”¯ä¸€è°ƒç”¨è€… 0x4C1C9E = é¼ æ ‡å¤„ç†ï¼›ç¨‹åºåŒ– SetChecked ä¸ç»è¿‡è¿™é‡Œï¼‰ã€‚
+    //   çª—å£çš„ OnChildNotify é“¾å­˜åœ¨ä¸ç¡®å®šæ€§ â€”â€” ä¸šåŠ¡å¤„ç†ç›´æ¥æŒ‚åœ¨æºå¤´ï¼š
+    //   å‘½ä¸­æˆ‘ä»¬çš„æ§ä»¶ ID(1013) å³å¤„ç†ã€‚EquipView_OnChildNotify å†…éƒ¨å·²åš
+    //   "å€¼æœªå˜åˆ™è·³è¿‡"ï¼ŒåŒè·¯é‡å¤æŠ•é€’ä¸ä¼šé‡å¤å‘åŒ…ã€‚
+    if (nId == 1013) {
+        // [2026-09-27 æ‰©æ§½] æ”¶é›†ï¼šæ§ä»¶çŠ¶æ€ â†’ åŸç”Ÿå…¨å±€æŒä¹…æ§½ +0x60ï¼ˆè·¨çª—å£ï¼Œ
+        //   ç­‰ä»·äºåŸç”Ÿæ”¶é›†å‡½æ•° 0x9940BD çš„"æ§ä»¶ â†’ é…ç½®"æ¬è¿ï¼Œåªæ˜¯æ§½ä½æ˜¯æˆ‘ä»¬çš„ï¼‰ã€‚
+        EquipView_SetGlobalSlot(nChecked);
+        EquipView_OnChildNotify(nullptr, nId, 200, nChecked);
+    }
+    CCheckBoxNotifyProbe::Notify(this);
+}
+
 void CUIGameOpt::OnCreate_hook(void* pData) {
-    CUIGameOpt::OnCreate(this, pData);
-    // ×°±¸²é¿´¹´Ñ¡¿ò£¨ÓÉ equipview.cpp Ìá¹©£¬¹ÒÔÚÕæÊµÓÎÏ·ÉèÖÃ´° CUIGameOpt ÉÏ£©
-    EquipView_AddCheckBox(this);
+    LOG_INFO("[EquipView] CUIGameOpt::OnCreate FIRED (window created) ptr=%p", (void*)CUIGameOpt::OnCreate);
+    // [2026-09-27 å´©æºƒé˜²æŠ¤] åŸå‡½æ•°æŒ‡é’ˆå¼‚å¸¸(0)æ—¶è·³è¿‡è°ƒç”¨ï¼Œé¿å… call 0 é—ªé€€
+    if (CUIGameOpt::OnCreate) {
+        CUIGameOpt::OnCreate(this, pData);
+    } else {
+        LOG_ERROR("[EquipView] CUIGameOpt::OnCreate ptr NULL, native call skipped");
+    }
+    // è£…å¤‡æŸ¥çœ‹å‹¾é€‰æ¡†ï¼ˆç”± equipview.cpp æä¾›ï¼ŒæŒ‚åœ¨çœŸå®æ¸¸æˆè®¾ç½®çª— CUIGameOpt ä¸Šï¼‰
+    EquipView_AddCheckBox(this);   // [2026-09-27] æ¢å¤ï¼šåŠŸèƒ½å¿…é¡»ä¿ç•™ï¼ˆç¦æ­¢æ­¢è¡€ï¼‰ï¼ŒçœŸå› æ­£åœ¨ç”¨ IDA83 å¯¹ç…§ä¿®å¤
 }
 void CUIGameOpt::OnChildNotify_hook(int a2, int a3, int a4) {
-    // ÏÈµ÷Ô­Éú OnChildNotify£¨»áµ÷ CConfig::ApplyGameOpt£©£¬±£Ö¤ÆäËü¿Ø¼şÍ¨Öª²»¶ª¡£
+    LOG_INFO("[EquipView] wnd-notify a2=%d a3=%d a4=%d", a2, a3, a4);   // [è¯Šæ–­] ä»»ä½•æ§ä»¶é€šçŸ¥æ— æ¡ä»¶è®°å½•
+    // å…ˆè°ƒåŸç”Ÿ OnChildNotifyï¼ˆä¼šè°ƒ CConfig::ApplyGameOptï¼‰ï¼Œä¿è¯å…¶å®ƒæ§ä»¶é€šçŸ¥ä¸ä¸¢ã€‚
     CUIGameOpt::OnChildNotify(this, a2, a3, a4);
-    // ÔÙ½»¸ø×°±¸²é¿´Âß¼­£¨ÃüÖĞ ID 1013 Ê±½ö×ö toggle+ÖÃÔà±ê¼Ç£¬²»ÖØ¸´µ÷Ô­°æ£©
+    // å†äº¤ç»™è£…å¤‡æŸ¥çœ‹é€»è¾‘ï¼ˆå‘½ä¸­ ID 1013 æ—¶ä»…åš toggle+ç½®è„æ ‡è®°ï¼Œä¸é‡å¤è°ƒåŸç‰ˆï¼‰
     EquipView_OnChildNotify(this, a2, a3, a4);
 }
 class CInputSystem : public TSingleton<CInputSystem, 0x00BEC33C> {
@@ -326,63 +421,63 @@ public:
     }
 };
 void CInputSystem::SetCursorVectorPos_hook(int x, int y) {
-    // ĞŞ¸´¹ö??/UI ¹â±êÆ®??(¸ù??):
-    //   ÓÎÏ·¾ÉÂß??(800x600 Ô­??)ÔÚ¹ö??/UI Àï??"ÕæÊµ¹â?? - (115,82)Âß¼­Æ«??"Ö±½Óµ÷±¾º¯??,
-    //   °Ñ¾«Áé¹â±êÀ­µ½´íÎóÎ»??(ÈçÆÁ? 648,345), ¶øÕæ? OS ¹â±êÈÔ?? 925,492 -> ÊÓ¾õÆ®??;
-    //   µã»÷ºóÏµÍ³ÓÃÕæÊµ×ø±êÖØ??, ¹â±êÓÖ»Ø?? 925,492¡£Æ¯ÒÆÁ¿ºãÎªÆÁÄ»Îï??(277,147)=Âß??(115,82)??
-    //   ±¾»úÈÕÖ¾Êµ??: ÕıÈ·Â·??(UpdateMouse)´«Èë?? x/y ¼´ÕæÊµ¹â±êµÄ¿Í»§Çø×ø??,
-    //   ¹Ê´°¿ÚÄ£Ê½ÏÂÖ±½Ó°Ñ´«Èë×ø±ê¶ÔÆëµ½ÕæÊµ¹â±ê¼´??:
-    //     - ÕıÈ·Â·??: ´«Èë±¾??=ÕæÊµ¹â?? -> ¶ÔÆëÎªºãµÈ²Ù??, ÎŞ¸±×÷??;
-    //     - Æ¯ÒÆÂ·??: ´«Èë´íÎóÆ«?? -> ¶ÔÆëºóÁ¢¼´¾ÀÕı??
-    //   ¹Ø??: ±ØĞë??"¿Í»§??(client-area)×ø??"¶ø·ÇÆÁÄ»¾ø¶Ô×ø??! ÓÎ? UI ÃüÖĞ²âÊÔÓë¾«Áé¾Ó??
-    //   (get_screen_width()/2) ¶¼»ùÓÚ¿Í»§Çø×ø??; Èô?? ::GetCursorPos µÄÔ­Ê¼ÆÁÄ»×ø??, ´°¿Ú²»??
-    //   ÆÁÄ»Ô­µãÊ±»á¶àËãÒ»¸ö´°¿ÚÆ«?? -> ¹â±ê·¶Î§±»ÏŞ¡¢µã»÷µã²»µ½°´Å¥¡£¹ÊÓÃ³É? GetCursorPos
-    //   (ÄÚ?? ScreenToClient ÒÑ×ª¿Í»§??)??
-    //   È«ÆÁ·Ö?(SetCursorPos_hook ´«Ëõ·ÅÎïÀí×ø??)?? this+3!=0, ²»½øÈë´Ë¾À??, ±ÜÃâÆÆ»µÓĞ?? warp??
+    // ä¿®å¤æ»š??/UI å…‰æ ‡é£˜??(æ ¹??):
+    //   æ¸¸æˆæ—§é€»??(800x600 åŸ??)åœ¨æ»š??/UI é‡Œ??"çœŸå®å…‰?? - (115,82)é€»è¾‘å??"ç›´æ¥è°ƒæœ¬å‡½??,
+    //   æŠŠç²¾çµå…‰æ ‡æ‹‰åˆ°é”™è¯¯ä½??(å¦‚å±? 648,345), è€ŒçœŸ? OS å…‰æ ‡ä»?? 925,492 -> è§†è§‰é£˜??;
+    //   ç‚¹å‡»åç³»ç»Ÿç”¨çœŸå®åæ ‡é‡??, å…‰æ ‡åˆå›?? 925,492ã€‚æ¼‚ç§»é‡æ’ä¸ºå±å¹•ç‰©??(277,147)=é€»??(115,82)??
+    //   æœ¬æœºæ—¥å¿—å®??: æ­£ç¡®è·¯??(UpdateMouse)ä¼ å…¥?? x/y å³çœŸå®å…‰æ ‡çš„å®¢æˆ·åŒºå??,
+    //   æ•…çª—å£æ¨¡å¼ä¸‹ç›´æ¥æŠŠä¼ å…¥åæ ‡å¯¹é½åˆ°çœŸå®å…‰æ ‡å³??:
+    //     - æ­£ç¡®è·¯??: ä¼ å…¥æœ¬??=çœŸå®å…‰?? -> å¯¹é½ä¸ºæ’ç­‰æ“??, æ— å‰¯ä½œ??;
+    //     - æ¼‚ç§»è·¯??: ä¼ å…¥é”™è¯¯å?? -> å¯¹é½åç«‹å³çº æ­£??
+    //   å…³??: å¿…é¡»??"å®¢æˆ·??(client-area)å??"è€Œéå±å¹•ç»å¯¹å??! æ¸¸? UI å‘½ä¸­æµ‹è¯•ä¸ç²¾çµå±…??
+    //   (get_screen_width()/2) éƒ½åŸºäºå®¢æˆ·åŒºå??; è‹¥?? ::GetCursorPos çš„åŸå§‹å±å¹•å??, çª—å£ä¸??
+    //   å±å¹•åŸç‚¹æ—¶ä¼šå¤šç®—ä¸€ä¸ªçª—å£å?? -> å…‰æ ‡èŒƒå›´è¢«é™ã€ç‚¹å‡»ç‚¹ä¸åˆ°æŒ‰é’®ã€‚æ•…ç”¨æˆ? GetCursorPos
+    //   (å†…?? ScreenToClient å·²è½¬å®¢æˆ·??)??
+    //   å…¨å±åˆ†?(SetCursorPos_hook ä¼ ç¼©æ”¾ç‰©ç†å??)?? this+3!=0, ä¸è¿›å…¥æ­¤çº ??, é¿å…ç ´åæœ‰?? warp??
     if (*(reinterpret_cast<const int*>(this) + 3) == 0) {
         POINT pt = {0, 0};
-        if (GetCursorPos(&pt)) { x = pt.x; y = pt.y; }   // ³ÉÔ±??: ÆÁ?->¿Í»§??
+        if (GetCursorPos(&pt)) { x = pt.x; y = pt.y; }   // æˆå‘˜??: å±?->å®¢æˆ·??
     }
     m_pVectorCursor->RelMove(x - get_screen_width() / 2, y - get_screen_height() / 2 - get_adjust_cy());
 }
 int CInputSystem::SetCursorPos_hook(int x, int y) {
-    // Ô­?? SetCursorPos ¹¤×÷?? 800x600 Âß¼­×ø??(ÄÚ?? clamp ?? [0,800]/[0,600])??
-    // µ÷ÓÃ?? CWndMan::SetCursorPos ´«ÈëµÄÒ²ÊÇÂß¼­×ø??(¹ö??/UIÁĞ??SetCursorToPlate??)??
-    // ?? SetCursorVectorPos_hook ?? UpdateMouse ¶¼°´Êµ¼ÊÆÁÄ»ÎïÀí×ø±ê´¦??(?? screen/2 ¾Ó??)??
-    // ±ØĞë°ÑÂß¼­×ø±ê?? (ÆÁ??/800, ÆÁ??/600) Ëõ·Åµ½ÎïÀíÔÙÇı¶¯¾«Áé¹â±ê??
-    // ·ñÔò¸ß·Ö±æÂÊÏÂÂß¼­×ø±ê±»µ±Îï?? -> ¾«Áé¹â±êËøÔÚ×ó°ë??, Ã¿´Î¹ö??/¶¨Î»¾Í±»À­?? -> ÌøÎ»??
-    // ¹Ø??: Ô­°æÈ«ÆÁÄ£Ê½Ö»¸üĞÂ¾«Áé¹â±ê¡¢¾ø²»µ÷?? Win32 SetCursorPos(OS¹â±ê??DirectInput¹Ü??)??
-    // Òò´ËÕâÀïÑÏ½ûÔÙ?? ::SetCursorPos, ·ñÔòÓëÓÎÏ·ÄÚ²¿¹â±ê´ò¼Üµ¼?? OS ¼ıÍ·ÂÒÌø??
+    // åŸ?? SetCursorPos å·¥ä½œ?? 800x600 é€»è¾‘å??(å†…?? clamp ?? [0,800]/[0,600])??
+    // è°ƒç”¨?? CWndMan::SetCursorPos ä¼ å…¥çš„ä¹Ÿæ˜¯é€»è¾‘å??(æ»š??/UIåˆ—??SetCursorToPlate??)??
+    // ?? SetCursorVectorPos_hook ?? UpdateMouse éƒ½æŒ‰å®é™…å±å¹•ç‰©ç†åæ ‡å¤„??(?? screen/2 å±…??)??
+    // å¿…é¡»æŠŠé€»è¾‘åæ ‡?? (å±??/800, å±??/600) ç¼©æ”¾åˆ°ç‰©ç†å†é©±åŠ¨ç²¾çµå…‰æ ‡??
+    // å¦åˆ™é«˜åˆ†è¾¨ç‡ä¸‹é€»è¾‘åæ ‡è¢«å½“ç‰©?? -> ç²¾çµå…‰æ ‡é”åœ¨å·¦åŠ??, æ¯æ¬¡æ»š??/å®šä½å°±è¢«æ‹‰?? -> è·³ä½??
+    // å…³??: åŸç‰ˆå…¨å±æ¨¡å¼åªæ›´æ–°ç²¾çµå…‰æ ‡ã€ç»ä¸è°ƒ?? Win32 SetCursorPos(OSå…‰æ ‡??DirectInputç®¡??)??
+    // å› æ­¤è¿™é‡Œä¸¥ç¦å†?? ::SetCursorPos, å¦åˆ™ä¸æ¸¸æˆå†…éƒ¨å…‰æ ‡æ‰“æ¶å¯¼?? OS ç®­å¤´ä¹±è·³??
     const int nLogX = zclamp(x, 0, 800);
     const int nLogY = zclamp(y, 0, 600);
     const int nPhysX = (int)((double)nLogX * get_screen_width()  / 800.0);
     const int nPhysY = (int)((double)nLogY * get_screen_height() / 600.0);
-    // ´°¿ÚÄ£?(*(this+3)==0)Î¯ÍĞÔ­??(?? DirectInput ÖáÍ¬?? + Âß¼­¹â±ê´æ??)
+    // çª—å£æ¨¡?(*(this+3)==0)å§”æ‰˜åŸ??(?? DirectInput è½´åŒ?? + é€»è¾‘å…‰æ ‡å­˜??)
     if (*(reinterpret_cast<const int*>(this) + 3) == 0)
-        return SetCursorPos(this, x, y);   // Ô­°æÖ¸??(0x59A887)
-    // È«ÆÁÄ£?: ±ØĞëÓÃÂß¼­×ø±êĞ´»ØÓÎÏ·Âß¼­¹â??(this+590/591), ·ñ?? OnMouseMove / ÌáÊ¾¿ò??
-    // ¶Áµ½µÄÂß¼­¹â±êºãÎª³õÊ¼?(0,0) -> ÌáÊ¾¿ò±»ËøÔÚ¶¥??(±íÏÖÎª´¹Ö±ÉÏ??)¡£Ô­?? 0x59A8c9/0x59A8cf
-    // ÕıÊÇÕâÁ½´¦´æ??; Ö®ºóµ¥¶ÀÓÃÎïÀí×ø±êÇı¶¯¾«Áé¹â??, ¸ß·Ö±æÂÊÏÂ²»Ëø×ó°ëÆÁ??
-    // È«ÆÁÄ£Ê½: Ô­°æ SetCursorPos Ğ´Èë this+0x938/0x93C(ÎïÀí×ø±ê),
-    // ²»Ğ´ this+590/591(Âß¼­¹â±ê)¡£Âß¼­¹â±êÓÉ UpdateMouse Í¨¹ı DInput Î¬»¤,
-    // ÎÒÃÇÖ»ĞèÓÃÎïÀí×ø±êÇı¶¯¾«Áé¹â±ê¼´¿É¡£
-    // Ğ´»Ø this+0x938/0x93C, ÓëÔ­°æ SetCursorPos Ò»ÖÂ(0x59A8c9/0x59A8cf)
-    *(reinterpret_cast<int*>(this) + 590) = nLogX;   // this+0x938 = Âß¼­ X
-    *(reinterpret_cast<int*>(this) + 591) = nLogY;   // this+0x93C = Âß¼­ Y
-    SetCursorVectorPos_hook(nPhysX, nPhysY);   // ÎïÀí×ø±ê, ¾ÓÖĞ(screen/2)ÕıÈ·
+        return SetCursorPos(this, x, y);   // åŸç‰ˆæŒ‡??(0x59A887)
+    // å…¨å±æ¨¡?: å¿…é¡»ç”¨é€»è¾‘åæ ‡å†™å›æ¸¸æˆé€»è¾‘å…‰??(this+590/591), å¦?? OnMouseMove / æç¤ºæ¡†??
+    // è¯»åˆ°çš„é€»è¾‘å…‰æ ‡æ’ä¸ºåˆå§‹?(0,0) -> æç¤ºæ¡†è¢«é”åœ¨é¡¶??(è¡¨ç°ä¸ºå‚ç›´ä¸Š??)ã€‚åŸ?? 0x59A8c9/0x59A8cf
+    // æ­£æ˜¯è¿™ä¸¤å¤„å­˜??; ä¹‹åå•ç‹¬ç”¨ç‰©ç†åæ ‡é©±åŠ¨ç²¾çµå…‰??, é«˜åˆ†è¾¨ç‡ä¸‹ä¸é”å·¦åŠå±??
+    // å…¨å±æ¨¡å¼: åŸç‰ˆ SetCursorPos å†™å…¥ this+0x938/0x93C(ç‰©ç†åæ ‡),
+    // ä¸å†™ this+590/591(é€»è¾‘å…‰æ ‡)ã€‚é€»è¾‘å…‰æ ‡ç”± UpdateMouse é€šè¿‡ DInput ç»´æŠ¤,
+    // æˆ‘ä»¬åªéœ€ç”¨ç‰©ç†åæ ‡é©±åŠ¨ç²¾çµå…‰æ ‡å³å¯ã€‚
+    // å†™å› this+0x938/0x93C, ä¸åŸç‰ˆ SetCursorPos ä¸€è‡´(0x59A8c9/0x59A8cf)
+    *(reinterpret_cast<int*>(this) + 590) = nLogX;   // this+0x938 = é€»è¾‘ X
+    *(reinterpret_cast<int*>(this) + 591) = nLogY;   // this+0x93C = é€»è¾‘ Y
+    SetCursorVectorPos_hook(nPhysX, nPhysY);   // ç‰©ç†åæ ‡, å±…ä¸­(screen/2)æ­£ç¡®
     return 1;
 }
-// ·Ö±æ?? >800x600 Ê±Êó±ê¿ÉÒÆ¶¯·¶Î§»á±»Ó²±àÂëÏŞÖÆ??
-// CInputSystem::UpdateMouse ÄÚ²¿°Ñ¹â±ê·¶Î§Ó²±àÂë? 800x600??mov ecx, 320h / 258h£©??
-// ÔÚ¸ß·Ö±æÂÊÏÂÊó±êÒ»µ©Ô½?? 800/600 ¾Í»á±»¿¨×¡£¬µ¼ÖÂ½çÃæÓÒÏÂÇøÓòÎŞ·¨µã»÷??
-// Ç¿ÖÆ¿¨?? (800,600) ÄÚµÄÀÏÂß¼­»áÈÃÊó±êÎŞ·¨µ½´ïÆÁÄ»ÓÒÏÂ½Ç??
-// ÓëÊµ¼Ê´°¿Ú³ß´ç¡¢ÉËº¦Æ¤?? Apply Âß¼­¶¼²»³åÍ»??
-// Òò´Ë°ÑÕâÁ½¸öÁ¢¼´Êı¸Ä³ÉÊµ¼ÊÆÁÄ»³ß´ç¼´¿É£¬¹â±ê±ßÔµÍ¬²½ÎªÆÁÄ»Ô­³ß´ç??
+// åˆ†è¾¨?? >800x600 æ—¶é¼ æ ‡å¯ç§»åŠ¨èŒƒå›´ä¼šè¢«ç¡¬ç¼–ç é™åˆ¶??
+// CInputSystem::UpdateMouse å†…éƒ¨æŠŠå…‰æ ‡èŒƒå›´ç¡¬ç¼–ç ? 800x600??mov ecx, 320h / 258hï¼‰??
+// åœ¨é«˜åˆ†è¾¨ç‡ä¸‹é¼ æ ‡ä¸€æ—¦è¶Š?? 800/600 å°±ä¼šè¢«å¡ä½ï¼Œå¯¼è‡´ç•Œé¢å³ä¸‹åŒºåŸŸæ— æ³•ç‚¹å‡»??
+// å¼ºåˆ¶å¡?? (800,600) å†…çš„è€é€»è¾‘ä¼šè®©é¼ æ ‡æ— æ³•åˆ°è¾¾å±å¹•å³ä¸‹è§’??
+// ä¸å®é™…çª—å£å°ºå¯¸ã€ä¼¤å®³çš®?? Apply é€»è¾‘éƒ½ä¸å†²çª??
+// å› æ­¤æŠŠè¿™ä¸¤ä¸ªç«‹å³æ•°æ”¹æˆå®é™…å±å¹•å°ºå¯¸å³å¯ï¼Œå…‰æ ‡è¾¹ç¼˜åŒæ­¥ä¸ºå±å¹•åŸå°ºå¯¸??
 static void PatchCursorBounds() {
     BYTE* pX = reinterpret_cast<BYTE*>(0x0059AC09); // mov ecx, 320h (B9 20 03 00 00)
     BYTE* pY = reinterpret_cast<BYTE*>(0x0059AC22); // mov ecx, 258h (B9 58 02 00 00)
     DWORD flOld = 0;
-    // ×ö°²È«Ğ£Ñé£º½öµ±Ô¤ÆÚ?? mov ecx, imm32 ÈÔ?? 800/600 Ê±²Å´ò²¹??
+    // åšå®‰å…¨æ ¡éªŒï¼šä»…å½“é¢„æœŸ?? mov ecx, imm32 ä»?? 800/600 æ—¶æ‰æ‰“è¡¥??
     if (pX[0] == 0xB9 && *reinterpret_cast<int*>(pX + 1) == 0x320 &&
         pY[0] == 0xB9 && *reinterpret_cast<int*>(pY + 1) == 0x258) {
         VirtualProtect(pX, 5, PAGE_EXECUTE_READWRITE, &flOld);
@@ -450,7 +545,33 @@ IWzVector2DPtr* CWndMan::GetOrgWindow_hook(IWzVector2DPtr* result) {
     return result;
 }
 void CWnd::CreateWnd_hook(int l, int t, int w, int h, int z, int bScreenCoord, void* pData, int bSetFocus) {
+    // [2026-09-27 å…¨é‡ç›‘æµ‹] è®°å½•æ‰€æœ‰çª—å£åˆ›å»ºäº‹ä»¶ï¼ˆå« vtableï¼‰ï¼Œç”¨äºå®šä½"ç©å®¶å®é™…æ‰“å¼€çš„æ˜¯å“ªä¸ªçª—å£"ã€‚
+    //   å®æµ‹ï¼ˆ20:08 æ—¥å¿—ï¼‰ï¼šæ¸¸æˆè®¾ç½®çª— vtable=0x00B3F710ï¼ˆ158x302ï¼‰ã€‚
+    //   æ³¨ï¼š0xB3F71C = 0xB3F710 + 0xCï¼ˆåŒä¸€å¼ è¡¨ +0xC åç§»è§†å›¾ï¼‰ï¼Œæ­¤å‰è¯¯è®° 0xB3F71C ä¸º vtable èµ·ç‚¹ã€‚
+    void* pVt = *reinterpret_cast<void**>(this);
+    {
+        const char* sTag = "";
+        if (reinterpret_cast<uintptr_t>(pVt) == 0x00B3F710) { sTag = " [>>> CUIGameOpt æ¸¸æˆè®¾ç½®çª—]"; }
+        else if (reinterpret_cast<uintptr_t>(pVt) == 0x00B38B08 || reinterpret_cast<uintptr_t>(pVt) == 0x00B38AFC) { sTag = " [>>> CUISysOpt ç³»ç»Ÿè®¾ç½®çª—]"; }
+        LOG_INFO("[WndTrace] create wnd=%p vt=%p rect=(%d,%d %dx%d) scr=%d%s",
+                 (void*)this, pVt, l, t, w, h, bScreenCoord, sTag);
+    }
     CWnd::CreateWnd(this, l, t, w, h, z, bScreenCoord, pData, bSetFocus);
+    // [2026-09-27 ç›´æ³¨] è®¾ç½®çª—åˆ›å»ºå®Œæˆ -> ç›´æ¥æ³¨å…¥"è£…å¤‡æŸ¥çœ‹"å¤é€‰æ¡†ã€‚
+    //   èƒŒæ™¯ï¼šOnCreate(0x993A30) é’©å­åœ¨ 20:08 è¿è¡Œä¸­å…¨ç¨‹æœªè§¦å‘ï¼ˆåŸå› æœªå½»åº•å®šä½ï¼‰ï¼Œ
+    //   è€Œæœ¬ CreateWnd é’©å­å·²è¢«å®æµ‹è¯æ˜æœ‰æ•ˆï¼ˆWndTrace æ¯æ¬¡éƒ½æ‰“å°ï¼‰â€”â€”
+    //   ä¸å†ä¾èµ– OnCreateï¼Œåœ¨çª—å£åˆ›å»ºå®Œæˆã€åŸå‡½æ•°è¿”å›ç‚¹ç›´æ¥æ³¨å…¥ã€‚
+    {
+        const uintptr_t vt = reinterpret_cast<uintptr_t>(pVt);
+        if (vt == 0x00B3F710 || vt == 0x00B38B08 || vt == 0x00B38AFC) {
+            // è¯Šæ–­ï¼šæ‰“å° OnCreate æ§½å½“å‰å€¼ä¸ 0x993A30 å¤´éƒ¨å­—èŠ‚ï¼ˆåˆ¤æ–­ Detours jmp æ˜¯å¦å­˜åœ¨ï¼‰
+            uint32_t uOnCreateSlot = reinterpret_cast<uint32_t*>(pVt)[3];
+            const unsigned char* pGame = reinterpret_cast<const unsigned char*>(0x00993A30);
+            LOG_INFO("[WndTrace] >>> settings window vt=%p vtbl[3]=0x%08X gamehead=%02X %02X %02X %02X %02X",
+                     pVt, uOnCreateSlot, pGame[0], pGame[1], pGame[2], pGame[3], pGame[4]);
+            EquipView_AddCheckBox(this);
+        }
+    }
     if (!bScreenCoord) {
         return;
     }
@@ -572,14 +693,14 @@ void CUtilDlgEx::CreateUtilDlgEx_hook() {
 }
 extern const SetItemData* g_pSetData;
 
-// ========== MakeLayer_hook »º´æ±äÁ¿£¨ÎÄ¼ş×÷ÓÃÓò£¬?? SEH ¸¨Öúº¯Êı·ÃÎÊ??==========
+// ========== MakeLayer_hook ç¼“å­˜å˜é‡ï¼ˆæ–‡ä»¶ä½œç”¨åŸŸï¼Œ?? SEH è¾…åŠ©å‡½æ•°è®¿é—®??==========
 static IWzCanvasPtr s_cacheCanvas;
 static int s_sigSet = -1, s_sigHover = -1, s_sigEq = -1;
 static int s_sigW = -1, s_sigH = -1;
 static unsigned int s_sigColor = 0;
 static int s_cacheW = 0, s_cacheH = 0;
 
-// SEH ±ÀÀ£ÈÕÖ¾£¨Òì³£¹ıÂËº¯Êı£¬²ÎÊı? POD£¬¿É°²È«·Å?? __except ÖĞ??
+// SEH å´©æºƒæ—¥å¿—ï¼ˆå¼‚å¸¸è¿‡æ»¤å‡½æ•°ï¼Œå‚æ•°? PODï¼Œå¯å®‰å…¨æ”¾?? __except ä¸­??
 static int LogMakeLayerCrash(EXCEPTION_POINTERS* ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     void* addr = ep->ExceptionRecord->ExceptionAddress;
@@ -594,18 +715,18 @@ static int LogMakeLayerCrash(EXCEPTION_POINTERS* ep) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// Êµ¼Ê¹¤×÷Ìå£¨?? IWzCanvasPtr ?? COM ÖÇÄÜÖ¸Õë£¬²»?? __try??
+// å®é™…å·¥ä½œä½“ï¼ˆ?? IWzCanvasPtr ?? COM æ™ºèƒ½æŒ‡é’ˆï¼Œä¸?? __try??
 static void DoMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
     int& nLeft, int& nTop, int nOrigWidth, int nOrigHeight, unsigned int uColor,
     bool bNeedSetPanel) {
     int nDisplayW = nOrigWidth;
-    // Ì××°½ûÓÃ»ò²»´æÔÚÊ±Çå»º´æ£¬·ÀÖ¹²Ğ??
+    // å¥—è£…ç¦ç”¨æˆ–ä¸å­˜åœ¨æ—¶æ¸…ç¼“å­˜ï¼Œé˜²æ­¢æ®‹??
     if (!bNeedSetPanel) {
         s_cacheCanvas = nullptr;
     }
     if (bNeedSetPanel && result && *result && pThis->m_pLayer) {
-        // ²»ÔÚ´ËÖØËã£ºg_runtimeData ÓÉ SetToolTip Â·¾¶ÎÈ¶¨¼ÆËã£¨ÒÑÑéÖ¤Ã¿´Î³É¹¦£©¡£
-        // ´Ë´¦ÖØËãÔÚ»æÖÆÊ±¿Ì UID_GetTargetSetRuntime »áÌáÇ° return(¿Õ rt) -> ¼şÊı±ä 0¡£
+        // ä¸åœ¨æ­¤é‡ç®—ï¼šg_runtimeData ç”± SetToolTip è·¯å¾„ç¨³å®šè®¡ç®—ï¼ˆå·²éªŒè¯æ¯æ¬¡æˆåŠŸï¼‰ã€‚
+        // æ­¤å¤„é‡ç®—åœ¨ç»˜åˆ¶æ—¶åˆ» UID_GetTargetSetRuntime ä¼šæå‰ return(ç©º rt) -> ä»¶æ•°å˜ 0ã€‚
         const int sigSet   = g_pSetData->setId;
         const int sigHover = g_nHoveredItemId;
         const int sigEq    = g_runtimeData.nEquippedCount;
@@ -631,19 +752,19 @@ static void DoMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
                 PcCreateObject<IWzCanvasPtr>(L"Canvas", newCanvas, nullptr);
                 if (newCanvas) {
                     newCanvas->Create(nNewWidth, nNewHeight, vtMissing, vtMissing);
-                    // Í¸Ã÷Çåµ×£ºĞÂ»­²¼´´½¨ºóÄ¬ÈÏµ×É«²»Í¸Ã÷£¨°×£©£¬
-                    // tooltip °ëÍ¸Ã÷ icon Çøµş¼Óºó·º°×£¬ÏÈÈ«Í¸Ã÷Ìî³äÔÙ Blit¡£
+                    // é€æ˜æ¸…åº•ï¼šæ–°ç”»å¸ƒåˆ›å»ºåé»˜è®¤åº•è‰²ä¸é€æ˜ï¼ˆç™½ï¼‰ï¼Œ
+                    // tooltip åŠé€æ˜ icon åŒºå åŠ åæ³›ç™½ï¼Œå…ˆå…¨é€æ˜å¡«å……å† Blitã€‚
                     newCanvas->DrawRectangle(0, 0, nNewWidth, nNewHeight, 0x00000000);
-                    // ÏÈ¸´ÖÆÔ­Ê¼×°±¸ĞÅÏ¢µ½ĞÂ»­²¼×óÉÏ??
+                    // å…ˆå¤åˆ¶åŸå§‹è£…å¤‡ä¿¡æ¯åˆ°æ–°ç”»å¸ƒå·¦ä¸Š??
                     setpanel::BlitCanvas(newCanvas, oldCanvas, 0, 0);
-                    // °ÑÌ××°Ãæ°å»æÖÆµ½ÓÒ²àÀ©Õ¹??
+                    // æŠŠå¥—è£…é¢æ¿ç»˜åˆ¶åˆ°å³ä¾§æ‰©å±•??
                     pThis->m_pLayer->RemoveCanvas(0);
                     pThis->m_pLayer->InsertCanvas(newCanvas, 0, 255, 255, 100, 100);
                     pThis->m_pLayer->width = nNewWidth;
                     pThis->m_pLayer->height = nNewHeight;
                     *result = newCanvas;
                     nDisplayW = nNewWidth;
-                    // ÔÚÓÒ²àÀ©Õ¹Çø»æÖÆÌ××°Ãæ°å£¨º¬Î´¼¤»îÔ¤ÀÀ??
+                    // åœ¨å³ä¾§æ‰©å±•åŒºç»˜åˆ¶å¥—è£…é¢æ¿ï¼ˆå«æœªæ¿€æ´»é¢„è§ˆ??
                     setpanel::Draw(newCanvas, nOrigWidth + setpanel::SEP_GAP, nNewHeight, g_pSetData, uColor);
                     // update cache
                     s_cacheCanvas = newCanvas;
@@ -652,22 +773,22 @@ static void DoMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
                     s_sigColor = uColor; s_sigW = nOrigWidth; s_sigH = nOrigHeight;
                 }
             } catch (...) {
-                // ´´½¨Ê§°ÜÊ±»ØÍËµ½? canvas
+                // åˆ›å»ºå¤±è´¥æ—¶å›é€€åˆ°? canvas
             }
         }
     }
 
 
-    // ÆÁÄ»±ß½çĞ£Õı£ºÊ¹ÌáÊ¾¿ò²»³¬³öÆÁ?
+    // å±å¹•è¾¹ç•Œæ ¡æ­£ï¼šä½¿æç¤ºæ¡†ä¸è¶…å‡ºå±?
     if (nLeft < 0) {
         nLeft = 0;
     }
     if (nTop < 0) {
         nTop = 0;
     }
-    // tooltip ¹¤×÷?? 800x600 Âß¼­×ø??(nLeft/nTop ÊÇÂß¼­?)£¬±ß½ç±ØĞë°´Âß?? 800x600??
-    // ²»ÄÜ?? get_screen_width()(ÎïÀíÏñ??)£¬·ñÔò¸ß·Ö±æÂÊÏÂÓÒ??/µ×²¿¼ĞÈ¡Ìõ¼şÓÀÔ¶²»³ÉÁ¢??
-    // ÌáÊ¾¿ò»áÒç³öÂß¼­»­²¼¶øÅÜµ½ÆÁÄ»Íâ??
+    // tooltip å·¥ä½œ?? 800x600 é€»è¾‘å??(nLeft/nTop æ˜¯é€»è¾‘?)ï¼Œè¾¹ç•Œå¿…é¡»æŒ‰é€»?? 800x600??
+    // ä¸èƒ½?? get_screen_width()(ç‰©ç†åƒ??)ï¼Œå¦åˆ™é«˜åˆ†è¾¨ç‡ä¸‹å³??/åº•éƒ¨å¤¹å–æ¡ä»¶æ°¸è¿œä¸æˆç«‹??
+    // æç¤ºæ¡†ä¼šæº¢å‡ºé€»è¾‘ç”»å¸ƒè€Œè·‘åˆ°å±å¹•å¤–??
     int nBoundX = get_screen_width() - 1;
     if (nLeft + nDisplayW > nBoundX) {
         nLeft = nBoundX - nDisplayW;
@@ -680,7 +801,7 @@ static void DoMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
     pThis->m_pLayer->RelMove(nLeft, nTop);
 }
 
-// SEH Íâ°ü¿Ç£¨²ÎÊı? POD£¬°²È«°ü?? __try??
+// SEH å¤–åŒ…å£³ï¼ˆå‚æ•°? PODï¼Œå®‰å…¨åŒ…?? __try??
 static void SafeMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
     int& nLeft, int& nTop, int nOrigWidth, int nOrigHeight, unsigned int uColor,
     bool bNeedSetPanel) {
@@ -688,7 +809,7 @@ static void SafeMakeLayerPostProcess(CUIToolTip* pThis, IWzCanvasPtr* result,
         DoMakeLayerPostProcess(pThis, result, nLeft, nTop, nOrigWidth, nOrigHeight,
                                uColor, bNeedSetPanel);
     } __except (LogMakeLayerCrash(GetExceptionInformation())) {
-        // ÍÌµôÒì³££¬×èÖ¹½ø³Ì±À??
+        // åæ‰å¼‚å¸¸ï¼Œé˜»æ­¢è¿›ç¨‹å´©??
     }
 }
 
@@ -697,7 +818,7 @@ IWzCanvasPtr* CUIToolTip::MakeLayer_hook(IWzCanvasPtr* result, int nLeft, int nT
                                !IsSetItemKnownDisabled(g_pSetData->setId);
     const int nOrigWidth = m_nWidth;
     const int nOrigHeight = m_nHeight;
-    // ±£?? m_nWidth/m_nHeight ²»±ä£¬?? MakeLayer Éú³ÉÔ­Ê¼×°±¸ĞÅÏ¢?? canvas
+    // ä¿?? m_nWidth/m_nHeight ä¸å˜ï¼Œ?? MakeLayer ç”ŸæˆåŸå§‹è£…å¤‡ä¿¡æ¯?? canvas
     CUIToolTip::MakeLayer(this, result, nLeft, nTop, bDoubleOutline, bLogin, bCharToolTip, uColor);
     if (!bCharToolTip) {
         SafeMakeLayerPostProcess(this, result, nLeft, nTop, nOrigWidth, nOrigHeight,
@@ -742,8 +863,8 @@ int CTemporaryStatView::FindIcon_hook(const POINT& ptCursor, int& nType, int& nI
     return CTemporaryStatView::FindIcon(this, ptAdjust, nType, nID);
 }
 int CUIStatusBar::GetShortCutIndexByPos_hook(int x, int y) {
-    // ±£»¤£º·Ö±æÂÊÇĞ»»/´°¿ÚÖØ´´ÖĞ¼äÌ¬ÏÂ ms_pOrgStatusBar/ms_pOrgQuickSlot ¿ÉÄÜÎª null
-    // £¨CWndMan::Destructor »á°ÑËüÃÇÖÃ null£©£¬Ö±½Ó½âÒıÓÃ -> ·ÃÎÊÎ¥Àı±À¡£
+    // ä¿æŠ¤ï¼šåˆ†è¾¨ç‡åˆ‡æ¢/çª—å£é‡åˆ›ä¸­é—´æ€ä¸‹ ms_pOrgStatusBar/ms_pOrgQuickSlot å¯èƒ½ä¸º null
+    // ï¼ˆCWndMan::Destructor ä¼šæŠŠå®ƒä»¬ç½® nullï¼‰ï¼Œç›´æ¥è§£å¼•ç”¨ -> è®¿é—®è¿ä¾‹å´©ã€‚
     if (!CWndMan::ms_pOrgStatusBar || !CWndMan::ms_pOrgQuickSlot) {
         return CUIStatusBar::GetShortCutIndexByPos(this, x, y);
     }
@@ -863,7 +984,7 @@ public:
         }
         m_screenMode = mode;
         m_hrErrorCode = 0x88760869; // D3DERR_DEVICENOTRESET
-        PatchBossHPBar(nWidth); // ²»ÂÛË­´¥·¢·Ö±æÂÊÇĞ»»£¬ÑªÌõ¿í¶È¶¼¸ú??
+        PatchBossHPBar(nWidth); // ä¸è®ºè°è§¦å‘åˆ†è¾¨ç‡åˆ‡æ¢ï¼Œè¡€æ¡å®½åº¦éƒ½è·Ÿ??
         return S_OK;
     }
 };
@@ -960,7 +1081,7 @@ void set_screen_resolution(int nResolution, bool bSave) {
         } else {
             g_nAdjustCenterY = (g_nScreenHeight - 600) / 2;
         }
-        PatchCursorBounds(); // ·Ö±æÂÊ¸Ä±äÊ±Í¬²½¹â±ê¿ÉÒÆ¶¯·¶Î§µ½Êµ¼Ê³ß??
+        PatchCursorBounds(); // åˆ†è¾¨ç‡æ”¹å˜æ—¶åŒæ­¥å…‰æ ‡å¯ç§»åŠ¨èŒƒå›´åˆ°å®é™…å°º??
         if (CWndMan::IsInstantiated()) {
             CWndMan::GetInstance()->ResetOrgWindow();
             // Adjust CUtilDlgEx position
@@ -1002,16 +1123,19 @@ void AttachResolutionMod() {
     ATTACH_HOOK(CUISysOpt::OnCreate, CUISysOpt::OnCreate_hook);
     ATTACH_HOOK(CUISysOpt::OnChildNotify, CUISysOpt::OnChildNotify_hook);
     ATTACH_HOOK(CUISysOpt::Destructor, CUISysOpt::Destructor_hook);
-    // ×°±¸²é¿´¹´Ñ¡¿ò¹ÒÔÚÕæÊµµÄ"ÓÎÏ·ÉèÖÃ"´° CUIGameOpt£¨OnCreate @ 0x993a30£©
+    // è£…å¤‡æŸ¥çœ‹å‹¾é€‰æ¡†æŒ‚åœ¨çœŸå®çš„"æ¸¸æˆè®¾ç½®"çª— CUIGameOptï¼ˆOnCreate @ 0x993a30ï¼‰
     ATTACH_HOOK(CUIGameOpt::OnCreate, CUIGameOpt::OnCreate_hook);
     ATTACH_HOOK(CUIGameOpt::OnChildNotify, CUIGameOpt::OnChildNotify_hook);
+    ATTACH_HOOK(CCheckBoxNotifyProbe::Notify, CCheckBoxNotifyProbe::Notify_hook);   // [è¯Šæ–­] å¤é€‰æ¡†ç‚¹å‡»é€šçŸ¥æ¢é’ˆ
+    ATTACH_HOOK(CUISysOptWritebackProbe::Writeback, CUISysOptWritebackProbe::Writeback_hook);   // [ä¿®å¤] å†™å›åæ ¡æ­£æˆ‘ä»¬çš„å‹¾é€‰
+    ATTACH_HOOK(CUIGameOptWritebackProbe::Writeback, CUIGameOptWritebackProbe::Writeback_hook);
     Patch4(0x00993E48 + 1, 0x116);             // CUIGameOpt OK/Cancel button Y: 262 -> 278
     Patch4(0x009945BC + 1, 372);               // CUISysOpt::OnCreate - shift ok/cancel buttons
     Patch4(0x009F7078 + 1, SCREEN_HEIGHT_MAX); // CWvsApp::CreateWndManager - nHeight
     Patch4(0x009F707D + 1, SCREEN_WIDTH_MAX);  // CWvsApp::CreateWndManager - nWidth
     ATTACH_HOOK(CInputSystem::SetCursorVectorPos, CInputSystem::SetCursorVectorPos_hook);
     ATTACH_HOOK(CInputSystem::SetCursorPos, CInputSystem::SetCursorPos_hook);
-    PatchCursorBounds(); // ·Ö±æ?? >800x600 Ê±°Ñ¹â±ê·¶Î§?? 800x600 ·Å??
+    PatchCursorBounds(); // åˆ†è¾¨?? >800x600 æ—¶æŠŠå…‰æ ‡èŒƒå›´?? 800x600 æ”¾??
     ATTACH_HOOK(CWndMan::Constructor, CWndMan::Constructor_hook);
     ATTACH_HOOK(CWndMan::Destructor, CWndMan::Destructor_hook);
     ATTACH_HOOK(CWndMan::GetOrgWindow, CWndMan::GetOrgWindow_hook);
@@ -1021,13 +1145,13 @@ void AttachResolutionMod() {
     ATTACH_HOOK(CUtilDlgEx::CreateUtilDlgEx, CUtilDlgEx::CreateUtilDlgEx_hook);
     // CUIToolTip::MakeLayer - handle maximum bounds for CUIToolTip
     ATTACH_HOOK(CUIToolTip::MakeLayer, CUIToolTip::MakeLayer_hook);
-    // CUIToolTip::SetToolTip_Equip2 - ÆÁÄ»¿í¸ß²¹??
-    // Ô­Ö¸??: mov eax,800/600; cmp eax,[eax+0x1CA]
-    // ÎÊ??: 800/600 Ó²±à??, ¸ß·Ö±æÂÊÏÂ¹¤¾ßÌáÊ¾Î»??/¿É¼ûĞÔÒì??
-    // ĞŞ??: ²»?? opcode, Ö»?? mov ?? imm32 ÎªÊµ¼Ê¿í??(B8 XX XX XX XX ?? B8 Êµ¼Ê??/??)
-    //       ²»?? cmp(3B 80 CA 01 00 00), Æä?? [Êµ¼Ê??+0x1CA], ËùÓĞ³£¼û·Ö±æ??(<3638)¶¼ÂäÔÚÍ¬? 4KB Ò³°²?
-    Patch4(0x008EBC3C + 1, g_nScreenWidth);   // mov eax, 800 ?? mov eax, Êµ¼Ê??
-    Patch4(0x008EBC58 + 1, g_nScreenHeight);  // mov eax, 600 ?? mov eax, Êµ¼Ê??
+    // CUIToolTip::SetToolTip_Equip2 - å±å¹•å®½é«˜è¡¥??
+    // åŸæŒ‡??: mov eax,800/600; cmp eax,[eax+0x1CA]
+    // é—®??: 800/600 ç¡¬ç¼–??, é«˜åˆ†è¾¨ç‡ä¸‹å·¥å…·æç¤ºä½??/å¯è§æ€§å¼‚??
+    // ä¿®??: ä¸?? opcode, åª?? mov ?? imm32 ä¸ºå®é™…å®½??(B8 XX XX XX XX ?? B8 å®é™…??/??)
+    //       ä¸?? cmp(3B 80 CA 01 00 00), å…¶?? [å®é™…??+0x1CA], æ‰€æœ‰å¸¸è§åˆ†è¾¨??(<3638)éƒ½è½åœ¨åŒ? 4KB é¡µå®‰?
+    Patch4(0x008EBC3C + 1, g_nScreenWidth);   // mov eax, 800 ?? mov eax, å®é™…??
+    Patch4(0x008EBC58 + 1, g_nScreenHeight);  // mov eax, 600 ?? mov eax, å®é™…??
     // CUIContextMenu::CUIContextMenu - reposition right click menu
     PatchCall(0x009966E3, &CUIContextMenu__CreateDlg_hook);
     // CTemporaryStatView - reposition buff display

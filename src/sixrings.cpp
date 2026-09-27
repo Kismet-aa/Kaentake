@@ -86,19 +86,19 @@ static int g_slotXY_M[54][2] = {
   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},
   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},
   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},
-  {0,0},   {0,0},   {0,0},   {137,35},   {170,35},   {0,0},
+  {0,0},   {0,0},   {0,0},   {137,35},   {170,35},   {170,233},
 };
 // g_slotXY_F 54项 (index0-53, BP1-54), 戒5(BP52)/戒6(BP53) 自定义坐标
 static int g_slotXY_F[54][2] = {
   {38,35},   {38,68},   {71,101},   {104,101},   {38,134},   {38,167},
   {71,200},   {5,167},   {5,134},   {137,134},   {104,134},   {104,167},
   {137,167},   {112,77},   {104,68},   {137,68},   {71,134},   {5,233},
-  {38,233},   {71,233},   {0,0},   {0,0},   {0,0},   {0,0},
-  {0,0},   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},
-  {0,0},   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},
-  {0,0},   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},
-  {0,0},   {0,0},   {0,0},   {0,0},   {0,0},   {0,0},
-  {0,0},   {0,0},   {0,0},   {104,35},   {137,35},   {0,0},
+  {38,233},   {71,233},   {79,110},   {13,44},   {46,44},   {13,11},
+  {79,11},   {79,77},   {13,110},   {46,77},   {112,110},   {112,77},
+  {79,110},   {112,110},   {13,44},   {46,44},   {79,77},   {13,110},
+  {46,77},   {112,77},   {79,110},   {112,110},   {13,44},   {46,44},
+  {79,77},   {13,110},   {46,77},   {13,77},   {13,77},   {13,77},
+  {5,68},   {71,167},   {38,35},   {104,35},   {137,35},   {137,101},
 };
 // ============ 8. Ring5/6 slot XY table patch (male/female, DLL local big table) ============
 // Draw BP52/53 coords come from lea table-base imm in sub_7FEFEA/sub_7FF006 (index=bodypart-1).
@@ -378,10 +378,9 @@ static bool __cdecl hook_is_correct_bodypart(int nItemID, int nBodyPart, int nGe
     //   ★ 不能在这里用"盾位已是 katara"那种判定 —— 此刻 katara 还没穿上，会自锁。
     //   （映射层 get_bodypart_from_item 只做"134 -> 槽位 10"，不加校验。）
     if ((nItemID / 10000) == 134 && (nBodyPart == 10 || nBodyPart == 11)) {
-        if (DualBlade_CanWearKatara()) {
-            return true;
-        }
-        return orig_is_correct_bodypart(nItemID, nBodyPart, nGender);   // 非双刀：原生判定
+        return true;   // [2026-09-27] 无条件放行：服务端把 katara 编进盾牌槽(-10)下发给所有外观(含选人界面)，
+                          //   外观解码器会逐对(槽,物品)走这个校验；带本机双刀条件时选人界面(job=0)会被拒
+                          //   -> 解析跳过槽 10 -> 副手刀消失。
     }
     return orig_is_correct_bodypart(nItemID, nBodyPart, nGender);
 }
@@ -723,16 +722,16 @@ static void InstallSub77EC9FRingShadow() {
 }
 
 // ============ 7j. EquipHitTest for BP52/53 ============
-// ????2026-08-04 IDA ?????????? EquipHitTest ?ù?????б? 0xBE2264?????????= ??????????
-//   ????? BP50 ?????cmp ecx,0xBE23F4; jb????BP52/53 ?????????? -> ?????????н?5/6??
-//   ????????????BP4/BP10-13 ????????б? x = ?л???? x - 33??y ????????б? = ????????
-//   ??5/6 ?????? g_slotXY_M/F?????б???????????????BP52=(104,35) BP53=(137,35) ???????
-//   ?? HitTestRingExtra ????????? (137,35)/(170,35) ??????У?δ?? 33x??-> ???б??????? 33px??
-//   ?????????????"?????????6?????????????????"?????
-// ??????CodeCave ???? EquipHitTest ??? 7 ???????? BP52/53 ???????Σ????б???????
-//   ???з??? 52/53????????????????????????????????????????????λ???У???
-// ??????????????????patch ???б?????? g_slotXY_M?????????? 8D 0D(lea) д?? + ??????
-//   patch ?? DLL ??????? EquipHitTest ???? -> tooltip/????Ч?????????
+// [2026-08-04 IDA 实证] 装备窗 EquipHitTest 命中判定只用女表 0xBE2264，绘制坐标即命中坐标（不分男女）
+//   命中上限卡在 BP50（cmp ecx,0xBE23F4; jb），BP52/53 落在表外 -> 永远点不中戒 5/戒 6
+//   男号绘制相差 33px（BP4/BP10-13 实际绘制 x = 表里的 x - 33），y 沿用同一张表不分性别
+//   戒 5/戒 6 命中框按女表取：BP52=(104,35)、BP53=(137,35)，男女一致
+//   所以 HitTestRingExtra 直接用 (104,35)/(137,35) 判定，不能再补 33x 偏移 -> 否则整体右移 33px
+//   （早期在这里补过 33px，表现就是"点戒 5 变戒 6、要往右一格才点中"）
+// 修法：CodeCave 接管 EquipHitTest 头部 7 字节，命中 52/53 时直接返回该 BP，否则还原原生两条指令
+//   只有 52/53 走我们的分支，其余 BP 完全保持原生判定（不影响原有槽位）
+//   不要去 patch 命中坐标表 g_slotXY_M（那要改 8D 0D(lea) 的立即数 + 偏移，风险大）
+//   接管入口最干净：DLL 侧判 52/53 -> 点击选中与 tooltip 悬停都生效
 static int HitTestRingExtra(int x, int y) {
     // Game EquipHitTest table 0xBE2264 = female draw coords (no gender split).
     // Male draw offset = +33x, but HitTest MUST use female coords for all.
@@ -755,15 +754,15 @@ __declspec(naked) void EquipHitTest_Bp5253_cave() {
         add esp, 8
         test eax, eax
         jz  _hit_native
-        ret 8                          ; ???? -> ???? BP?????? 8 ??????
+        ret 8                          ; 命中戒 5/戒 6 -> 直接把 BP(52/53) 当返回值，ret 8 清两个参数
     _hit_native:
-        xor edx, edx                   ; ?????????? 7 ???
+        xor edx, edx                   ; 未命中：还原被 cave 覆盖掉的原生 7 字节前两条指令
         mov ecx, 0x00BE2264
         jmp kEquipHitTestAfterCave
     }
 }
 void InstallEquipHitTestCave() {
-    // EquipHitTest ????33 D2 B9 64 22 BE 00 (xor edx,edx; mov ecx,0xBE2264) 7 ???
+    // EquipHitTest 头部特征码 33 D2 B9 64 22 BE 00（xor edx,edx; mov ecx,0xBE2264），共 7 字节
     void* pTest = GetAddressByPatternQuiet(NULL, "33 D2 B9 64 22 BE 00");
     if (!pTest) {
         LOG_WARN("[SixRings] EquipHitTest pattern not found, skip HitTest");
@@ -773,24 +772,24 @@ void InstallEquipHitTestCave() {
     CodeCave((uintptr_t)pTest, &EquipHitTest_Bp5253_cave, 7);
 }
 
-// ============ ???? BP51 ?????????????? ============
-// ????PatchEquipDrawLoop ???????? 50->53 ??BP51??112 ?????????????????????? v45??
-//   ?????????? g_slotXY_M[50]={0,0} -> ????? (0,0) ?????? RedFrame BP=51 ??????
-//   BP51 ?????5/6??BP52/53?????裬????????????????? sub_5D6458 ??? + sub_7FF006 ???????
-// patch sub_7FEC81 ???????????? 0x7FEE89??cmp [ebp+8],0x30; jle loc_7FEFA5????
-//   BP==51 ??? LABEL_40 (0x7FEFA5) ????????????? BP ????????????
-// ??????83 7D 08 30 0F 8E 12 01 00 00??@0x7FEE89??Ψ???
-static DWORD kRedDrawEnter = 0x007FEE93;   // ????????BP>48 ?? !=51 ??????
-static DWORD kRedSkipSlot  = 0x007FEFA5;   // LABEL_40??++v49 ?????????
+// ============ 7k. 隐藏 BP51 的红色框（皮肤帽残留） ============
+// PatchEquipDrawLoop 把绘制主循环上限从 50 抬到 53 后，BP51（112 类物品的辅助槽）被顺带绘制，
+//   且它命中 v45（过期/无效标志）；而 g_slotXY_M[50] 坐标是 {0,0} -> 图标与红框全画到左上角 (0,0)
+//   日志里就是 RedFrame BP=51。BP51 不在戒 5/戒 6(BP52/53) 的规划内，必须整槽跳过绘制
+// patch 点选在绘制主循环入口 0x7FEE89（cmp [ebp+8],0x30; jle loc_7FEFA5）
+//   必须在画图标 sub_5D6458 之前就跳到 LABEL_40 (0x7FEFA5)，只跳画红框的 sub_7FF006 没用
+//   特征码 83 7D 08 30 0F 8E 12 01 00 00 @0x7FEE89，全二进制唯一
+static DWORD kRedDrawEnter = 0x007FEE93;   // 正常走原生绘制入口（BP>48 且 !=51）
+static DWORD kRedSkipSlot  = 0x007FEFA5;   // LABEL_40：跳过本槽（++v49 后直接进下一槽）
 __declspec(naked) void HideSkinHoodRedFrame_cave() {
     __asm {
         cmp dword ptr [ebp + 8], 51
         jz  skip51
-        cmp dword ptr [ebp + 8], 30h   ; ??? cmp [ebp+8],0x30
-        jle skip51                       ; ??? jle loc_7FEFA5??BP<=48 ??????
-        jmp kRedDrawEnter                ; BP>48 ?? !=51 -> 0x7FEE93 ??????
+        cmp dword ptr [ebp + 8], 30h   ; 还原原生 cmp [ebp+8],0x30
+        jle skip51                       ; 还原原生 jle loc_7FEFA5：BP<=48 走原生跳过分支
+        jmp kRedDrawEnter                ; BP>48 且 !=51 -> 回原生绘制入口 0x7FEE93
     skip51:
-        jmp kRedSkipSlot                 ; BP51???? BP<=48?????????
+        jmp kRedSkipSlot                 ; BP==51 或 BP<=48 -> 跳 LABEL_40 跳过本槽
     }
 }
 void InstallHideSkinHoodRedFrame() {
@@ -810,19 +809,19 @@ void InstallHideSkinHoodRedFrame() {
 using namespace sixrings;
 
 void AttachSixRingsMod() {
-    // md 7i ???????????????????
+    // 按 md 的六戒改造清单依次装配（顺序有依赖，不要随意调换）
     InstallDecodeEntryCave();               // 0. Decode entry detour (server-driven shadow clear)
-    ClearRingShadows();                      // 1. DLL init clear (one-time at startup) ?????
-    PatchRingSlotXYTables();                 // 1.5 ?????(DLL???)
+    ClearRingShadows();                      // 1. DLL 启动时清空影子槽（一次性）
+    PatchRingSlotXYTables();                 // 1.5 槽位坐标表改指向 DLL 表（含 BP52/53）
 
 #if SIXRINGS_ENABLE_SHADOW
-    PatchRingSlotBound();                    // 3. ??? bound imm??>= -53??
-    InstallGetSetShadowCave();               // 2. ? GetItem/SetItem addr cave
-    // ??? Decode???????? position 52/53 ?????? + ??·?? shadow ????????硣
-    // ??????ж?±?????????????????? get_bodypart_from_item ??磬??????????????????
-    // ?????????????????? Decode ???? -52/-53 ????????"???/?????"??
-    PatchDecodeSlotBound();                  // 4a. Decode apply-max?????λ??? 51->55??
-    InstallDecodeShadowCave();               // 4a2. Decode ??·??????52/53 ????? shadow ???????
+    PatchRingSlotBound();                    // 3. 槽位下界立即数抬到 -53（覆盖戒 5/戒 6）
+    InstallGetSetShadowCave();               // 2. GetItem/SetItem 地址 cave（影子槽重定向）
+    // 服务端 Decode 下来的装备 position 52/53 也要能落地，并在回读时路由到影子槽。
+    // 否则会出现"穿上能看见、重进游戏就没了"——因为装备回写走的是 get_bodypart_from_item 那条路，
+    // 它只认原生 4 个戒指槽。所以 Decode 里必须让 -52/-53 也走"有槽可去/回读影子"的处理。
+    PatchDecodeSlotBound();                  // 4a. Decode apply-max 槽位上限 51->55
+    InstallDecodeShadowCave();               // 4a2. Decode 回读时把 52/53 路由到影子 ZRef
     // 4a3. panel stats: extend get_real_equip loop1 bound 51->53 (use GetItem shadow cave)
     InstallGetRealEquipLoop53();
     InstallSub77EC9FRingShadow();              // 4a3b. stat validate: sub_77EC9F BP52/53 shadow read
@@ -831,11 +830,11 @@ void AttachSixRingsMod() {
 #endif
 
 #if SIXRINGS_ENABLE_UI_EXT
-    PatchEquipDrawLoop();                    // 4b. ??????????????????? UI_EXT????????????
-    InstallDrawShadow();                     // 4c. ?????BP52/53 ?? HasItem ???
+    PatchEquipDrawLoop();                    // 4b. 绘制主循环上限 50->53（仅 UI_EXT 开启时）
+    InstallDrawShadow();                     // 4c. 绘制时给 BP52/53 补 HasItem 影子判定
     InstallDblClickShadow();                 // 4d.
-    InstallEquipHitTestCave();               // 4e. HitTest: BP52/53 click select + tooltip hover path ???????????? + ???????
-    InstallHideSkinHoodRedFrame();              // 4f. ???? BP1 ????????????
+    InstallEquipHitTestCave();               // 4e. HitTest：BP52/53 点击选中 + tooltip 悬停路径
+    InstallHideSkinHoodRedFrame();              // 4f. 隐藏左上角的 BP51 红框
 #endif
 
     // 5. detour

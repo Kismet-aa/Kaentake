@@ -333,114 +333,7 @@ void DB_ApplyWeaponAttackType(void* pUser) {
             }
         }
     }
-    // ★ [2026-09-24 诊断 11] 只读：把两个字段都记下来（变化才打，上限 60 条）。
-    //   IDA: TryDoingNormalAttack 里 `if ((*(this+348) & ~1) == 10) code = 32(proneStab)`，
-    //   其中 *(this+348) = +0x570；而我们写的是 +0x4F8。两个字段都要看，才能确定是谁把它
-    //   推成 10/11 —— 那就是"头在地上（趴地动作）"的开关。
-    {
-        const int nF4F8 = *reinterpret_cast<int*>(reinterpret_cast<char*>(pUser) + 0x4F8);
-        const int nS570 = *reinterpret_cast<int*>(reinterpret_cast<char*>(pUser) + 0x570);
-        static int s_last4F8 = -999;
-        static int s_last570 = -999;
-        static int s_nAtkLog = 0;
-        if ((nF4F8 != s_last4F8 || nS570 != s_last570) && s_nAtkLog < 60) {
-            s_last4F8 = nF4F8;
-            s_last570 = nS570;
-            ++s_nAtkLog;
-            // ★ [2026-09-25] 判定：TryDoingNormalAttack @0x95736C 第一条分支
-            //   `if ((*(this+0x570) & ~1) == 10) → 动作码 = 32 = proneStab（趴地刺）`
-            //   它【绕过 get_random_melee_attack_action】，所以 [Pick] 日志看不到 ——
-            //   这就是"日志里码看着正常、角色动作却不对"的原因。
-            LOG_INFO("[AtkFld] 4F8=%d 570=%d (570&~1=%d) %s",
-                     nF4F8, nS570, (nS570 & ~1),
-                     ((nS570 & ~1) == 10) ? "<== 引擎强制 proneStab(32)!!" : "");
-        }
-        // ★ [2026-09-25] 唯一权威：引擎真正设到 avatar 上的【当前动作码】。
-        //   不是"选码日志"（那只是中间量，且 proneStab 分支会绕过它）。
-        //   CAvatar::GetCurrentAction @0x00451E4C（引擎自带，itemeff/hairsway 都在用）；
-        //   CAvatar+0x4EC = 引擎写的当前动作码（cashshopwnd.cpp:208 实证）。
-        {
-            static int s_nActLog = 0;
-            static int s_lastAct = -99999, s_last4EC = -99999;
-            if (s_nActLog < 40) {
-                void* pAvatar = *reinterpret_cast<void**>(reinterpret_cast<char*>(pUser) + 0x88);
-                if (pAvatar && !IsBadReadPtr(pAvatar, 0x1200)) {
-                    int nAct = -1, nDir = 0;
-                    typedef int(__thiscall* fnGetCurAct3)(void*, int*);
-                    static fnGetCurAct3 pGetCurAct3 =
-                        reinterpret_cast<fnGetCurAct3>(0x00451E4C);
-                    __try {
-                        nAct = pGetCurAct3(pAvatar, &nDir);
-                    } __except (EXCEPTION_EXECUTE_HANDLER) {
-                        nAct = -2;
-                    }
-                    int n4EC = -1;
-                    __try {
-                        n4EC = *reinterpret_cast<int*>(reinterpret_cast<char*>(pAvatar) + 0x4EC);
-                    } __except (EXCEPTION_EXECUTE_HANDLER) {
-                    }
-                    if (nAct != s_lastAct || n4EC != s_last4EC) {
-                        s_lastAct = nAct;
-                        s_last4EC = n4EC;
-                        ++s_nActLog;
-                        unsigned aLook[4] = { 0, 0, 0, 0 };
-                        __try {
-                            const char* pL = reinterpret_cast<const char*>(pAvatar) + 0x4;
-                            for (int i = 0; i < 4; ++i) {
-                                aLook[i] = *reinterpret_cast<const unsigned*>(pL + 4 * i);
-                            }
-                        } __except (EXCEPTION_EXECUTE_HANDLER) {
-                        }
-                        LOG_INFO("[RealAct] act=%d dir=%d 4EC=%d look=%08X,%08X,%08X,%08X | 4F8=%d",
-                                 nAct, nDir, n4EC, aLook[0], aLook[1], aLook[2], aLook[3], nF4F8);
-                    }
-                }
-            }
-        }
-        // ★ [2026-09-24 诊断 12] 按用户要求：记录【实际用到的肤色/脸/头发】字段值。
-        //   CAvatar = CUserLocal + 0x88；AvatarLook = CAvatar + 0x4（wvs/avatar.h）。
-        //   anHairEquip[0] 位于 AvatarLook+0x19（cashshopwnd.cpp 实测）；nSkin/nFace 在它之前，
-        //   这里把附近几个 int 一起打出来（肤色是小值、脸/头发是大 id，可自识别）。
-        {
-            void* pAvatar = *reinterpret_cast<void**>(reinterpret_cast<char*>(pUser) + 0x88);
-            static int s_lastSkinSig = 0;
-            int aV[5] = { -1, -1, -1, -1, -1 };
-            int nSig = 0;
-            if (pAvatar && !IsBadReadPtr(pAvatar, 0x600)) {
-                const char* pLook = reinterpret_cast<const char*>(pAvatar) + 0x4;
-                for (int vi = 0; vi < 5; ++vi) {
-                    aV[vi] = *reinterpret_cast<const int*>(pLook + 0x9 + 4 * vi);
-                    nSig = nSig * 131 + aV[vi];
-                }
-            }
-            static int s_nSkinLog = 0;
-            if (nSig != s_lastSkinSig && s_nSkinLog < 30) {
-                // ★ [2026-09-24 诊断 15] 关键：直接问引擎"当前正在播哪个动作码"。
-                //   CAvatar::GetCurrentAction @0x451E4C（引擎自己的取值函数，只读）。
-                //   这是"角色最终播的动作"的唯一权威来源 —— 之前的选码日志都只是中间量。
-                if (aV[0] != -1) {
-                    typedef int(__thiscall* fnGetCurAct)(void*, int*);
-                    static fnGetCurAct pGetCurAct =
-                        reinterpret_cast<fnGetCurAct>(0x00451E4C);
-                    int nDir = 0;
-                    int nCurAct = -1;
-                    __try {
-                        nCurAct = pGetCurAct(pAvatar, &nDir);
-                    } __except (EXCEPTION_EXECUTE_HANDLER) {
-                        nCurAct = -2;
-                    }
-                    static int s_lastCurAct = -999;
-                    static int s_nCurActLog = 0;
-                    if (nCurAct != s_lastCurAct && s_nCurActLog < 40) {
-                        s_lastCurAct = nCurAct;
-                        ++s_nCurActLog;
-                    }
-                }
-                s_lastSkinSig = nSig;
-                ++s_nSkinLog;
-            }
-        }
-    }
+    // [2026-09-27] 双刀诊断探针群（诊断 11/12/15：AtkFld/RealAct/肤色签名）已撤。
     // ★★ [2026-09-24 修复：动作码 32(proneStab) 导致"头在地上"]
     //   IDA(CUserLocal::TryDoingNormalAttack) 实证有一条特殊分支：
     //       v17 = *(this + 348) & 0xFFFFFFFE;
@@ -846,7 +739,19 @@ void DB_PrewarmAttackResources() {
     }
 }
 
+// [2026-09-27] 二分开关：KAENTAKE_NO_DUALBLADE=1 时跳过双刀全部 hook/cave 安装
+// （身份判定函数仍可用，只是不再挂钩子）。用于定位闪退来源。
+static bool DualBladeMod_DisabledByEnv() {
+    char sBuf[8] = {};
+    return GetEnvironmentVariableA("KAENTAKE_NO_DUALBLADE", sBuf, sizeof(sBuf)) > 0
+        && sBuf[0] == '1';
+}
+
 void AttachDualBladeMod() {
+    if (DualBladeMod_DisabledByEnv()) {
+        LOG_WARN("[DualBlade] DISABLED by KAENTAKE_NO_DUALBLADE (binary search)");
+        return;
+    }
 
     // v83 real create flow (IDA-verified): char-select -> click "create" button ->
 
@@ -1229,6 +1134,10 @@ static const char* kAranCreatePattern =
 
     "68 FF 01 00 00 68 EA 03 00 00 53 FF 50 20 8D 45 D8 50 8B CB";
 
+// [2026-09-27] 登录体系闸门：建角色界面 OnCreate 置 1，离开登录阶段（进场景/中转）清零。
+// 见 RedrawInvalidatedWindows_RaceHook 处的完整成因说明（花屏+崩溃修复）。
+static int g_bRaceStageLive = 0;
+
 static DWORD kDualBladeCloneBack = 0;   // 0x615A6B (cave + 6)
 
 static void* g_pRaceSelectWnd = nullptr; // 创建界面窗口实例(clone-aran cave 里 ebx=this)
@@ -1246,6 +1155,8 @@ __declspec(naked) void DualBlade_CloneAran_cave() {
         // （按钮 parent@+0x24 == g_pRaceSelectWnd），避免误伤区服/ESC 等同 id 按钮。
 
         mov dword ptr [g_pRaceSelectWnd], ebx
+
+        mov dword ptr [g_bRaceStageLive], 1
 
         // --- replay the 6 covered bytes (615A65..615A6A) ---
 
@@ -3219,6 +3130,13 @@ static const CWndInvalidateRectFn g_fnWndInvalidateRect =
 // repaints when it is marked dirty, so g_pRaceBtns is used to mark all four dirty
 // once per frame from an independent point in the UI pass (see CLogin_Update_RaceBtns).
 static void* g_pRaceBtns[kRaceCount] = { nullptr, nullptr, nullptr, nullptr };
+// [2026-09-27] 时效保护：按钮是堆对象，离开建角色界面后被销毁，而本模块历史上
+// "只记录不清理"，曾在后续 UI 重绘里对已销毁按钮写 0x1C/0x20/0x5C/0x60 属性，
+// 踩坏堆上相邻对象（WzFlashRenderer 动画列表项 -> NULL -> 渲染循环 ecx=0 崩溃）。
+// 现在：按钮只在"被绘制后的 g_kRaceBtnFreshMs 窗口内"使用，窗口外整批作废。
+static const DWORD g_kRaceBtnFreshMs = 5000;
+static DWORD g_lastRaceBtnTick = 0;
+static void* g_raceBtnVtbl[kRaceCount] = { nullptr, nullptr, nullptr, nullptr };
 
 
 
@@ -3308,6 +3226,11 @@ static void DrawRaceSelectRow(void* wnd, IWzCanvas* dst) {
         void* btn = g_pRaceBtns[i];
         if (!btn)
             continue;
+        // [2026-09-27] vtable 核对：首字段不符 => 内存已被复用/对象已销毁。
+        if (*reinterpret_cast<void**>(btn) != g_raceBtnVtbl[i]) {
+            g_pRaceBtns[i] = nullptr;
+            continue;
+        }
 
         int state = *(int*)((char*)btn + 0x34);   // this[13]
         int frame = *(int*)((char*)btn + 0x38);   // this[14]
@@ -3374,25 +3297,152 @@ static void DrawRaceSelectRow(void* wnd, IWzCanvas* dst) {
 
 }
 
+// ============================================================
+// [2026-09-27] race-row 缓存生命周期（花屏+崩溃修复）
+//   症状：查看他人详细装备时花屏/卡顿后崩溃；VEH 落点
+//     RedrawInvalidatedWindows+0x21A（本 hook 的原生函数内部）与 GR2D_DX8。
+//   根因：g_pRaceSelectWnd/g_pRaceBtns/g_raceArt/g_raceHl/g_raceText 只写不清，
+//     离开建角色界面后全局 UI 重绘仍走本 hook：对已释放窗口调用 GetCanvas()，
+//     再把 CopyEx 写进野画布 —— 图形内存被踩（花屏），随后原生重绘在 +0x21A
+//     处 call 到被踩的指针（eip=0）。旧守卫 "*wnd == kRaceWndVtable" 不可靠：
+//     堆释放不清零，vtable 字通常原样匹配。
+//   修法：a) 阶段闸门（CloneAran 开、set_stage 离开登录体系时关）；
+//         b) 异常即退役：第一次踩中只丢一帧并清空全部缓存；
+//         c) SEH 兜底，意外不再掀掉客户端。
+// ============================================================
+static void DualBlade_RaceCachesRetire(const char* sWhy) {
+    // [2026-09-27] 只在"确实有东西要清"时打日志：此前每帧 Retire 刷 2516 条。
+    const bool bHadState = (g_bRaceStageLive != 0) || (g_pRaceSelectWnd != nullptr);
+    g_bRaceStageLive = 0;
+    g_pRaceSelectWnd = nullptr;
+    for (int i = 0; i < kRaceCount; ++i) {
+        g_pRaceBtns[i] = nullptr;
+        g_raceBtnVtbl[i] = nullptr;
+        g_lastRaceBtnTick = 0;
+        // [2026-09-27] 只 Detach（放弃引用、绝不 Release）。
+        // 退役可能在"异常路径"中执行，此时 WZ 资源状态未知：Release 存在"提前
+        // 释放/引用计数错"的风险（set_stage 那版闪退即由此而来，已回滚）。
+        // 进程结束前泄漏几个引用无害，安全优先。
+        g_raceHl[i].Detach();
+        g_raceText[i].Detach();
+        for (int s = 0; s < 5; ++s) {
+            g_raceArt[i][s].Detach();
+        }
+    }
+    if (bHadState) {
+        LOG_INFO("[DBRaceDraw] caches retired (%s)", sWhy ? sWhy : "?");
+    }
+}
+
+// resolution.cpp 的 set_stage_hook 调用：进入登录体系=1，进入场景/中转=0。
+void DualBlade_RaceStageSet(bool bLoginFamily) {
+    if (bLoginFamily) {
+        g_bRaceStageLive = 1;
+    } else if (g_bRaceStageLive || g_pRaceSelectWnd) {
+        DualBlade_RaceCachesRetire("stage leave");
+    }
+}
+
+
 typedef int (__cdecl* RedrawInvalidatedWindowsFn)();
 static RedrawInvalidatedWindowsFn g_origRedrawInvalidatedWindows = nullptr;
 
-int __cdecl RedrawInvalidatedWindows_RaceHook() {
-    const int r = g_origRedrawInvalidatedWindows();
+// [2026-09-27] C2712 规避：__try 所在函数内不得有"需要对象展开"的局部对象，
+// 而 GetCanvas() 返回的 IWzCanvasPtr（_com_ptr_t）正是其中之一。把"取画布 + 绘制"
+// 整体搬进本函数（这里没有 __try，可以自由使用 RAII），__try 只负责调用与兜底。
+// [2026-09-27] 异常兜底（独立函数：避免在含 __try 的函数里展开任何对象/临时量）。
+// [2026-09-27] 环境变量开关 KAENTAKE_NO_RACEHOOK=1：完全禁用 race-row 补画。
+// 用途：一次编译、两次运行，二分判断闪退是否来自本 hook（对照实验）。
+static bool DualBlade_RaceHookDisabled() {
+    static int s_state = -1;
+    if (s_state < 0) {
+        char sBuf[8] = {};
+        const DWORD n = GetEnvironmentVariableA("KAENTAKE_NO_RACEHOOK", sBuf, sizeof(sBuf));
+        s_state = (n > 0 && sBuf[0] == '1') ? 1 : 0;
+        LOG_INFO("[DBRaceDraw] race-row hook %s", (s_state != 0) ? "DISABLED (env)" : "enabled");
+    }
+    return s_state != 0;
+}
 
-    try {
-        void* wnd = g_pRaceSelectWnd;
-        if (wnd && *reinterpret_cast<void**>(wnd) == reinterpret_cast<void*>(kRaceWndVtable)) {
-            IWzCanvasPtr canvas = reinterpret_cast<CWnd*>(wnd)->GetCanvas();
-            if (canvas)
-                DrawRaceSelectRow(wnd, canvas.GetInterfacePtr());
+static void DualBlade_RacePaintFaultedEx(unsigned int uCode, unsigned int uWhere, unsigned int uAddr) {
+    // [2026-09-27] 限流：每帧崩时只打前 20 条（此前实测 1 秒刷 1258 条，日志本身成了灾难）。
+    static int s_logs = 0;
+    if (s_logs < 20) {
+        ++s_logs;
+        LOG_WARN("[DBRaceDraw] row paint fault code=0x%08X where=%s eip=0x%08X - caches retired",
+                 uCode, (uWhere == 1) ? "native" : "paint", uAddr);
+    }
+    DualBlade_RaceCachesRetire("paint fault");
+}
+
+static void DualBlade_RacePaintInner() {
+    void* wnd = g_pRaceSelectWnd;
+    if (wnd && *reinterpret_cast<void**>(wnd) == reinterpret_cast<void*>(kRaceWndVtable)) {
+        // [2026-09-27] 时效闸：按钮缓存只在"最近被绘制过"的窗口内有效；
+        // 过期说明界面已离开（按钮已销毁），整批作废、本次不补画。
+        if (g_lastRaceBtnTick == 0 ||
+            GetTickCount() - g_lastRaceBtnTick > g_kRaceBtnFreshMs) {
+            for (int i = 0; i < kRaceCount; ++i) {
+                g_pRaceBtns[i] = nullptr;
+                g_raceBtnVtbl[i] = nullptr;
+            }
+            g_lastRaceBtnTick = 0;
+            return;
         }
-    } catch (...) {
+        IWzCanvasPtr canvas = reinterpret_cast<CWnd*>(wnd)->GetCanvas();
+        if (canvas) {
+            DrawRaceSelectRow(wnd, canvas.GetInterfacePtr());
+        }
+    }
+}
+
+int __cdecl RedrawInvalidatedWindows_RaceHook() {
+    // [2026-09-27] 诊断开关：KAENTAKE_NO_RACEHOOK=1 时本 hook 完全空转（二分定位用）。
+    if (DualBlade_RaceHookDisabled()) {
+        return g_origRedrawInvalidatedWindows();
+    }
+
+    // [2026-09-27] 崩溃修复（第二轮）：把"原生调用"也纳入 SEH。
+    // 实测崩溃点落在原生函数内部（RedrawInvalidatedWindows+0x21A 处 call 到被踩的
+    // 指针，eip=0），而首版只保护了补画 —— 原生崩 = 直接闪退。现在两侧任一出问题
+    // 都只丢一帧：记日志 + 退役全部 race 缓存。本函数内只用 POD，满足 C2712。
+    unsigned int uFault = 0;
+    unsigned int uWhere = 0;   // [2026-09-27] 1 = 原生重绘崩, 2 = 补画崩
+    unsigned int uAddr = 0;    // 崩溃 eip（区分真凶用）
+    int r = 0;
+    // [2026-09-27] 原生与补画分开包 SEH：此前只记 code，无法区分"原生已坏"还是"补画自己错"。
+    __try {
+        r = g_origRedrawInvalidatedWindows();
+    } __except (uFault = static_cast<unsigned int>(GetExceptionCode()),
+                uAddr = static_cast<unsigned int>(reinterpret_cast<uintptr_t>(
+                           GetExceptionInformation()->ExceptionRecord->ExceptionAddress)),
+                uWhere = 1,
+                EXCEPTION_EXECUTE_HANDLER) {
+        r = 0;
+    }
+    if (uFault == 0 && g_bRaceStageLive) {
+        __try {
+            DualBlade_RacePaintInner();
+        } __except (uFault = static_cast<unsigned int>(GetExceptionCode()),
+                    uAddr = static_cast<unsigned int>(reinterpret_cast<uintptr_t>(
+                               GetExceptionInformation()->ExceptionRecord->ExceptionAddress)),
+                    uWhere = 2,
+                    EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    if (uFault != 0) {
+        DualBlade_RacePaintFaultedEx(uFault, uWhere, uAddr);
     }
     return r;
 }
 
 int __fastcall RaceBtnDrawHook(void* self, void* /*edx*/, int x, int y, int a4) {
+    // [2026-09-27] 诊断开关（与补画共用 KAENTAKE_NO_RACEHOOK=1）：置 1 时连"拦截按钮原生
+    // 绘制"也跳过，race-row 功能整体静默 —— 用于二分判断"建角色界面闪退是否来自本模块"。
+    if (DualBlade_RaceHookDisabled()) {
+        return g_origRaceBtnDraw(self, x, y, a4);
+    }
+
     // Identify the 4 race buttons of the create screen. 1003 ("next",
     // RaceSelect/BtSelect) and same-id buttons of other windows keep native drawing.
     int id = *(int*)((char*)self + 0x14);
@@ -3403,25 +3453,21 @@ int __fastcall RaceBtnDrawHook(void* self, void* /*edx*/, int x, int y, int a4) 
     if (!parent)
         return g_origRaceBtnDraw(self, x, y, a4);
     const void* parentVtbl = *reinterpret_cast<void**>(parent);
-    if (parentVtbl != reinterpret_cast<const void*>(kRaceWndVtable) &&
-        parent != g_pRaceSelectWnd) {
-        static int s_skip = 0;
-        if (s_skip < 16) {
-            ++s_skip;
-            LOG_INFO("[DBRaceDraw] skip id=%d parent=%08X vtbl=%08X",
-                     id, (unsigned)(uintptr_t)parent, (unsigned)(uintptr_t)parentVtbl);
-        }
+    // [2026-09-27] 悬空指针退路收紧：g_pRaceSelectWnd 在窗口销毁后可能被堆复用，
+    // 游戏内窗口若恰好复用同址会被误认 -> 持续刷新时效 -> 对已销毁按钮补画踩内存
+    // （日志实锤 paint fault）。现在"指针退路"仅在登录体系闸门有效时才可用。
+    const bool bByPtr = (g_bRaceStageLive != 0) && (parent == g_pRaceSelectWnd);
+    if (parentVtbl != reinterpret_cast<const void*>(kRaceWndVtable) && !bByPtr) {
+        // [2026-09-27] 探针已撤（原 skip 日志）。
         return g_origRaceBtnDraw(self, x, y, a4);
     }
 
     const int idx = (id == 1004) ? (kRaceCount - 1) : (id - 1000);
     g_pRaceBtns[idx] = self;
+    g_raceBtnVtbl[idx] = *reinterpret_cast<void**>(self);
+    g_lastRaceBtnTick = GetTickCount();
 
-    static int s_seen = 0;
-    if (s_seen < 12) {
-        ++s_seen;
-        LOG_INFO("[DBRaceDraw] seen id=%d idx=%d", id, idx);
-    }
+    // [2026-09-27] 探针已撤（原 seen 日志）。
 
     // No painting here: this runs while the window itself is being repainted, so
     // anything drawn is wiped immediately. The whole row is painted once per frame
@@ -3463,6 +3509,8 @@ void AttachRaceBtnShrink() {
     AttachHook(reinterpret_cast<void**>(&g_origRedrawInvalidatedWindows),
                CastHook(&RedrawInvalidatedWindows_RaceHook));
     LOG_INFO("[DualBlade] race-row paint hook @0x%08X", (uintptr_t)0x009E4547);
+
+    // [2026-09-27] 窗口析构 hook 方案已废弃并删除（v[0] 实测非析构函数）。生命周期由 RaceStageSet 承担。
 
 
 }

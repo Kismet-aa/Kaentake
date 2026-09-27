@@ -102,21 +102,11 @@ void CUser::Update_hook() {
     //   所以只会命中某一个角色。先记日志取证，再决定怎么修。
     CAvatar* pAv = GetAvatar();
     if (!pAv || !pAv->m_pCustomData) {
-        static int s_nNull = 0;
-        if (s_nNull < 20) {
-            ++s_nNull;
-            LOG_WARN("[BodyRelMove] avatar=0x%08X has NO CustomData -> skip (would read garbage)",
-                     reinterpret_cast<unsigned>(pAv));
-        }
+        // [2026-09-27] 探针已撤（原 NO-CustomData 日志）。
         return;    // ★ 判空后再谈：没有数据就绝不动原点
     }
     POINT p = pAv->m_pCustomData->ptBodyRelMove;
-    static int s_nLog = 0;
-    if (s_nLog < 20) {
-        ++s_nLog;
-        LOG_INFO("[BodyRelMove] avatar=0x%08X p=(%d,%d) bodyOrigin=%p",
-                 reinterpret_cast<unsigned>(pAv), p.x, p.y, pAv->m_pBodyOrigin);
-    }
+    // [2026-09-27] 探针已撤（原 p=(x,y) 日志）。
     if ((p.x || p.y) && pAv->m_pBodyOrigin) {
         pAv->m_pBodyOrigin->RelMove(p.x, p.y);
     }

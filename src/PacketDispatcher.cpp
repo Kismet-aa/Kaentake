@@ -23,6 +23,32 @@ void BattleStats_HandleInbound(CInPacket* p);
 static auto oriCClientSocketProcessPacket =
     reinterpret_cast<void(__thiscall*)(void*, CInPacket*)>(0x004965F1);
 
+
+// [Diag 2026-09-27] Raw-byte scan of login-stage packets (op<=0x30, len<=4096):
+//   does the incoming packet carry a katara (1342xxx) id AT ALL, and what byte
+//   precedes it (0x0A = shield slot)?  Pure read, no parse, no server needed.
+//   weapon 133xxxx hits act as a calibration (must always be present).
+static void ScanLoginPacketForKatara(CInPacket* p, unsigned short nType) {
+    if (!p || nType > 0x30) return;
+    unsigned char* base = reinterpret_cast<unsigned char*>(p);
+    unsigned char* data = *reinterpret_cast<unsigned char**>(base + 0x8);
+    unsigned int   off  = *reinterpret_cast<unsigned int*>(base + 0x14);
+    unsigned short len  = *reinterpret_cast<unsigned short*>(base + 0xC);
+    if (!data || len == 0 || len > 4096) return;
+    static int s_n = 0;
+    if (s_n >= 40) return;
+    for (unsigned int i = off; i + 4 <= len; ++i) {
+        unsigned int v = *reinterpret_cast<unsigned int*>(data + i);
+        const unsigned int hi = v / 10000;
+        if (hi == 133 || hi == 134) {
+            ++s_n;
+            LOG_INFO("[PktScan] op=%02X len=%u hit@%u val=%u slotByte=%02X",
+                     nType, len, i, v, (i > off) ? data[i - 1] : 0);
+            if (s_n >= 40) return;
+        }
+    }
+}
+
 static void __fastcall CClientSocketProcessPacket_hook(
     void* pThis,
     void* /*edx*/,
@@ -35,7 +61,7 @@ static void __fastcall CClientSocketProcessPacket_hook(
     }
 
     // The opcode sits at the packet's CURRENT offset (m_uOffset), which is NOT guaranteed
-    // to be 0 at this detour's entry ?? confirmed by worldmapinfo.cpp's HandleResponse (called
+    // to be 0 at this detour's entry -> confirmed by worldmapinfo.cpp's HandleResponse (called
     // from this hook with the offset untouched, it had to switch from SetOffset(2) to
     // SetOffset(entryOff + 2) after decoding garbage) and by every sibling hook on 0x004965F1
     // reading the opcode relative to the saved offset. Peek2Public/Decode all work off m_uOffset,
@@ -44,14 +70,28 @@ static void __fastcall CClientSocketProcessPacket_hook(
     const size_t entryOff = iPacket->GetOffset();
     const unsigned short nType = iPacket->Peek2Public();
 
+    // [2026-09-27 è¯Šæ–­] "æœåŠ¡ç«¯çŠ¶æ€ä¸‹å‘"(0x3718) / "æŸ¥çœ‹è£…å¤‡å“åº”"(0x3716) åˆ°è¾¾æ¢é’ˆï¼š
+    //   1) è¯¥ opcode åœ¨"å½“å‰ offset"ï¼ˆå¯èƒ½è¢«é“¾ä¸Šå…¶å®ƒ detour æ¨è¿›è¿‡ï¼‰ï¼›
+    //   2) åŒæ—¶å¯¹æ¯”"åŒ…å¼€å¤´ offset=0 å¤„"çš„ opcode â€”â€” è‹¥å½“å‰ offset è¢«æ¨è¿›ï¼Œ
+    //      è·¯ç”±ä¼šè¯»åˆ°åƒåœ¾è€Œæ¼æ‰æœ¬åŒ…ï¼ˆç™»å½•é˜¶æ®µçŠ¶æ€ä¸‹å‘ä¸¢å¤±çš„ç–‘å› ï¼‰ã€‚
+    unsigned short nTypeAtZero = nType;
+    if (entryOff != 0) {
+        iPacket->SetOffset(0);
+        nTypeAtZero = iPacket->Peek2Public();
+        iPacket->SetOffset(entryOff);
+    }
+    if (nType == 0x3716 || nType == 0x3718 || nTypeAtZero == 0x3716 || nTypeAtZero == 0x3718) {
+        LOG_INFO("[EquipView] pkt-in op=0x%04X atZero=0x%04X entryOff=%u", nType, nTypeAtZero, (unsigned)entryOff);
+    }
+
     if (nType == kWorldMapPlayersReply)
     {
         players::HandleResponse(iPacket);   // worldmapinfo.cpp resets offset + decodes
-        return;                              // ours ?? consume
+        return;                              // ours -> consume
     }
     if (nType == kDptTrackerOpcode) {
         CUIDamageRank::GetInstance().HandleTrackerPacket(iPacket);
-        return; // ours ?? consume
+        return; // ours -> consume
     }
     if (nType == kBeautyShopOpcode) {
         beauty::HandleResponse(iPacket);
@@ -66,58 +106,62 @@ static void __fastcall CClientSocketProcessPacket_hook(
         return; // ours - consume
     }
     if (nType == 0x3716) {
-        UserInfoEx_HandleInbound(iPacket);   // ÆäËûÍæ¼Ò×°±¸ÕæÊµÊôĞÔ (USERINFOEX_RESULT)
+        UserInfoEx_HandleInbound(iPacket);   // å…¶ä»–ç©å®¶è£…å¤‡çœŸå®å±æ€§ (USERINFOEX_RESULT)
         return; // ours - consume
     }
-    if (nType == 0x3718) {
+    if (nType == 0x3718) {   // [2026-09-27] 0x3716 ç”±ä¸Šæ–¹ UserInfoEx_HandleInbound æ¶ˆè´¹ï¼Œæ­¤åˆ†æ”¯åªå¤„ç†çŠ¶æ€ä¸‹å‘
         iPacket->SetOffset(entryOff + 2);    // skip 2-byte opcode
-        SetAllowViewEquip(iPacket->Decode<unsigned char>() != 0); // ·şÎñ¶ËÏÂ·¢"ÊÇ·ñÔÊĞíËûÈË²é¿´×°±¸ÊôĞÔ"
-        LOG_INFO("[EquipView] inbound state = %d", (int)IsAllowViewEquip());
+        // [2026-09-27 è¯Šæ–­] æ‰“å°åŸå§‹ payload å­—èŠ‚ + è§£æç»“æœï¼ˆä¸€æ¬¡çœ‹ç©¿"è§£æä¸º0"ç–‘äº‘ï¼‰
+        const unsigned char uRaw = iPacket->Decode<unsigned char>();
+        LOG_INFO("[EquipView] 0x3718 raw=%02X entryOff=%u -> state=%d",
+                 (unsigned)uRaw, (unsigned)entryOff, (int)(uRaw != 0));
+        SetAllowViewEquip(uRaw != 0); // æœåŠ¡ç«¯ä¸‹å‘"æ˜¯å¦å…è®¸ä»–äººæŸ¥çœ‹è£…å¤‡å±æ€§"
         return; // ours - consume
     }
     if (nType == kCashShopSyncOpcode) {
         iPacket->SetOffset(entryOff + 2);    // skip 2-byte opcode
-        CashShopWnd_HandleSync(iPacket);     // ´°¿Ú»¯ÉÌ³Ç (CASHSHOP_WINDOW_SYNC)
+        CashShopWnd_HandleSync(iPacket);     // çª—å£åŒ–å•†åŸ (CASHSHOP_WINDOW_SYNC)
         return; // ours - consume
     }
     if (nType == 0x373D) {
-        Weather_HandleWorldState(iPacket);   // ÌìÆø/ÖçÒ¹ÊÀ½ç×´Ì¬ (handler ÄÚ²¿Ìø opcode)
+        Weather_HandleWorldState(iPacket);   // å¤©æ°”/æ˜¼å¤œä¸–ç•ŒçŠ¶æ€ (handler å†…éƒ¨è·³ opcode)
         return; // ours - consume
     }
     if (nType == 0x373F) {
-        Lamp_HandlePreviewPacket(iPacket);    // !lamp Ô¤ÀÀ/Âäµã
+        Lamp_HandlePreviewPacket(iPacket);    // !lamp é¢„è§ˆ/è½ç‚¹
         return; // ours - consume
     }
     if (nType == kChatEmoticonOpcode) {
-        ChatEmoticon_HandleInbound(iPacket);  // ÁÄÌì±íÇé°ü (CHAT_EMOTICON)
+        ChatEmoticon_HandleInbound(iPacket);  // èŠå¤©è¡¨æƒ…åŒ… (CHAT_EMOTICON)
         return; // ours - consume
     }
     if (nType == kBattlestatsOpcode) {
-        BattleStats_HandleInbound(iPacket);   // Õ½¶·Í³¼Æ mini Ãæ°å¿ìÕÕ (handler ÄÚ²¿Ìø opcode)
+        BattleStats_HandleInbound(iPacket);   // æˆ˜æ–—ç»Ÿè®¡ mini é¢æ¿å¿«ç…§ (handler å†…éƒ¨è·³ opcode)
         return; // ours - consume
     }
 
-    if (nType == 0x371A) {   // THORNS_CRIT: ¾£¼¬(4341007) µÄ±©»÷ÕæÖµ, ÊÇÎÒÃÇ×Ô¼ºµÄ°ü => Ïû·Ñµô
+    if (nType == 0x371A) {   // THORNS_CRIT: è†æ£˜(4341007) çš„æš´å‡»çœŸå€¼, æ˜¯æˆ‘ä»¬è‡ªå·±çš„åŒ… => æ¶ˆè´¹æ‰
         DbgBuff_HandleThornsCrit(iPacket);
         return;
     }
 
-    if (nType == 0x371B) {   // OWL_SPIRIT_DEATH: Ã¨Í·Ó¥Ö®Áé(4331003) µÄÉËº¦½±Àø×´Ì¬ => Ïû·Ñµô
+    if (nType == 0x371B) {   // OWL_SPIRIT_DEATH: çŒ«å¤´é¹°ä¹‹çµ(4331003) çš„ä¼¤å®³å¥–åŠ±çŠ¶æ€ => æ¶ˆè´¹æ‰
         DbgBuff_HandleOwlSpiritDeath(iPacket);
         return;
     }
 
-    if (nType == 0x20) {   // ¡ï GIVE_BUFF = 0x20 (SendOpcode.java:59; 0x1F ÊÇ STAT_CHANGED)
-        // [DbgBuff] GIVE_BUFF: Ö»¶Á½âÎö²¢´òÓ¡(Î»ºÅ/¼¼ÄÜ/Öµ/Ê±³¤), **²»Ïû·Ñ**¡¢²»¸ÄÓÎ±ê,
-        // Ö®ºó¼ÌĞø½»¸ø¿Í»§¶ËÔ­Éú´¦Àí ¡ª¡ª ÓÃÀ´»Ø´ğ"·şÎñ¶Ëµ½µ×·¢ÁËÊ²Ã´"¡£
-        // (2026-09-22 ĞŞÕı: Ô­ÅĞ 0x1F => ·ÖÖ§ÓÀ²»ÃüÖĞ, ËùÒÔÒ»Ö±Ã»ÓĞÈÎºÎÈÕÖ¾¡£)
+    if (nType == 0x20) {   // â˜… GIVE_BUFF = 0x20 (SendOpcode.java:59; 0x1F æ˜¯ STAT_CHANGED)
+        // [DbgBuff] GIVE_BUFF: åªè¯»è§£æå¹¶æ‰“å°(ä½å·/æŠ€èƒ½/å€¼/æ—¶é•¿), **ä¸æ¶ˆè´¹**ã€ä¸æ”¹æ¸¸æ ‡,
+        // ä¹‹åç»§ç»­äº¤ç»™å®¢æˆ·ç«¯åŸç”Ÿå¤„ç† â€”â€” ç”¨æ¥å›ç­”"æœåŠ¡ç«¯åˆ°åº•å‘äº†ä»€ä¹ˆ"ã€‚
+        // (2026-09-22 ä¿®æ­£: åŸåˆ¤ 0x1F => åˆ†æ”¯æ°¸ä¸å‘½ä¸­, æ‰€ä»¥ä¸€ç›´æ²¡æœ‰ä»»ä½•æ—¥å¿—ã€‚)
         DbgBuff_DumpGiveBuff(iPacket);
     }
 
-    oriCClientSocketProcessPacket(pThis, iPacket); // ours ?? consume
+        ScanLoginPacketForKatara(iPacket, nType);
+    oriCClientSocketProcessPacket(pThis, iPacket); // ours -> consume
 }
 
-// ÌìÆø/ÖçÒ¹ + ·ç + µÆ Ä£¿é×¢²á£¨AttachWeatherMod ÄÚ²¿ÒÑµ÷ Lamps_Attach£©¡£
+// å¤©æ°”/æ˜¼å¤œ + é£ + ç¯ æ¨¡å—æ³¨å†Œï¼ˆAttachWeatherMod å†…éƒ¨å·²è°ƒ Lamps_Attachï¼‰ã€‚
 extern void AttachWeatherMod();
 extern void AttachWeatherWindMod();
 void AttachWeatherSystemsMod() {
@@ -125,6 +169,43 @@ void AttachWeatherSystemsMod() {
     AttachWeatherWindMod();
 }
 
+// ============================================================================
+// [2026-09-27 ç›´æŠ“] å‘åŒ…æ¢é’ˆ â€”â€” ä¸ä»»ä½•æ¸¸æˆé’©å­è·¯çº¿æ— å…³ï¼Œç›´æ¥ç›¯æ­»"æ‰€æœ‰å‘åŒ…"ã€‚
+//   ç›®çš„ï¼šå›ç­”"ç‚¹äº†è£…å¤‡æŸ¥çœ‹ååˆ°åº•æ˜¯è°åœ¨æ— é™å‘"ã€‚
+//   åŸç†ï¼šhook CClientSocket::SendPacket(0x0049637B)ï¼Œè®°å½• opcode + è°ƒç”¨è€…è¿”å›åœ°å€ã€‚
+//   èŠ‚æµï¼šåŒä¸€ opcode 2 ç§’çª—å£å†…æœ€å¤š 4 æ¡æ—¥å¿—ï¼ˆæ—¢ä¸æ·¹æ²¡æ—¥å¿—ï¼Œåˆèƒ½çœ‹å‡º"åˆ·å±"èŠ‚å¾‹ï¼‰ã€‚
+//   ç”¨æ³•ï¼šç”¨æˆ·ç‚¹å‡»å¤é€‰æ¡† â†’ æ—¥å¿—å‡ºç° [SendProbe] è¡Œ â†’ ret åœ°å€å³"å‘åŒ…æºå¤´å‡½æ•°"ã€‚
+// ============================================================================
+static auto oriCClientSocketSendPacket =
+    reinterpret_cast<void(__thiscall*)(void*, const COutPacket&)>(0x0049637B);
+
+static void __fastcall CClientSocketSendPacket_hook(
+    void* pThis, void* /*edx*/, const COutPacket& oPacket)
+{
+    unsigned short op = 0xFFFF;
+    __try { op = oPacket.GetOpcode(); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { op = 0xFFFE; }
+
+    static DWORD          s_dwWinStart = 0;
+    static unsigned short s_opLast     = 0xFFFF;
+    static int            s_nInWin     = 0;
+
+    const DWORD dwNow = GetTickCount();
+    if (dwNow - s_dwWinStart > 2000 || op != s_opLast) {
+        s_dwWinStart = dwNow;
+        s_opLast     = op;
+        s_nInWin     = 1;
+        LOG_INFO("[SendProbe] op=%04X win=start ret=%p", op, _ReturnAddress());
+    } else if (s_nInWin < 4) {
+        ++s_nInWin;
+        LOG_INFO("[SendProbe] op=%04X win=#%d ret=%p", op, s_nInWin, _ReturnAddress());
+    }
+
+    oriCClientSocketSendPacket(pThis, oPacket);
+}
+
 void AttachClientSocketProcessMod()
 {
-    ATTACH_HOOK(oriCClientSocketProcessPacket, CClientSocketProcessPacket_hook);}
+    ATTACH_HOOK(oriCClientSocketProcessPacket, CClientSocketProcessPacket_hook);
+    ATTACH_HOOK(oriCClientSocketSendPacket, CClientSocketSendPacket_hook);   // [2026-09-27] å‘åŒ…æ¢é’ˆ
+}

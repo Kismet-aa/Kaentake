@@ -13,28 +13,28 @@
 #include <map>
 
 // ============================================================
-// ½ÇÉ«ĞÅÏ¢Ãæ°å£¨CUIUserInfoDetail£©ÔöÇ¿£º
-//   1. ĞüÍ£ÆäËûÍæ¼Ò×°±¸Ê±£¬·¢×Ô¶¨Òå°üÇëÇó·şÎñ¶ËÕæÊµÊôĞÔ£¨scrolls/potential£©
-//   2. ÊÕ°üºóÓÃÕæÊµÊôĞÔ¸²¸Ç WZ »ù´¡ÊôĞÔ£¬ÏÔÊ¾ÍêÕû tooltip
+// è§’è‰²ä¿¡æ¯é¢æ¿ï¼ˆCUIUserInfoDetailï¼‰å¢å¼ºï¼š
+//   1. æ‚¬åœå…¶ä»–ç©å®¶è£…å¤‡æ—¶ï¼Œå‘è‡ªå®šä¹‰åŒ…è¯·æ±‚æœåŠ¡ç«¯çœŸå®å±æ€§ï¼ˆscrolls/potentialï¼‰
+//   2. æ”¶åŒ…åç”¨çœŸå®å±æ€§è¦†ç›– WZ åŸºç¡€å±æ€§ï¼Œæ˜¾ç¤ºå®Œæ•´ tooltip
 //
-// ¶ÔÓ¦·şÎñ¶Ë£¨gms-server PacketCreator.userInfoExResult£©£º
+// å¯¹åº”æœåŠ¡ç«¯ï¼ˆgms-server PacketCreator.userInfoExResultï¼‰ï¼š
 //   RecvOpcode.USERINFOEX_REQUEST = 0x3716
 //   SendOpcode.USERINFOEX_RESULT  = 0x3716
-//   ±àÂëË³Ğò£ºtype(1) / targetCharID(4) / nItemID(4) / nAnvilItemID(4)
+//   ç¼–ç é¡ºåºï¼štype(1) / targetCharID(4) / nItemID(4) / nAnvilItemID(4)
 //             / niSTR..niJump(short) / nRUC(byte)
 // ============================================================
 
-// ---- GW_ItemSlotEquip ¼ÓÃÜ×Ö¶ÎÆ«ÒÆ£¨Angel build£¬¼û tooltip.cpp / iteminfo.h£©----
+// ---- GW_ItemSlotEquip åŠ å¯†å­—æ®µåç§»ï¼ˆAngel buildï¼Œè§ tooltip.cpp / iteminfo.hï¼‰----
 // nRUC  @0x28 = ZtlSecurePacked<unsigned char>  (pack1: uchar at[2]+uint cs)
-// niXXX @0x34 = ZtlSecure<short>  (short at[2]+uint cs, Ã¿×Ö¶Î 8 ×Ö½Ú)
-// ÓÎÏ·¶ÁÈ¡Ê±×ß ZtlSecureFuse£ºvalue = v1 ^ v2£¨short Ê±ÎŞĞı×ª£©£¬²¢Ğ£Ñé cs¡£
-// Òò´Ë£º
-//   1. ²»ÄÜÖ±½ÓĞ´Âã short/char ¡ª¡ª Ö»¸²¸Ç at[0]£¬at[1]/cs ÈÔÊÇÀ¬»ø£¬ÓÎÏ·½â³öÂÒÂë£»
-//   2. ²»ÄÜÓÃ MEMBER_AT(ZtlSecure<short>,...).set(value) ¡ª¡ª setter ĞÎ²ÎÊÇ
-//      const ZtlSecure<short>&£¬short ÎŞ·¨ÒşÊ½×ª»»£¨C2665£©£»
-//   3. secure.h Àï ZtlSecure::operator= Ğ´µÄÊÇ ZtlSecureTear(at, t)£¬t Î´¶¨Òå£¬
-//      ¸ÃÔËËã·û´ÓÎ´±»ÓÃ¹ı£¬²»ÄÜÒÀÀµ¡£
-// ÕâÀï°´ ZtlSecureTear Ëã·¨ÊÖĞ´¼ÓÃÜĞ´Èë¡£
+// niXXX @0x34 = ZtlSecure<short>  (short at[2]+uint cs, æ¯å­—æ®µ 8 å­—èŠ‚)
+// æ¸¸æˆè¯»å–æ—¶èµ° ZtlSecureFuseï¼švalue = v1 ^ v2ï¼ˆshort æ—¶æ— æ—‹è½¬ï¼‰ï¼Œå¹¶æ ¡éªŒ csã€‚
+// å› æ­¤ï¼š
+//   1. ä¸èƒ½ç›´æ¥å†™è£¸ short/char â€”â€” åªè¦†ç›– at[0]ï¼Œat[1]/cs ä»æ˜¯åƒåœ¾ï¼Œæ¸¸æˆè§£å‡ºä¹±ç ï¼›
+//   2. ä¸èƒ½ç”¨ MEMBER_AT(ZtlSecure<short>,...).set(value) â€”â€” setter å½¢å‚æ˜¯
+//      const ZtlSecure<short>&ï¼Œshort æ— æ³•éšå¼è½¬æ¢ï¼ˆC2665ï¼‰ï¼›
+//   3. secure.h é‡Œ ZtlSecure::operator= å†™çš„æ˜¯ ZtlSecureTear(at, t)ï¼Œt æœªå®šä¹‰ï¼Œ
+//      è¯¥è¿ç®—ç¬¦ä»æœªè¢«ç”¨è¿‡ï¼Œä¸èƒ½ä¾èµ–ã€‚
+// è¿™é‡ŒæŒ‰ ZtlSecureTear ç®—æ³•æ‰‹å†™åŠ å¯†å†™å…¥ã€‚
 static const unsigned int kOff_nRUC    = 0x28;
 static const unsigned int kOff_niSTR   = 0x34;
 static const unsigned int kOff_niDEX   = 0x3C;
@@ -52,7 +52,7 @@ static const unsigned int kOff_niCraft = 0x94;
 static const unsigned int kOff_niSpeed = 0x9C;
 static const unsigned int kOff_niJump  = 0xA4;
 
-// Ğ´ ZtlSecure<short>£ºat[0]=rand, at[1]=value^rand, cs=Ğ£ÑéºÍ
+// å†™ ZtlSecure<short>ï¼šat[0]=rand, at[1]=value^rand, cs=æ ¡éªŒå’Œ
 static void WriteSecShort(void* pItemSlot, unsigned int nOffset, short nValue) {
     unsigned char* pAt = reinterpret_cast<unsigned char*>(pItemSlot) + nOffset;
     const unsigned char* pVal = reinterpret_cast<const unsigned char*>(&nValue);
@@ -67,7 +67,7 @@ static void WriteSecShort(void* pItemSlot, unsigned int nOffset, short nValue) {
     memcpy(pAt + 4, &uChecksum, sizeof(uChecksum));
 }
 
-// Ğ´ ZtlSecurePacked<unsigned char>£ºpack(1)£¬cs Î´¶ÔÆëÓÃ memcpy
+// å†™ ZtlSecurePacked<unsigned char>ï¼špack(1)ï¼Œcs æœªå¯¹é½ç”¨ memcpy
 static void WriteSecByte(void* pItemSlot, unsigned int nOffset, unsigned char nValue) {
     unsigned char* pAt = reinterpret_cast<unsigned char*>(pItemSlot) + nOffset;
     unsigned char v1 = static_cast<unsigned char>(rand());
@@ -78,7 +78,7 @@ static void WriteSecByte(void* pItemSlot, unsigned int nOffset, unsigned char nV
     memcpy(pAt + 2, &uChecksum, sizeof(uChecksum));
 }
 
-// ---- ·şÎñ¶Ë·µ»ØµÄ×°±¸ÕæÊµÊôĞÔ£¨Óë userInfoExResult ±àÂëÒ»ÖÂ£©----
+// ---- æœåŠ¡ç«¯è¿”å›çš„è£…å¤‡çœŸå®å±æ€§ï¼ˆä¸ userInfoExResult ç¼–ç ä¸€è‡´ï¼‰----
 struct GW_ItemEquipUI {
     void clear() {
         targetCharID = -1; nItemID = 0; nAnvilItemID = 0;
@@ -96,7 +96,7 @@ struct GW_ItemEquipUI {
     unsigned char nRUC = 0;
 };
 
-// ---- CClientSocket£¨SendPacket 0x49637B£©----
+// ---- CClientSocketï¼ˆSendPacket 0x49637Bï¼‰----
 class CClientSocketUI : public TSingleton<CClientSocketUI, 0x00BE7914> {
 public:
     void SendPacket(const COutPacket& packet) {
@@ -104,7 +104,7 @@ public:
     }
 };
 
-// ---- Ä¿±êÀàÓë hook ----
+// ---- ç›®æ ‡ç±»ä¸ hook ----
 class CUIUserInfoDetailUI {
 public:
     MEMBER_HOOK(int, 0x00424446, CWnd_OnMouseMove, int x, int y)
@@ -112,17 +112,17 @@ public:
     MEMBER_HOOK(void, 0x008FF36F, DestructorOnCreate)
 };
 
-// È«¾Ö×´Ì¬
+// å…¨å±€çŠ¶æ€
 static bool g_bIfCreate = false;
 static int g_nLastEquipRow = -1;
 static GW_ItemEquipUI g_stItemEquip;
-// ·¢°üÈ¥ÖØÏŞÁ÷
+// å‘åŒ…å»é‡é™æµ
 static int g_nLastReqCharID = -1;
 static int g_nLastReqItemID = 0;
 static DWORD g_dwLastReqTick = 0;
-// Ã¿´Î´ò¿ªÃæ°åÖ»´òÒ»´ÎÕï¶ÏÈÕÖ¾
+// æ¯æ¬¡æ‰“å¼€é¢æ¿åªæ‰“ä¸€æ¬¡è¯Šæ–­æ—¥å¿—
 static bool g_bDiagLogged = false;
-// ·şÎñ¶ËÏÂ·¢µÄ±»²é¿´Íæ¼ÒÌ××°¼şÊı»º´æ£¨0x3716 »Ø°üÌ××°¿é½âÎö£¬setId->¼şÊı£©
+// æœåŠ¡ç«¯ä¸‹å‘çš„è¢«æŸ¥çœ‹ç©å®¶å¥—è£…ä»¶æ•°ç¼“å­˜ï¼ˆ0x3716 å›åŒ…å¥—è£…å—è§£æï¼ŒsetId->ä»¶æ•°ï¼‰
 // [2026-09-23] Intentional leak: as a plain static this std::map registers a destructor that
 //   runs during DLL_PROCESS_DETACH, and THAT is where the client died
 //   (VEH: ACCESS_VIOLATION at kaentake.dll+0x98470 == the thunk for g_targetSetCounts,
@@ -132,13 +132,18 @@ static bool g_bDiagLogged = false;
 static std::map<int, int>& g_targetSetCounts = *new std::map<int, int>();
 static int g_targetSetCharID = -1;
 
-// tooltip Ïà¹Ø£¨BurgerKing ²Î¿¼ÊµÏÖÒÑÑéÖ¤£¬Angel Í¬ build£©
+// tooltip ç›¸å…³ï¼ˆBurgerKing å‚è€ƒå®ç°å·²éªŒè¯ï¼ŒAngel åŒ buildï¼‰
 static auto CItemInfo_GetItemSlot = reinterpret_cast<void* (__thiscall*)(void*, void*, int)>(0x005D5D95);
 static auto ItemToolTipParam_ctor = reinterpret_cast<void(__thiscall*)(void*)>(0x00483EED);
 static auto _TSecTypeGetData = reinterpret_cast<int(__thiscall*)(void*, int)>(0x0042873D);
 static auto _sub_64BCCC = reinterpret_cast<void* (__thiscall*)(void*, int)>(0x0064BCCC);
 static auto _sub_64B1A1 = reinterpret_cast<int(__thiscall*)(void*)>(0x0064B1A1);
-static char g_tooltipMem[0x280] = {};
+// [2026-09-27 å…³é”®ä¿®å¤] CUIToolTip å®é™…å¯¹è±¡å¤§å° >= 0x450ï¼ˆctor åˆå§‹åŒ–åˆ° +0x44Cï¼Œ
+//   Clear å†™ +0x420ï¼‰ï¼›å…¨é¡¹ç›®å…¶å®ƒæ¨¡å—ç»Ÿä¸€ç”¨ 0x600 ç¼“å†²ï¼ˆcashshopwnd/worldmapinfo/
+//   damageskinï¼‰ã€‚æœ¬æ–‡ä»¶æ­¤å‰åªæœ‰ 0x280 â€”â€” æ¯æ¬¡"æŸ¥çœ‹ä»–äººè£…å¤‡"æ‚¬åœï¼ˆctor/Clear/Showï¼‰
+//   éƒ½ä¼šæŠŠ g_tooltipMem ä¹‹åçº¦ 0x1D0 å­—èŠ‚çš„ç›¸é‚»é™æ€å˜é‡å†™é›¶ï¼Œç ´åå…¶å®ƒæ¨¡å—çŠ¶æ€ï¼š
+//   å®æµ‹ = æŸ¥çœ‹ä»–äººè£…å¤‡åè´´å›¾æˆç‰‡æ¶ˆå¤±ã€å‡ ç§’åæ¸²æŸ“è·¯å¾„ï¼ˆWzFlashRenderer/GR2Dï¼‰å´©ã€‚
+static char g_tooltipMem[0x600] = {};
 static bool g_bToolTipInit = false;
 static bool g_bToolTipShown = false;
 static auto _CUIToolTip_ctor = reinterpret_cast<void(__thiscall*)(void*)>(0x008E49B5);
@@ -146,7 +151,7 @@ static auto _CUIToolTip_Clear = reinterpret_cast<void(__thiscall*)(void*)>(0x008
 static auto _CUIToolTip_Show = reinterpret_cast<void(__thiscall*)(
     void*, int, int, void*, void*, int, int, int, unsigned int)>(0x008F5B20);
 
-// ---- ·¢°ü£ºÇëÇóÄ³Íæ¼ÒÄ³¼ş×°±¸µÄÕæÊµÊôĞÔ ----
+// ---- å‘åŒ…ï¼šè¯·æ±‚æŸç©å®¶æŸä»¶è£…å¤‡çš„çœŸå®å±æ€§ ----
 void SendUserInfoExRequest(int charID, int itemID) {
     CClientSocketUI* pSock = CClientSocketUI::GetInstance();
     if (!pSock) {
@@ -159,7 +164,7 @@ void SendUserInfoExRequest(int charID, int itemID) {
     pSock->SendPacket(p);
 }
 
-// ---- ÊÕ°ü£º´¦Àí 0x3716 USERINFOEX_RESULT£¨ÓÉ PacketDispatcher µ÷ÓÃ£©----
+// ---- æ”¶åŒ…ï¼šå¤„ç† 0x3716 USERINFOEX_RESULTï¼ˆç”± PacketDispatcher è°ƒç”¨ï¼‰----
 void UserInfoEx_HandleInbound(CInPacket* p) {
     if (!p) {
         return;
@@ -199,9 +204,9 @@ void UserInfoEx_HandleInbound(CInPacket* p) {
              g_stItemEquip.niSTR, g_stItemEquip.niDEX, g_stItemEquip.niPAD,
              (int)g_stItemEquip.nRUC);
 
-    // ½âÎöÄ©Î²Ì××°¿é£ºsetCount(int) + Ã¿Ìõ{setId(int), count(int)}
-    // ½öµ±»Ø°ü charID ÓëÄ¿±êÒ»ÖÂÊ±¸üĞÂ»º´æ£¬±ÜÃâÔà¸²¸Ç¡£
-    // CanRead ±£»¤£º¾É·şÎñ¶ËÎ´ÏÂ·¢Ì××°¿éÊ± setCount ¶Á 0£¬²»Ô½½ç¡£
+    // è§£ææœ«å°¾å¥—è£…å—ï¼šsetCount(int) + æ¯æ¡{setId(int), count(int)}
+    // ä»…å½“å›åŒ… charID ä¸ç›®æ ‡ä¸€è‡´æ—¶æ›´æ–°ç¼“å­˜ï¼Œé¿å…è„è¦†ç›–ã€‚
+    // CanRead ä¿æŠ¤ï¼šæ—§æœåŠ¡ç«¯æœªä¸‹å‘å¥—è£…å—æ—¶ setCount è¯» 0ï¼Œä¸è¶Šç•Œã€‚
     if (g_stItemEquip.targetCharID != g_targetSetCharID) {
         g_targetSetCounts.clear();
         g_targetSetCharID = g_stItemEquip.targetCharID;
@@ -221,18 +226,18 @@ void UserInfoEx_HandleInbound(CInPacket* p) {
     LOG_INFO("[UserInfoDetail] target setCount=%d (charID=%d)", setCount, g_targetSetCharID);
 }
 
-// ²é¿´ËûÈËÊ±²éÑ¯·şÎñ¶ËÏÂ·¢µÄÌ××°¼şÊı£¨²é²»µ½·µ»Ø -1£©
+// æŸ¥çœ‹ä»–äººæ—¶æŸ¥è¯¢æœåŠ¡ç«¯ä¸‹å‘çš„å¥—è£…ä»¶æ•°ï¼ˆæŸ¥ä¸åˆ°è¿”å› -1ï¼‰
 int UID_GetTargetSetCount(int setId) {
     auto it = g_targetSetCounts.find(setId);
     if (it == g_targetSetCounts.end()) return -1;
     return it->second;
 }
 
-// ---- Draw hook£º±ê¼ÇÃæ°å´ò¿ª ----
-// ¹Ø¼ü£ºDraw Ã¿Ö¡¶¼»á±»µ÷ÓÃ£¬ÕâÀï¾ø²»ÄÜÇå¿Õ g_stItemEquip£¡
-// ¾É°æÔÚ´ËÎŞÌõ¼ş clear()£¬·şÎñ¶Ë»Ø°ü¸Õ´æ½øÀ´¾Í±»ÏÂÒ»Ö¡Ä¨µô£¬
-// OnMouseMove Àï g_stItemEquip.nItemID == itemID ÓÀÔ¶²»³ÉÁ¢ -> ÊôĞÔ¸²¸Ç´Ó²»Ö´ĞĞ¡£
-// Ö»ÔÚÃæ°å"ÓÉ¹Ø±ä¿ª"µÄÄÇÒ»Ö¡×öÒ»´Î³õÊ¼»¯¡£
+// ---- Draw hookï¼šæ ‡è®°é¢æ¿æ‰“å¼€ ----
+// å…³é”®ï¼šDraw æ¯å¸§éƒ½ä¼šè¢«è°ƒç”¨ï¼Œè¿™é‡Œç»ä¸èƒ½æ¸…ç©º g_stItemEquipï¼
+// æ—§ç‰ˆåœ¨æ­¤æ— æ¡ä»¶ clear()ï¼ŒæœåŠ¡ç«¯å›åŒ…åˆšå­˜è¿›æ¥å°±è¢«ä¸‹ä¸€å¸§æŠ¹æ‰ï¼Œ
+// OnMouseMove é‡Œ g_stItemEquip.nItemID == itemID æ°¸è¿œä¸æˆç«‹ -> å±æ€§è¦†ç›–ä»ä¸æ‰§è¡Œã€‚
+// åªåœ¨é¢æ¿"ç”±å…³å˜å¼€"çš„é‚£ä¸€å¸§åšä¸€æ¬¡åˆå§‹åŒ–ã€‚
 void* CUIUserInfoDetailUI::Draw_hook(int arg0) {
     if (!g_bIfCreate) {
         g_bIfCreate = true;
@@ -246,7 +251,7 @@ void* CUIUserInfoDetailUI::Draw_hook(int arg0) {
     return Draw(this, arg0);
 }
 
-// ---- Îö¹¹ hook£ºÃæ°å¹Ø±Õ£¬ÇåÀí×´Ì¬ ----
+// ---- ææ„ hookï¼šé¢æ¿å…³é—­ï¼Œæ¸…ç†çŠ¶æ€ ----
 void CUIUserInfoDetailUI::DestructorOnCreate_hook() {
     __try {
         if (g_bToolTipShown) {
@@ -267,16 +272,16 @@ void CUIUserInfoDetailUI::DestructorOnCreate_hook() {
     }
 }
 
-// ---- OnMouseMove hook£º¼ì²âĞüÍ£×°±¸ĞĞ£¬ÇëÇóÕæÊµÊôĞÔ²¢ÏÔÊ¾ tooltip ----
+// ---- OnMouseMove hookï¼šæ£€æµ‹æ‚¬åœè£…å¤‡è¡Œï¼Œè¯·æ±‚çœŸå®å±æ€§å¹¶æ˜¾ç¤º tooltip ----
 int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
     int ret = CWnd_OnMouseMove(this, x, y);
     if (!g_bIfCreate) {
         return ret;
     }
     __try {
-        // ±»²é¿´Íæ¼ÒµÄ CWvsContext + ×°±¸ itemID Êı×é + charID
-        // TODO: 0x00BEDCCC ÊÇĞ´ËÀ RVA£¨²Î¿¼ÊµÏÖ°×Ãûµ¥£¬½ö±¾ build ÑéÖ¤£©£¬Î¥·´ÏîÄ¿ÌúÂÉ£¬
-        //       ´ıÓÃÌØÕ÷Âë¶¨Î» CWvsContext µ¥ÀıÌæ»»¡£
+        // è¢«æŸ¥çœ‹ç©å®¶çš„ CWvsContext + è£…å¤‡ itemID æ•°ç»„ + charID
+        // TODO: 0x00BEDCCC æ˜¯å†™æ­» RVAï¼ˆå‚è€ƒå®ç°ç™½åå•ï¼Œä»…æœ¬ build éªŒè¯ï¼‰ï¼Œè¿åé¡¹ç›®é“å¾‹ï¼Œ
+        //       å¾…ç”¨ç‰¹å¾ç å®šä½ CWvsContext å•ä¾‹æ›¿æ¢ã€‚
         DWORD dwCtx = *(DWORD*)0x00BEDCCC;
         if (!dwCtx || IsBadReadPtr((void*)dwCtx, 0x800)) {
             if (!g_bDiagLogged) {
@@ -293,13 +298,13 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
         if (equipCount <= 0 || equipCount > 256) {
             goto done;
         }
-        // Ö»Ğ£ÑéÊµ¼ÊÓÃµ½µÄÔªËØ·¶Î§£¨¾É°æ¹Ì¶¨ 12*256=3072 ×Ö½Ú£¬Êı×é¿¿½üÒ³±ß½ç»áÕûÌåÎóÅĞ£©
+        // åªæ ¡éªŒå®é™…ç”¨åˆ°çš„å…ƒç´ èŒƒå›´ï¼ˆæ—§ç‰ˆå›ºå®š 12*256=3072 å­—èŠ‚ï¼Œæ•°ç»„é è¿‘é¡µè¾¹ç•Œä¼šæ•´ä½“è¯¯åˆ¤ï¼‰
         if (IsBadReadPtr(pEquipArray, 12 * equipCount)) {
             goto done;
         }
         int targetCharID = *(DWORD*)(dwCtx + 1636);
 
-        // ¹ö¶¯Æ«ÒÆ
+        // æ»šåŠ¨åç§»
         void* pDetail = (char*)this - 4;
         void* pScrollCtrl = _sub_64BCCC((char*)pDetail + 0x74, 0);
         if (!pScrollCtrl) {
@@ -307,7 +312,7 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
         }
         int scrollOffset = _sub_64B1A1(pScrollCtrl);
 
-        // Ã¿´Î´ò¿ªÃæ°åÖ»´òÒ»´Î£¬ÓÃÓÚ¶¨Î»"ºÁÎŞĞ§¹û"¿¨ÔÚÄÄÒ»²ã
+        // æ¯æ¬¡æ‰“å¼€é¢æ¿åªæ‰“ä¸€æ¬¡ï¼Œç”¨äºå®šä½"æ¯«æ— æ•ˆæœ"å¡åœ¨å“ªä¸€å±‚
         if (!g_bDiagLogged) {
             g_bDiagLogged = true;
             LOG_INFO("[UserInfoDetail] ctx=0x%08X equipCount=%d targetCharID=%d scroll=%d",
@@ -334,12 +339,12 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
                 goto done;
             }
 
-            // ¹¹Ôì GW_ItemSlotBase*£¨WZ ¹²ÏíÄ£°å£¬Ö»¶Á£¬¾ø²»Ğ´ËüÒÔÃâÎÛÈ¾È«¾Ö£©
-            // ÅĞ¶¨Á÷³Ì£¨²é¿´ËûÈË×°±¸ÊôĞÔ£©£º
-            //   1) ×Ô¼ºµÄ¿ª¹Ø(bAllowViewEquip)¹Ø±Õ -> ²»ÇëÇó¡¢²»ÏÔÊ¾ÈÎºÎÊôĞÔ£¨Ö»×ó²à"´©´÷ÁËÊ²Ã´"ÁĞ±í£©
-            //   2) ×Ô¼º¿ªÆô -> Ïò·şÎñÆ÷ÇëÇó±»²é¿´ÕßÊÇ·ñÔÊĞí(isAllowViewEquip)
-            //   3) Ë«·½¶¼¿ªÆô(ÊÕµ½ÕæÊµÊôĞÔ) -> ÏÔÊ¾ÕæÊµÊôĞÔ
-            //   4) ÈÎÒ»¹Ø±Õ(×Ô¼º¹Ø / ¶Ô·½²»ÔÊĞí·şÎñÆ÷»ØÈ«0) -> ²»ÏÔÊ¾ÊôĞÔ
+            // æ„é€  GW_ItemSlotBase*ï¼ˆWZ å…±äº«æ¨¡æ¿ï¼Œåªè¯»ï¼Œç»ä¸å†™å®ƒä»¥å…æ±¡æŸ“å…¨å±€ï¼‰
+            // åˆ¤å®šæµç¨‹ï¼ˆæŸ¥çœ‹ä»–äººè£…å¤‡å±æ€§ï¼‰ï¼š
+            //   1) è‡ªå·±çš„å¼€å…³(bAllowViewEquip)å…³é—­ -> ä¸è¯·æ±‚ã€ä¸æ˜¾ç¤ºä»»ä½•å±æ€§ï¼ˆåªå·¦ä¾§"ç©¿æˆ´äº†ä»€ä¹ˆ"åˆ—è¡¨ï¼‰
+            //   2) è‡ªå·±å¼€å¯ -> å‘æœåŠ¡å™¨è¯·æ±‚è¢«æŸ¥çœ‹è€…æ˜¯å¦å…è®¸(isAllowViewEquip)
+            //   3) åŒæ–¹éƒ½å¼€å¯(æ”¶åˆ°çœŸå®å±æ€§) -> æ˜¾ç¤ºçœŸå®å±æ€§
+            //   4) ä»»ä¸€å…³é—­(è‡ªå·±å…³ / å¯¹æ–¹ä¸å…è®¸æœåŠ¡å™¨å›å…¨0) -> ä¸æ˜¾ç¤ºå±æ€§
             const bool bAllowViewEquip = IsAllowViewEquip();
             unsigned char zrefBuf[8] = {};
             CItemInfo_GetItemSlot(CItemInfo::GetInstance(), zrefBuf, itemID);
@@ -348,10 +353,10 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
                 goto done;
             }
 
-            // ÒÑÊÕµ½¸Ã×°±¸»Ø°ü£¨½ö×Ô¼º¿ªÆôÊ±²Å»á·¢ÇëÇó²¢ÊÕµ½£»¶Ô·½²»ÔÊĞíÔò×Ö¶ÎÈ«0£©
+            // å·²æ”¶åˆ°è¯¥è£…å¤‡å›åŒ…ï¼ˆä»…è‡ªå·±å¼€å¯æ—¶æ‰ä¼šå‘è¯·æ±‚å¹¶æ”¶åˆ°ï¼›å¯¹æ–¹ä¸å…è®¸åˆ™å­—æ®µå…¨0ï¼‰
             const bool bGotReal = (g_stItemEquip.nItemID == itemID);
 
-            // ×Ô¼º¿ªÆô ÇÒ ÒÑÊÕµ½°ü -> °ÑÕæÊµÊôĞÔ(»ò¶Ô·½²»ÔÊĞíµÄÈ«0)Ğ´µ½¶ÀÁ¢¸±±¾
+            // è‡ªå·±å¼€å¯ ä¸” å·²æ”¶åˆ°åŒ… -> æŠŠçœŸå®å±æ€§(æˆ–å¯¹æ–¹ä¸å…è®¸çš„å…¨0)å†™åˆ°ç‹¬ç«‹å‰¯æœ¬
             void* pShowSlot = pItemSlot;
             unsigned char showBuf[0x200];
             if (bAllowViewEquip && bGotReal) {
@@ -375,7 +380,7 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
                 WriteSecByte(pShowSlot, kOff_nRUC, g_stItemEquip.nRUC);
             }
 
-            // ×Ô¼º¿ªÆô²Å·¢ÇëÇó£¨ÏŞÁ÷£©
+            // è‡ªå·±å¼€å¯æ‰å‘è¯·æ±‚ï¼ˆé™æµï¼‰
             if (bAllowViewEquip) {
                 DWORD dwNow = GetTickCount();
                 if (targetCharID != g_nLastReqCharID || itemID != g_nLastReqItemID ||
@@ -389,7 +394,7 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
                 }
             }
 
-            // ½öµ±"×Ô¼º¿ªÆô ÇÒ ÒÑÊÕµ½°ü"²ÅÏÔÊ¾ÊôĞÔ tooltip£»·ñÔò²»ÏÔÊ¾£¨Ö»×ó²à´©´÷ÁĞ±í£©
+            // ä»…å½“"è‡ªå·±å¼€å¯ ä¸” å·²æ”¶åˆ°åŒ…"æ‰æ˜¾ç¤ºå±æ€§ tooltipï¼›å¦åˆ™ä¸æ˜¾ç¤ºï¼ˆåªå·¦ä¾§ç©¿æˆ´åˆ—è¡¨ï¼‰
             if (bAllowViewEquip && bGotReal) {
                 if (!g_bToolTipInit) {
                     memset(g_tooltipMem, 0, sizeof(g_tooltipMem));
@@ -421,9 +426,9 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
         }
 
     done:
-        // ×¢Òâ£º²»ÒªÔÚÕâÀï clear() »º´æµÄ·şÎñ¶ËÊôĞÔ¡£
-        // Êó±êÒÆ³ö²ÛÎ»¾ÍÇå¿ÕµÄ»°£¬»Ø°üÊı¾İ»á±»Á¢¿Ì¶ªµô£¬ÏÂ´ÎĞüÍ£ÓÖµÃµÈÒ»ÂÖ£¬
-        // ±íÏÖÍ¬ÑùÊÇ"Ã»Ğ§¹û"¡£Ö»Çå tooltip ÓëĞĞºÅ¡£
+        // æ³¨æ„ï¼šä¸è¦åœ¨è¿™é‡Œ clear() ç¼“å­˜çš„æœåŠ¡ç«¯å±æ€§ã€‚
+        // é¼ æ ‡ç§»å‡ºæ§½ä½å°±æ¸…ç©ºçš„è¯ï¼Œå›åŒ…æ•°æ®ä¼šè¢«ç«‹åˆ»ä¸¢æ‰ï¼Œä¸‹æ¬¡æ‚¬åœåˆå¾—ç­‰ä¸€è½®ï¼Œ
+        // è¡¨ç°åŒæ ·æ˜¯"æ²¡æ•ˆæœ"ã€‚åªæ¸… tooltip ä¸è¡Œå·ã€‚
         if (g_bToolTipShown) {
             _CUIToolTip_Clear(g_tooltipMem);
             g_bToolTipShown = false;
@@ -442,15 +447,15 @@ int CUIUserInfoDetailUI::CWnd_OnMouseMove_hook(int x, int y) {
     return ret;
 }
 
-// ---- ²é¿´ËûÈË´°¿Ú£ºÌ××°¼şÊı°´±»²é¿´ÕßÍ³¼Æ£¨SetItemInfo.cpp µ÷ÓÃ£©----
-// g_bIfCreate Îª true ±íÊ¾ CUIUserInfoDetail Ãæ°å´ò¿ª£¨²é¿´ËûÈË£©£¬´ËÊ±
-// Ì××°Ãæ°åÍ³¼ÆµÄÓ¦ÊÇ"±»²é¿´Õß"ÉíÉÏµÄ¼şÊı£¬¶ø·Ç×Ô¼º£¨0x00BE7918£©¡£
+// ---- æŸ¥çœ‹ä»–äººçª—å£ï¼šå¥—è£…ä»¶æ•°æŒ‰è¢«æŸ¥çœ‹è€…ç»Ÿè®¡ï¼ˆSetItemInfo.cpp è°ƒç”¨ï¼‰----
+// g_bIfCreate ä¸º true è¡¨ç¤º CUIUserInfoDetail é¢æ¿æ‰“å¼€ï¼ˆæŸ¥çœ‹ä»–äººï¼‰ï¼Œæ­¤æ—¶
+// å¥—è£…é¢æ¿ç»Ÿè®¡çš„åº”æ˜¯"è¢«æŸ¥çœ‹è€…"èº«ä¸Šçš„ä»¶æ•°ï¼Œè€Œéè‡ªå·±ï¼ˆ0x00BE7918ï¼‰ã€‚
 bool UID_IsViewingOtherUser() {
     return g_bIfCreate;
 }
 
-// ±éÀú dword_BEDCCC(CUIUserInfo) µÄ×°±¸Êı×é(dwCtx+1796)£¬Í³¼ÆÌ××° itemIds ÃüÖĞ¼şÊı¡£
-// Óë OnMouseMove_hook ÏàÍ¬µÄ¶ÁÈ¡·½Ê½£ºTSecType<int> ¾­ _TSecTypeGetData ½âÂë¡£
+// éå† dword_BEDCCC(CUIUserInfo) çš„è£…å¤‡æ•°ç»„(dwCtx+1796)ï¼Œç»Ÿè®¡å¥—è£… itemIds å‘½ä¸­ä»¶æ•°ã€‚
+// ä¸ OnMouseMove_hook ç›¸åŒçš„è¯»å–æ–¹å¼ï¼šTSecType<int> ç» _TSecTypeGetData è§£ç ã€‚
 SetItemRuntimeData UID_GetTargetSetRuntime(const SetItemData* pSet) {
     SetItemRuntimeData rt;
     if (!pSet) return rt;

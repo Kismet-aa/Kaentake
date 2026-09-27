@@ -1,42 +1,42 @@
 #pragma warning(disable:4819)
-// equipview.cpp  ÔÚÓÎÏ·ÉèÖÃ´°¿Ú"×°±¸²é¿´"¿ª¹Ø£¬×¢ÈëÒ»¸ö×Ô¶¨Òå¸´Ñ¡°´Å¥¡£
+// equipview.cpp  åœ¨æ¸¸æˆè®¾ç½®çª—å£"è£…å¤‡æŸ¥çœ‹"å¼€å…³ï¼Œæ³¨å…¥ä¸€ä¸ªè‡ªå®šä¹‰å¤é€‰æŒ‰é’®ã€‚
 //
-// ¹¦ÄÜ£ºÔÚÓÎÏ·ÉèÖÃ´° CUIGameOpt ÀïµÄ"Ñ§Ôº´óÂÒ¶·"ÏÂ·½£¬×¢ÈëÒ»¸ö"×°±¸²é¿´"¸´Ñ¡¿ò£¨´øÖ±±êÇ©£©£¬
-//       µ±¹´Ñ¡/È¡ÏûÊ±£¬·¢ËÍ 0x3717 (EQUIP_VIEW_TOGGLE) °ü¸ø·şÎñ¶Ë£¬
-//       ÓÉ EquipViewToggleHandler ·­×ª allowViewEquip¡£
+// åŠŸèƒ½ï¼šåœ¨æ¸¸æˆè®¾ç½®çª— CUIGameOpt é‡Œçš„"å­¦é™¢å¤§ä¹±æ–—"ä¸‹æ–¹ï¼Œæ³¨å…¥ä¸€ä¸ª"è£…å¤‡æŸ¥çœ‹"å¤é€‰æ¡†ï¼ˆå¸¦ç›´æ ‡ç­¾ï¼‰ï¼Œ
+//       å½“å‹¾é€‰/å–æ¶ˆæ—¶ï¼Œå‘é€ 0x3717 (EQUIP_VIEW_TOGGLE) åŒ…ç»™æœåŠ¡ç«¯ï¼Œ
+//       ç”± EquipViewToggleHandler ç¿»è½¬ allowViewEquipã€‚
 //
-// Éè¶¨£¨Óë"ÔÊĞíËûÈË²é¿´ÎÒ×°±¸ÊôĞÔ"Ò»Æğ£¬£©£º
-//   * allowViewEquip=true£¨Ä¬ÈÏ£©£ºÑ¡¿ò¹´Ñ¡£¬´ò¿ª×°±¸Ê±ÄÜ¿´µ½×°±¸µÄÕæÊµÊôĞÔ£¨STR/DEX/PAD/MAD...£©¡£
-//   * allowViewEquip=false£¨È¡Ïû£©£º´ò¿ª±ğÈË×°±¸Ê±Ö»ÄÜ¿´"´©ÁËÊ²Ã´×°±¸"Í¼±ê/ÎïÆ·Ãû£¨itemID Æ´½Ó£©£¬
-//     ²»»áÊÕµ½·şÎñ¶ËÕæÊµÊôĞÔ£¬userInfoExResult ·şÎñÆ÷×Ö¶ÎĞ´ 0£¬¿Í»§¶Ë tooltip ÖµÏÔÊ¾/0 ½ûÓÃ¡£
-//   * "¹Ø±Õ"=ÖØĞÂ´ò¿ª×°±¸ÊôĞÔ£¬¿´²»µ½±ğÈË×°±¸ÕæÊµÊôĞÔ¡£
+// è®¾å®šï¼ˆä¸"å…è®¸ä»–äººæŸ¥çœ‹æˆ‘è£…å¤‡å±æ€§"ä¸€èµ·ï¼Œï¼‰ï¼š
+//   * allowViewEquip=trueï¼ˆé»˜è®¤ï¼‰ï¼šé€‰æ¡†å‹¾é€‰ï¼Œæ‰“å¼€è£…å¤‡æ—¶èƒ½çœ‹åˆ°è£…å¤‡çš„çœŸå®å±æ€§ï¼ˆSTR/DEX/PAD/MAD...ï¼‰ã€‚
+//   * allowViewEquip=falseï¼ˆå–æ¶ˆï¼‰ï¼šæ‰“å¼€åˆ«äººè£…å¤‡æ—¶åªèƒ½çœ‹"ç©¿äº†ä»€ä¹ˆè£…å¤‡"å›¾æ ‡/ç‰©å“åï¼ˆitemID æ‹¼æ¥ï¼‰ï¼Œ
+//     ä¸ä¼šæ”¶åˆ°æœåŠ¡ç«¯çœŸå®å±æ€§ï¼ŒuserInfoExResult æœåŠ¡å™¨å­—æ®µå†™ 0ï¼Œå®¢æˆ·ç«¯ tooltip å€¼æ˜¾ç¤º/0 ç¦ç”¨ã€‚
+//   * "å…³é—­"=é‡æ–°æ‰“å¼€è£…å¤‡å±æ€§ï¼Œçœ‹ä¸åˆ°åˆ«äººè£…å¤‡çœŸå®å±æ€§ã€‚
 //
-// Ï¸½Ú£º
-//   * ÓÎÏ·ÉèÖÃ´°¿Ú CUIGameOpt::OnCreate @ 0x993a30£¬OnChildNotify @ 0x993f2c ÒÑ±» hook¡£
-//   * Ô­°æ¸´Ñ¡¿ò CCtrlCheckBox ¹¹ÔìÁ÷³ÌÎª£º
-//     "ZAlloc(108) -> ctor(0x46A367) -> sub_4739BA(Î»ÒÆ=parent+0x84, a2=checkbox) -> CreateCtrl(parent,id,128,y,&cp)" ¶ş½øÖÆ¡£
-//   * ¹Ø¼ü£ºIDA ×Ö½ÚÊµÏÖ CUIGameOpt::OnCreate @0x993a30 / sub_4739BA @0x4739BA£¬
-//     ×¢ÒâÓÎÏ· ZAllocEx<ZAllocAnonSelector>::Alloc(108) ·ÖÅä£¨108==sizeof(CCtrlCheckBox)==0x6C£©£¬
-//     ²»ÄÜµ± C++ new£¬ÓÎÏ·ÄÚ´æ/¶ÔÏóÌåÏµ²»Ò»Ñù¡£
-//     sub_4739BA ÊÇ thiscall£¬this(ecx) = CUIGameOpt+0x84 µÄÎ»ÒÆ£¬Õ»²ÎÊı a2 = checkbox Ö¸Õë£¬
-//     retn 4 ÊÇ callee ÇåÕ»£¬×¢ÒâÎ»ÒÆ[1](parent+0x88) ×÷Îª checkbox Î»ÒÆµÄ this¡£
-//     ×¢Òâ¿ÉÄÜ°Ñ checkbox µ± this ´« sub_473E31 µÄ Release Î»ÒÆ+4 Öµ£¨pCheck+4 µÄ ctor ÓëÈ«¾Ö±äÁ¿ off_AF1DA4 ->
-//     Ö»ÓÃÓÚ¶ÁÊı¾İ£¬²»Òª¸ÄĞ´£¬ÔÚ step3 Ç°Òª×¢Òâ£©¡£
-//     0x4739BA µÄ E8 24 07 Ìø×ª×Ö½ÚÊµÏÖ£¬×¢Òâ sub_4284FF(CCtrlButton µÄ) Ò²¿ÉÄÜ¡£
-//     CreateCtrl Ô­º¯ÊıÊÇ checkbox µÄ vtable+32(index 8) È¡º¯ÊıÖ¸Õë£¬²»ÊÇ C++ Ğéº¯ÊıÖ¡¡£
-//     CreateCtrl ÄÚ²¿ sub_4DFBFE °Ñ checkbox ¹Òµ½ CUIGameOpt ¿Ø¼şÊ÷£¬draw/ÏûÏ¢Â·ÓÉ´Ó¿Ø¼şÊ÷ÕÒµ½¡£
-//   * ¿Ø¼ş ID=1013£¬Y=249£¬ÔÚÁíÒ»¸öÔ­¿Ø¼ş ID=1012 Y=231 Ö®ÏÂ£¬¸ô 18 ÏñËØ£¬Ğ´Ö±±êÇ©¡£
-//   * CreateCtrl ÄÚ²¿×Ô¶¯¹Òµ½ CUIGameOpt ¿Ø¼şÊ÷£¬ËùÒÔ"Ô­¿Ø¼ş×·×Ù"ÎŞ¹Ì¶¨Î»ÖÃ/Ñ­»·ÒÀÀµ¡£
-//   * ÔÚ OnChildNotify(a3==200, a2==1013) ÖĞ toggle g_bAllowViewEquip + ÖÃÔà±ê¼Ç¡£
-//   * g_bAllowViewEquip ³õÊ¼ true£¬µÇÂ¼Ê±ÓÉ·şÎñÆ÷ 0x3718 (EQUIP_VIEW_STATE) °üÏÂ·¢ÕæÊµ×´Ì¬£¨PacketDispatcher ÊÕ°ü SetAllowViewEquip£©£¬
-//     ·­×ªÊ± EquipViewToggle °üÍ¬²½Îª 0x3718 Ë¢ĞÂ£¬ËùÒÔÖØ¿ªÓÎÏ·/ÇĞÆµµÀÑ¡×´Ì¬±£³ÖÒ»ÖÂ¡£
+// ç»†èŠ‚ï¼š
+//   * æ¸¸æˆè®¾ç½®çª—å£ CUIGameOpt::OnCreate @ 0x993a30ï¼ŒOnChildNotify @ 0x993f2c å·²è¢« hookã€‚
+//   * åŸç‰ˆå¤é€‰æ¡† CCtrlCheckBox æ„é€ æµç¨‹ä¸ºï¼š
+//     "ZAlloc(108) -> ctor(0x46A367) -> sub_4739BA(ä½ç§»=parent+0x84, a2=checkbox) -> CreateCtrl(parent,id,128,y,&cp)" äºŒè¿›åˆ¶ã€‚
+//   * å…³é”®ï¼šIDA å­—èŠ‚å®ç° CUIGameOpt::OnCreate @0x993a30 / sub_4739BA @0x4739BAï¼Œ
+//     æ³¨æ„æ¸¸æˆ ZAllocEx<ZAllocAnonSelector>::Alloc(108) åˆ†é…ï¼ˆ108==sizeof(CCtrlCheckBox)==0x6Cï¼‰ï¼Œ
+//     ä¸èƒ½å½“ C++ newï¼Œæ¸¸æˆå†…å­˜/å¯¹è±¡ä½“ç³»ä¸ä¸€æ ·ã€‚
+//     sub_4739BA æ˜¯ thiscallï¼Œthis(ecx) = CUIGameOpt+0x84 çš„ä½ç§»ï¼Œæ ˆå‚æ•° a2 = checkbox æŒ‡é’ˆï¼Œ
+//     retn 4 æ˜¯ callee æ¸…æ ˆï¼Œæ³¨æ„ä½ç§»[1](parent+0x88) ä½œä¸º checkbox ä½ç§»çš„ thisã€‚
+//     æ³¨æ„å¯èƒ½æŠŠ checkbox å½“ this ä¼  sub_473E31 çš„ Release ä½ç§»+4 å€¼ï¼ˆpCheck+4 çš„ ctor ä¸å…¨å±€å˜é‡ off_AF1DA4 ->
+//     åªç”¨äºè¯»æ•°æ®ï¼Œä¸è¦æ”¹å†™ï¼Œåœ¨ step3 å‰è¦æ³¨æ„ï¼‰ã€‚
+//     0x4739BA çš„ E8 24 07 è·³è½¬å­—èŠ‚å®ç°ï¼Œæ³¨æ„ sub_4284FF(CCtrlButton çš„) ä¹Ÿå¯èƒ½ã€‚
+//     CreateCtrl åŸå‡½æ•°æ˜¯ checkbox çš„ vtable+32(index 8) å–å‡½æ•°æŒ‡é’ˆï¼Œä¸æ˜¯ C++ è™šå‡½æ•°å¸§ã€‚
+//     CreateCtrl å†…éƒ¨ sub_4DFBFE æŠŠ checkbox æŒ‚åˆ° CUIGameOpt æ§ä»¶æ ‘ï¼Œdraw/æ¶ˆæ¯è·¯ç”±ä»æ§ä»¶æ ‘æ‰¾åˆ°ã€‚
+//   * æ§ä»¶ ID=1013ï¼ŒY=249ï¼Œåœ¨å¦ä¸€ä¸ªåŸæ§ä»¶ ID=1012 Y=231 ä¹‹ä¸‹ï¼Œéš” 18 åƒç´ ï¼Œå†™ç›´æ ‡ç­¾ã€‚
+//   * CreateCtrl å†…éƒ¨è‡ªåŠ¨æŒ‚åˆ° CUIGameOpt æ§ä»¶æ ‘ï¼Œæ‰€ä»¥"åŸæ§ä»¶è¿½è¸ª"æ— å›ºå®šä½ç½®/å¾ªç¯ä¾èµ–ã€‚
+//   * åœ¨ OnChildNotify(a3==200, a2==1013) ä¸­ toggle g_bAllowViewEquip + ç½®è„æ ‡è®°ã€‚
+//   * g_bAllowViewEquip åˆå§‹ trueï¼Œç™»å½•æ—¶ç”±æœåŠ¡å™¨ 0x3718 (EQUIP_VIEW_STATE) åŒ…ä¸‹å‘çœŸå®çŠ¶æ€ï¼ˆPacketDispatcher æ”¶åŒ… SetAllowViewEquipï¼‰ï¼Œ
+//     ç¿»è½¬æ—¶ EquipViewToggle åŒ…åŒæ­¥ä¸º 0x3718 åˆ·æ–°ï¼Œæ‰€ä»¥é‡å¼€æ¸¸æˆ/åˆ‡é¢‘é“é€‰çŠ¶æ€ä¿æŒä¸€è‡´ã€‚
 //
-// ³Ö¾Ã»¯´æ´¢Î»ÖÃ£ºIDA Î´±ê×¢
-//   * Ô­°æÓÎÏ·°Ñ¸´Ñ¡×´Ì¬´æÓÚ WZ/img£¬»ò CConfig£¨CConfig::GetOpt_BOOL µÈ£©£¬µ×²ãÊÇ Windows ×¢²á±í£¨HKEY£©¡£
-//   * CConfig µÄ CONFIG_GAMEOPT ÊÇ¹Ì¶¨ 0x44 ×Ö½Ú½á¹¹£¬²»ÄÜ°ÑÈ«²¿×Ö¶Î£¬
-//     ËùÒÔ±¾ĞŞ¸ÄÓÃÈ«¾Ö±äÁ¿ + ·şÎñÆ÷ÏÂ·¢/µÇÂ¼×´Ì¬£¬²»·¢×¢²á±í/WZ¡£
+// æŒä¹…åŒ–å­˜å‚¨ä½ç½®ï¼šIDA æœªæ ‡æ³¨
+//   * åŸç‰ˆæ¸¸æˆæŠŠå¤é€‰çŠ¶æ€å­˜äº WZ/imgï¼Œæˆ– CConfigï¼ˆCConfig::GetOpt_BOOL ç­‰ï¼‰ï¼Œåº•å±‚æ˜¯ Windows æ³¨å†Œè¡¨ï¼ˆHKEYï¼‰ã€‚
+//   * CConfig çš„ CONFIG_GAMEOPT æ˜¯å›ºå®š 0x44 å­—èŠ‚ç»“æ„ï¼Œä¸èƒ½æŠŠå…¨éƒ¨å­—æ®µï¼Œ
+//     æ‰€ä»¥æœ¬ä¿®æ”¹ç”¨å…¨å±€å˜é‡ + æœåŠ¡å™¨ä¸‹å‘/ç™»å½•çŠ¶æ€ï¼Œä¸å‘æ³¨å†Œè¡¨/WZã€‚
 //
-// ±àÂë£º±¾ÎÄ¼ş GBK(ANSI) ±àÂë£¬×¢ÊÍÖĞÎÄ£¬±êÊ¶·ûÓ¢ÎÄ¡£
+// ç¼–ç ï¼šæœ¬æ–‡ä»¶ GBK(ANSI) ç¼–ç ï¼Œæ³¨é‡Šä¸­æ–‡ï¼Œæ ‡è¯†ç¬¦è‹±æ–‡ã€‚
 
 #include "pch.h"
 #include "hook.h"
@@ -51,76 +51,110 @@
 #include <windows.h>
 
 // ---------------------------------------------------------------------------
-// ×´Ì¬
+// çŠ¶æ€
 // ---------------------------------------------------------------------------
-static bool g_bAllowViewEquip = true;  // ÊÇ·ñÔÊĞíËûÈË²é¿´×°±¸ÏêÇé£¨ÓÉ·şÎñ¶ËÏÂ·¢/ÇĞ»»£©
-static bool g_bEquipViewDirty = false;  // µ± checkbox ¸Ä¶¯Î´ÉÏ±¨£¬ÔÚ SaveGlobal/CUIGameOpt ¹Ø±ÕÊ±Í³Ò»ÉÏ±¨£¨Ä£ÄâÔ­Éú"È·ÈÏ°´Å¥"£©
+static bool g_bAllowViewEquip = true;  // ä¸šåŠ¡çŠ¶æ€ï¼ˆå‘åŒ…/æ˜¾ç¤ºåˆ¤å®šï¼›ç”±æœåŠ¡ç«¯ 0x3718 ä¸ç‚¹å‡»åŒæ­¥ï¼‰
+static bool g_bEquipViewDirty = false;  // å½“ checkbox æ”¹åŠ¨æœªä¸ŠæŠ¥ï¼Œåœ¨ SaveGlobal/CUIGameOpt å…³é—­æ—¶ç»Ÿä¸€ä¸ŠæŠ¥ï¼ˆæ¨¡æ‹ŸåŸç”Ÿ"ç¡®è®¤æŒ‰é’®"ï¼‰
+static void* s_pEquipViewCheck = nullptr;  // æˆ‘ä»¬æ³¨å…¥çš„å¤é€‰æ¡†å¯¹è±¡ï¼ˆæœåŠ¡ç«¯ä¸‹å‘ 0x3718 æ—¶åŒæ­¥å‹¾é€‰è§†è§‰ï¼‰
+static void* s_pEquipViewWnd = nullptr;    // [2026-09-27 ç›´æ³¨] å·²æ³¨å…¥å¤é€‰æ¡†çš„çª—å£å¯¹è±¡ï¼ˆå»é‡ï¼‰
+
+void EquipView_RequestDeferredRecheck();   // å‰ç½®å£°æ˜ï¼ˆå®šä¹‰è§æœ¬æ–‡ä»¶ä¸‹æ–¹ï¼‰
+
+// ---------------------------------------------------------------------------
+// [2026-09-27 æ‰©æ§½] æ¥å…¥åŸç”Ÿ"å…¨å±€è®¾ç½®ç¼“å­˜ â†” çª—å£é…ç½®æ§½ â†” æ§ä»¶"é“¾è·¯ã€‚
+//   å·²æŒ–æ¸…çš„åŸç”Ÿé“¾è·¯ï¼ˆé€æŒ‡ä»¤æ ¸å¯¹ï¼‰ï¼š
+//     * å…¨å±€è®¾ç½®ç¼“å­˜å•ä¾‹ [0x00BEBF9C]ï¼Œå…¶ +0x20 èµ·ä¸º 17 ä¸ªè®¾ç½®æ§½
+//       ï¼ˆå‰ 12 æ§½å¯¹åº” 12 ä¸ªåŸç”Ÿå¤é€‰æ¡†ï¼Œå«è¢«æ”¶é›†/å†™å›è·³è¿‡çš„ä¿ç•™æ§½ï¼‰ã€‚
+//     * CUIGameOpt::OnCreate ç”¨ rep movsd(17 dwords) æŠŠ"å…¨å±€+0x20 â†’ çª—å£+0x138"
+//       ï¼ˆçª—å£ +0x138 èµ·å³çª—å£é…ç½®æ§½æ•°ç»„ï¼‰ã€‚
+//     * æ”¶é›†å‡½æ•°(0x9940BD)/å†™å›å‡½æ•°(0x993FFD) å¯¹å‰ 12 æ§½ä¸­çš„ 11 ç»„åš
+//       "æ§ä»¶[+0x88+8k].+0x48 â†” é…ç½®[+0x138+4k]" åŒå‘æ¬è¿ï¼ˆç¬¬ 7 ç»„è¢«åŸç”Ÿè·³è¿‡ï¼‰ã€‚
+//   æ‰©æ§½åšæ³•ï¼šä½¿ç”¨"æœ€åä¸€ä¸ªä¿ç•™æ§½ +0x60"ä½œä¸º"è£…å¤‡æŸ¥çœ‹"çš„æŒä¹…æ§½ï¼š
+//     * ç‚¹å‡»ï¼ˆæ”¶é›†ï¼‰ï¼šæ§ä»¶çŠ¶æ€ â†’ å…¨å±€æ§½ +0x60ï¼›
+//     * æ‰“å¼€çª—å£ï¼ˆå†™å›/åˆå§‹åŒ–ï¼‰ï¼šå…¨å±€æ§½ +0x60 â†’ SetCheckedã€‚
+//   åŸå‡½æ•°ä¸€è¡Œä¸æ”¹ï¼›è¯¥æ§½åœ¨è¢« OnCreate æ‹·è´çš„ 17 dwords å†…ï¼Œè·¨çª—å£è‡ªåŠ¨ç”Ÿæ•ˆã€‚
+// ---------------------------------------------------------------------------
+static int* EquipView_GlobalSlot() {
+    void* pGlobal = *reinterpret_cast<void**>(0x00BEBF9C);
+    if (!pGlobal || IsBadReadPtr(pGlobal, 0x80)) {
+        return nullptr;
+    }
+    return reinterpret_cast<int*>(reinterpret_cast<char*>(pGlobal) + 0x60);
+}
+// ä¾› resolution.cppï¼ˆæºå¤´æ•è·/å†™å› hookï¼‰å†™å…¥/è¯»å–è¯¥æ§½
+void EquipView_SetGlobalSlot(int v) {
+    if (int* p = EquipView_GlobalSlot()) { *p = v ? 1 : 0; }
+    LOG_INFO("[EquipView] [slot] write global+0x60 -> %d", v ? 1 : 0);
+}
+int EquipView_GetGlobalSlot() {
+    if (int* p = EquipView_GlobalSlot()) { return (*p) ? 1 : 0; }
+    return g_bAllowViewEquip ? 1 : 0;   // å…œåº•
+}
 
 bool IsAllowViewEquip() { return g_bAllowViewEquip; }
-void SetAllowViewEquip(bool b) { g_bAllowViewEquip = b; }
+void SetAllowViewEquip(bool b) {
+    // [2026-09-27 ä¿®å¤] åªæ›´æ–°å†…éƒ¨çŠ¶æ€ï¼Œç»ä¸ç›´æ¥å›å†™æ§ä»¶è§†è§‰ï¼
+    //   è§†è§‰ç»Ÿä¸€ç”±"ç‚¹å‡»æºå¤´ / å†™å› hook / å»¶è¿Ÿæ ¡æ­£"ä¸‰æ¡è·¯å¾„èµ° SetCheckedã€‚
+    LOG_INFO("[EquipView] SetAllowViewEquip(%d) [no visual override]", b ? 1 : 0);
+    g_bAllowViewEquip = b;
+    EquipView_SetGlobalSlot(b ? 1 : 0);   // [æ‰©æ§½] åŒæ­¥è¿›åŸç”ŸæŒä¹…æ§½ï¼ˆè·¨çª—å£ç”Ÿæ•ˆï¼‰
+    EquipView_RequestDeferredRecheck();   // çª—å£è‹¥å¼€ç€ï¼Œå»¶è¿ŸæŠŠè§†è§‰å¯¹é½ï¼ˆå†…å«ç©ºæŒ‡é’ˆ/SEH é˜²æŠ¤ï¼‰
+}
 
-// ĞÂ¿Ø¼ş ID£¨Ô­°æÉÏÒ»¸ñÎª 1012£©
+// æ–°æ§ä»¶ IDï¼ˆåŸç‰ˆä¸Šä¸€æ ¼ä¸º 1012ï¼‰
 static constexpr unsigned int kCheckEquipView = 1013;
-// ĞÂ¿Ø¼şÎ»ÖÃ£¨Y=249 ÔÚ"Ñ§Ôº´óÂÒ¶·"ID=1012 Y=231 Ö®ÏÂ£¬¸ô 18 ÏñËØ£©
+// æ–°æ§ä»¶ä½ç½®ï¼ˆY=249 åœ¨"å­¦é™¢å¤§ä¹±æ–—"ID=1012 Y=231 ä¹‹ä¸‹ï¼Œéš” 18 åƒç´ ï¼‰
 static constexpr int kCheckEquipView_X = 128;
 static constexpr int kCheckEquipView_Y = 249;
-// ·¢°ü opcode£¨¶ÔÓ¦ EquipViewToggleHandler ½ÓÊÕ£©
+// å‘åŒ… opcodeï¼ˆå¯¹åº” EquipViewToggleHandler æ¥æ”¶ï¼‰
 static constexpr int kOpcode_EquipViewToggle = 0x3717;
 
-// ±¾ÎÄ¼ş²»Ğ´ÈÎºÎÖ±±êÇ©/¸´Ñ¡¿òÎÄ±¾£¬UI ÎÄ±¾ÓÉÓÎÏ·Ô­ÓĞµÄÖ±±êÇ©¸ºÔğ£¬±¾ĞŞ¸ÄÖ»×¢Èë¿Ø¼ş¡¢²»Ğ´ÎÄ±¾¡£
+// æœ¬æ–‡ä»¶ä¸å†™ä»»ä½•ç›´æ ‡ç­¾/å¤é€‰æ¡†æ–‡æœ¬ï¼ŒUI æ–‡æœ¬ç”±æ¸¸æˆåŸæœ‰çš„ç›´æ ‡ç­¾è´Ÿè´£ï¼Œæœ¬ä¿®æ”¹åªæ³¨å…¥æ§ä»¶ã€ä¸å†™æ–‡æœ¬ã€‚
 
 // ---------------------------------------------------------------------------
-// ·¢°ü
+// å‘åŒ…
 // ---------------------------------------------------------------------------
-static void SendEquipViewToggle() {
+static void SendEquipViewToggle(bool bOn) {
+    // [2026-09-27] ä¸€æ¬¡ç‚¹å‡» = ä¸€æ¬¡å‘åŒ…ï¼ˆä¸åšä»»ä½•é¢‘ç‡é™åˆ¶ï¼‰ã€‚
+    //   åè®®è¯­ä¹‰ = "ç›®æ ‡çŠ¶æ€"ï¼ˆ0=å…³é—­ 1=å¼€å¯ï¼‰ï¼ŒæœåŠ¡ç«¯å¹‚ç­‰å¤„ç†ã€‚
     COutPacket o(kOpcode_EquipViewToggle);
+    o.Encode1(bOn ? 1 : 0);
     CClientSocket::GetInstance()->SendPacket(o);
-    LOG_INFO("[EquipView] sent toggle req, local state now=%d", (int)g_bAllowViewEquip);
+    LOG_INFO("[EquipView] sent toggle req -> %d", (int)bOn);
 }
 
 // ---------------------------------------------------------------------------
-// Hook£ºCUIGameOpt::OnCreate Ä©Î²×·¼Ó"×°±¸²é¿´"¸´Ñ¡¿ò
+// Hookï¼šCUIGameOpt::OnCreate æœ«å°¾è¿½åŠ "è£…å¤‡æŸ¥çœ‹"å¤é€‰æ¡†
 // ---------------------------------------------------------------------------
-// ×¢Òâ£º±¾ÎÄ¼ş²»¸ºÔğ ATTACH_HOOK£¬Êµ¼Ê"ÓÎÏ·ÉèÖÃ´°"¹ÒÔÚ resolution.cpp µÄ CUIGameOpt hook µ÷ÓÃ±¾ÎÄ¼şµÄº¯Êı¡£
-// OnCreate / OnChildNotify ÓÉ resolution.cpp µÄ CUIGameOpt hook µ÷ÓÃ±¾ÎÄ¼şµÄÊµÏÖ¡£
+// æ³¨æ„ï¼šæœ¬æ–‡ä»¶ä¸è´Ÿè´£ ATTACH_HOOKï¼Œå®é™…"æ¸¸æˆè®¾ç½®çª—"æŒ‚åœ¨ resolution.cpp çš„ CUIGameOpt hook è°ƒç”¨æœ¬æ–‡ä»¶çš„å‡½æ•°ã€‚
+// OnCreate / OnChildNotify ç”± resolution.cpp çš„ CUIGameOpt hook è°ƒç”¨æœ¬æ–‡ä»¶çš„å®ç°ã€‚
 
-// ÔÚÓÎÏ·ÉèÖÃ´°£¨CUIGameOpt£¬ÕæÊµÓÎÏ·´°£©Ä©Î²×·¼Ó"×°±¸²é¿´"¸´Ñ¡¿ò
+// åœ¨æ¸¸æˆè®¾ç½®çª—ï¼ˆCUIGameOptï¼ŒçœŸå®æ¸¸æˆçª—ï¼‰æœ«å°¾è¿½åŠ "è£…å¤‡æŸ¥çœ‹"å¤é€‰æ¡†
 //
-// ¹Ø¼ü£ºÔ­°æ CUIGameOpt::OnCreate Ô­Âß¼­£¬Ô­Ã¿¸ñ¸´Ñ¡¿òÎª£º
-// "new CCtrlCheckBox() -> sub_4739BA(ctrlÎ»ÒÆ,a2=0) -> CreateCtrl(parent,...)" ¶ş½øÖÆ¡£
-// sub_4739BA µÄ this ÊÇ CCtrlCheckBox Î»ÒÆ£¬a2=0 Ê±ÄÚ²¿×Ö¶Î+×¢²á¶©ÔÄ¡£
-// È»ºóÓÉ parent+Æ«ÒÆ CreateCtrl ÄÚ²¿ sub_4DFBFE ×Ô¶¯°Ñ ctrl ¹Òµ½ CUIGameOpt ¿Ø¼şÊ÷£¬
-// Ô­°æ Draw/ÏûÏ¢Â·ÓÉ´Ó¿Ø¼şÊ÷ÕÒµ½£¬ËùÒÔ/ÏìÓ¦À´×Ô×Ö¶ÎµÄ parent ³ÉÔ±Ò²ÎŞ¹Ì¶¨Î»ÖÃÒÀÀµ¡£
+// å…³é”®ï¼šåŸç‰ˆ CUIGameOpt::OnCreate åŸé€»è¾‘ï¼ŒåŸæ¯æ ¼å¤é€‰æ¡†ä¸ºï¼š
+// "new CCtrlCheckBox() -> sub_4739BA(ctrlä½ç§»,a2=0) -> CreateCtrl(parent,...)" äºŒè¿›åˆ¶ã€‚
+// sub_4739BA çš„ this æ˜¯ CCtrlCheckBox ä½ç§»ï¼Œa2=0 æ—¶å†…éƒ¨å­—æ®µ+æ³¨å†Œè®¢é˜…ã€‚
+// ç„¶åç”± parent+åç§» CreateCtrl å†…éƒ¨ sub_4DFBFE è‡ªåŠ¨æŠŠ ctrl æŒ‚åˆ° CUIGameOpt æ§ä»¶æ ‘ï¼Œ
+// åŸç‰ˆ Draw/æ¶ˆæ¯è·¯ç”±ä»æ§ä»¶æ ‘æ‰¾åˆ°ï¼Œæ‰€ä»¥/å“åº”æ¥è‡ªå­—æ®µçš„ parent æˆå‘˜ä¹Ÿæ— å›ºå®šä½ç½®ä¾èµ–ã€‚
+void EquipView_RequestDeferredRecheck();   // [2026-09-27] å‰ç½®å£°æ˜ï¼ˆå®šä¹‰è§æœ¬æ–‡ä»¶ä¸‹æ–¹ï¼‰
 void EquipView_AddCheckBox(CWnd* pParent) {
     if (!pParent) return;
+    // [2026-09-27 ç›´æ³¨å»é‡] OnCreate é’©å­ï¼ˆè‹¥ç”Ÿæ•ˆï¼‰ä¸ CreateWnd ç›´æ³¨ï¼ˆæ–°å¢ç›´æ³¨è·¯å¾„ï¼‰å¯èƒ½å„è°ƒç”¨
+    //   ä¸€æ¬¡ â€”â€” åŒä¸€çª—å£å¯¹è±¡åªæ³¨å…¥ä¸€ä¸ªå¤é€‰æ¡†ã€‚
+    if (pParent == s_pEquipViewWnd && s_pEquipViewCheck &&
+        !IsBadReadPtr(s_pEquipViewCheck, 0x6C)) {
+        LOG_INFO("[EquipView] AddCheckBox skipped (already injected for window %p)", (void*)pParent);
+        return;
+    }
 
-    // Ï°¹ß£º¾Ö²¿±äÁ¿±êÖ¾£¬ÓÃ __try °ü×¡£¬·ÀÖ¹ÔÚµ÷ÓÃÔ­°æº¯ÊıÕ¹¿ªÊ±µÄ SEH£¬
-    // Ğ´Ö±±êÇ© CREATEPARAM ÓÃÓÎÏ· ctor È¡Ä¬ÈÏ¿ÉµãÎÄ±¾£¬²»Ğ´µÄÎÄ±¾¡£
-
-    // ¸´ÏÖÔ­°æ CUIGameOpt::OnCreate µÄ CheckBox ¹¹ÔìÁ÷³Ì£¬IDA ×Ö½ÚÊµÏÖ£º
-    //   v3 = ZAllocEx<ZAllocAnonSelector>::Alloc(108);   // 108 == sizeof(CCtrlCheckBox)=0x6C
-    //   v4 = CCtrlCheckBox::CCtrlCheckBox(v3);           // ÔÚ ZAlloc ÄÚ´æÉÏ¹¹Ôì
-    //   v5 = sub_4739BA(v4);                             // ¿Ø¼şÎ²³õÊ¼»¯
-    //   (*(**(v5+4)+32))(v5+4, this, id, 128, y, &cp);   // vtable+32 = CreateCtrl
-    // ¹Ø¼üµã£º±ØĞëÓÃÓÎÏ· ZAlloc ·ÖÅä£¬²»ÄÜµ± C++ new£¬·ñÔòÆÆ»µÓÎÏ·ÄÚ´æ/¶ÔÏóÌåÏµ¡£
     CCtrlCheckBox* pCheck = (CCtrlCheckBox*)ZAllocEx<ZAllocAnonSelector>::s_Alloc(0x6C);
     if (!pCheck) { LOG_WARN("[EquipView] ZAlloc failed"); return; }
-    // placement new£ºÔÚÒÑ·ÖÅäÄÚ´æÉÏµ÷ÓÃÓÎÏ·Ô­°æ ctor£¨0x46A367£©
+
     new (pCheck) CCtrlCheckBox();
 
-    // CREATEPARAM ÓÃÓÎÏ·Ô­°æ ctor£¨ctrlwnd.h ÀïµÄ 0x46A2CF£©³õÊ¼»¯È«²¿×Ö¶Î¡£
-    // ×¢Òâ£ºCREATEPARAM Êµ¼Ê´óĞ¡ 0x30£¬ÔÚ ctrlwnd.h ÀïÓÉÆ«ÒÆ×Ö¶ÎºÍÖ¸Õë£¬
-    // µ« ctor Ô½Ğ´Ô½½á¹¹£¬Õ»Òç³ö/Ô½½ç¿ÉÄÜĞÔ£¬ËùÒÔÈÃ ctor ³õÊ¼»¯È«²¿¡£
     CCtrlCheckBox::CREATEPARAM cp;
-    // Ô­°æ OnCreate(0x993a4e v48[1]=0) ±íÊ¾ sDefaultRaw(+4) µÄ ctor Öµ -1(0xFFFFFFFF)£¬
-    // ÈÃ CreateCtrl ºóĞøÒòÎª checkbox+0x3C µÄ Draw(0x4C1A83) ÓÃ¸ÃÖµÑ¡±³¾°É«
-    // -> ¸´Ñ¡¿ò±³¾°äÖÈ¾³É°ëÍ¸Ã÷É«(0xFFFFFFFF)£¬¼´Ô­°æ±³¾°Í¸Ã÷£¬ÓëÔ­°æÒ»ÖÂ¡£
     *(unsigned int*)cp.sDefaultRaw = 0;
 
-    // sub_4739BA£º°Ñ checkbox ×¢²áµ½ CUIGameOpt µÄÎ»ÒÆ(parent+0x84)£¬²¢³õÊ¼»¯Î»ÒÆ£¬
-    // ×¢Òâ£ºÕâÀïÊÇ thiscall(this ÔÚ ecx) + callee ÓÃ retn 4 Çå 1 ¸öÕ»²ÎÊı(a2=checkbox)£¬
-    //      ²»ÊÇ±ê×¼ C++ __thiscall/__stdcall ÄÜ×¼È·µ÷ÓÃ£¬ËùÒÔÓÃ inline asm¡£
-    //      ±ØĞë¾«È·Æ¥Åä 0x4739BA µÄ E8 24 07 Ìø×ª×Ö½ÚÊµÏÖ£¬×¢Òâ sub_4284FF µÄÇø±ğ¡£
     static void* s_pSub4739BA = nullptr;
     static bool s_bScanned = false;
     if (!s_bScanned) {
@@ -129,57 +163,166 @@ void EquipView_AddCheckBox(CWnd* pParent) {
         s_bScanned = true;
     }
     if (s_pSub4739BA) {
-        // ¹Ø¼ü£ºIDA ×Ö½ÚÊµÏÖ OnCreate @0x993a89£¬sub_4739BA ÊÇ thiscall£¬
-        //   * this(ecx) = Î»ÒÆ = CUIGameOpt + 0x84£¨Ô­°æ lea ecx,[ebx+84h]£¬ebx=this£©
-        //   * Õ»²ÎÊı a2 = checkbox Ö¸Õë£¨Ô­°æ push eax£¬eax=ZAlloc ½á¹û£©
-        //   * retn 4 = callee ÇåÕ»£¬ËùÒÔ call ºó²»ÓÃ add esp
-        //   * È»ºó this[1](Î»ÒÆ+4) ×÷Îª checkbox£¬ËùÒÔºóĞøÓÃ [this+4] È¡ checkbox
-        // Ö®Ç°µÄ pCheck µ± this(ecx) ÊÇ´«´íµÄ£¬ÏÖÔÚÄÚ²¿ sub_473E31 µÄ Release Î»ÒÆ+4 Öµ
-        // °Ñ pCheck+4 µÄ ctor ÓëÈ«¾Ö±äÁ¿ off_AF1DA4 -> Ö»ÓÃÓÚ¶ÁÊı¾İ£¬²»Òª¸ÄĞ´£¬ÔÚ step3 Ç°Òª×¢Òâ¡£
-        // a2=checkbox µ± 0 Ê±ÄÚ²¿°Ñ checkbox+12(¿Ø¼şÊ÷) ×ö InterlockedIncrement£¬ZAlloc ÔÚÓÎÏ·Àï¡£
+        void* pReg = nullptr;
         __asm {
-            push pCheck         ; a2 = checkbox
+            push pCheck
             mov ecx, pParent
-            add ecx, 0x84       ; this = CUIGameOpt+0x84 Î»ÒÆ
+            add ecx, 0x84
             call s_pSub4739BA
-            ; retn 4 ÇåµôÁË push µÄ pCheck£¬²»ÓÃ add esp
+            mov pReg, eax
+        }
+        const unsigned uNext = pReg ? *(unsigned*)((char*)pReg + 4) : 0u;
+        if (uNext) {
+            pCheck = (CCtrlCheckBox*)(uintptr_t)uNext;
         }
     } else {
         LOG_WARN("[EquipView] sub_4739BA not found, skip");
     }
 
-    // ´´½¨¿Ø¼şÔ­º¯Êı(OnCreate @0x993a95)£¬vtable+32 ÊÇ CreateCtrl£º
-    //   eax = [Î»ÒÆ+4] = checkbox;  edx = [eax] = vtable;  call [edx+32](checkbox, parent, id, 128, y, &cp)
-    // ²»ÊÇ C++ Ğéº¯Êı£¬ÓÎÏ·ÓÃ vtable Î»ÒÆµ÷Ô­°æ vtable[8] È¡º¯ÊıÖ¸Õë¡£
-    // CreateCtrl ÄÚ²¿ sub_4DFBFE °Ñ checkbox ¹Òµ½ CUIGameOpt ¿Ø¼şÊ÷£¬draw/ÏûÏ¢Â·ÓÉ´Ó¿Ø¼şÊ÷ÕÒµ½¡£
-    void** ppVt = *(void***)pCheck;   // checkbox Ğé±í
+    void** ppVt = *(void***)pCheck;
     typedef void(__thiscall* fnCreateCtrl)(void* pThis, CWnd* pParent, unsigned int nId, int l, int t, void* pData);
-    fnCreateCtrl pCreateCtrl = (fnCreateCtrl)ppVt[8];   // vtable+32 == index 8
+    fnCreateCtrl pCreateCtrl = (fnCreateCtrl)ppVt[8];
     pCreateCtrl(pCheck, pParent, kCheckEquipView, kCheckEquipView_X, kCheckEquipView_Y, &cp);
-    pCheck->SetChecked(g_bAllowViewEquip ? 1 : 0);
+    s_pEquipViewCheck = pCheck;   // è®°ä¸‹å¯¹è±¡ï¼šæœåŠ¡ç«¯ä¸‹å‘çŠ¶æ€æ—¶åŒæ­¥å‹¾é€‰è§†è§‰
+    s_pEquipViewWnd = pParent;    // [2026-09-27 ç›´æ³¨] è®°å½•æ‰€åœ¨çª—å£ï¼ˆå»é‡ï¼‰
+    // [2026-09-27 æ‰©æ§½] åˆå§‹å‹¾é€‰ä»¥"åŸç”Ÿå…¨å±€æ§½(0xBEBF9C+0x60)"ä¸ºå‡†ï¼ˆå®ƒæ˜¯æœåŠ¡ç«¯ä¸‹å‘/
+    //   ç‚¹å‡»æ”¶é›†çš„æ±‡èšç‚¹ï¼‰ï¼Œæ— æ§½æ—¶å…œåº•ç”¨ g_bAllowViewEquipã€‚
+    const int nWantInit = EquipView_GetGlobalSlot();
+    pCheck->SetChecked(nWantInit);
+    g_bAllowViewEquip = (nWantInit != 0);   // [2026-09-27] å¼€çª—æ—¶è®© ä¸šåŠ¡å€¼ g ä¸"æ§½/æ§ä»¶"åŒæºå¯¹é½
+    // [è¯Šæ–­] å›è¯»æ§ä»¶çŠ¶æ€ï¼ŒéªŒè¯ SetChecked æ˜¯å¦çœŸçš„è½åœ¨æœ¬æ§ä»¶å¯¹è±¡ä¸Š
+    LOG_INFO("[EquipView] AddCheckBox want=%d readback=%d", nWantInit, *(int*)((char*)pCheck + 0x48));
+    EquipView_RequestDeferredRecheck();   // [2026-09-27] æ§ä»¶æŒ‚è½½å°±ç»ªåå»¶è¿Ÿé‡è®¾ä¸€æ¬¡ï¼Œç¡®ä¿è§†è§‰æ­£ç¡®
 }
 
-// ÓÎÏ·ÉèÖÃ´° OnChildNotify£¬ÏìÓ¦"×°±¸²é¿´"¸´Ñ¡¿ò
-// ×¢Òâ£ºÔ­°æ OnChildNotify ÓÉ resolution.cpp µÄ CUIGameOpt::OnChildNotify_hook µ÷ÓÃ±¾º¯Êı¡£
-void EquipView_OnChildNotify(CWnd* pThis, int a2, int a3, int a4) {
-    // a3==200 ÊÇ¸´Ñ¡¿ò×´Ì¬±ä¸üÍ¨Öª£»a2 ÊÇ±»µã»÷¿Ø¼şµÄ ID
-    if (a3 == 200 && (unsigned int)a2 == kCheckEquipView) {
-        // ·­×ª±¾µØ×´Ì¬²¢Á¢¼´ÉÏ±¨·şÎñ¶Ë¡£
-        // ´ËÇ°ÑÓ³Ùµ½ CConfig::SaveGlobal hook flush£¬µ« SaveGlobal ÊôÓÚÏµÍ³ÉèÖÃ´°
-        // (CUISysOpt)£¬ÓÎÏ·ÉèÖÃ´°(CUIGameOpt)¹Ø±Õ²»´¥·¢Ëü£¬µ¼ÖÂ toggle °üÓÀ²»·¢³ö¡¢
-        // ¿ª¹ØĞÎÍ¬ĞéÉè£¨È·¶¨ºó²»ÉúĞ§¡¢ÖØ¿ª±»·şÎñ¶Ë¾ÉÖµ¸²¸Ç£©¡£¹Ê¸ÄÎª¼´Ê±·¢°ü¡£
-        g_bAllowViewEquip = !g_bAllowViewEquip;
-        g_bEquipViewDirty = false;
-        SendEquipViewToggle();
-        LOG_INFO("[EquipView] toggled + sent -> %d", (int)g_bAllowViewEquip);
+// [2026-09-27 è§†è§‰ä¿®å¤] ç–‘å› ï¼šAddCheckBox é‡Œ SetChecked æ‰§è¡Œæ—¶æ§ä»¶åˆšåˆ›å»ºï¼ˆå°šæœªæŒ‚å…¥çª—å£æ ‘ï¼‰ï¼Œ
+//   åŸç”Ÿ SetChecked çš„è§†è§‰åˆ·æ–°åˆ†æ”¯èµ°"é™çº§è·¯å¾„"ï¼ˆ[esi+0x34] = 2/3ï¼‰ï¼Œé‡å¼€çª—å£æ˜¾ç¤ºä¸å‡ºå‹¾é€‰ã€‚
+//   å¯¹ç­–ï¼šè¯·æ±‚çª—å£åˆ›å»ºåä¸€æ¬¡å»¶è¿Ÿæ ¡æ­£ï¼ˆç”±æ¶ˆæ¯å¾ªç¯ hook æ¯å¸§è½®è¯¢é©±åŠ¨ï¼‰ï¼Œ
+//   å±Šæ—¶æ§ä»¶å·²å®Œå…¨å°±ç»ªï¼Œæ— æ¡ä»¶é‡è®¾ä¸€æ¬¡å‹¾é€‰çŠ¶æ€ï¼ˆå«è§†è§‰åˆ·æ–°ï¼‰ã€‚
+static DWORD s_dwRecheckAtTick = 0;
+void EquipView_RequestDeferredRecheck() {
+    s_dwRecheckAtTick = GetTickCount() + 300;
+}
+void EquipView_OnChildNotify(CWnd* pThis, int a2, int a3, int a4);   // å‰ç½®å£°æ˜ï¼ˆå®šä¹‰åœ¨æœ¬æ–‡ä»¶ä¸‹æ–¹ï¼‰
+void EquipView_PollDeferredRecheck() {
+    const DWORD dwNow = GetTickCount();
+
+    // ---- (1) æŒ‚èµ·æ ‡è®°æ£€æŸ¥ï¼ˆä»…è¯Šæ–­ï¼›ä¸å† SetCheckedï¼‰----
+    //   [2026-09-27 ç»Ÿä¸€åŸåˆ™] æ§ä»¶çŠ¶æ€ = å”¯ä¸€çœŸç›¸æºï¼ˆç”¨æˆ·ç‚¹å‡»/ç›´æ³¨å†™å®ƒï¼‰ï¼›
+    //   æ§½ = æŒä¹…é•œåƒï¼ˆåªè·Ÿéšæ§ä»¶ï¼‰ã€‚æ­¤è·¯å¾„ä¸å†™å›è·¯å¾„ä¸€å¾‹ä¸å†å†™æ§ä»¶ï¼Œæœç»"å–æ¶ˆç”¨æˆ·ç‚¹å‡»"ã€‚
+    if (s_dwRecheckAtTick && dwNow >= s_dwRecheckAtTick) {
+        s_dwRecheckAtTick = 0;
+        if (s_pEquipViewCheck && !IsBadReadPtr(s_pEquipViewCheck, 0x6C)) {
+            __try {
+                void* pObj = s_pEquipViewCheck;
+                void* pVt = *reinterpret_cast<void**>(pObj);
+                const uintptr_t vt = reinterpret_cast<uintptr_t>(pVt);
+                if (vt >= 0x400000 && vt <= 0x10000000) {
+                    const int cur = (*reinterpret_cast<int*>((char*)pObj + 0x48) != 0) ? 1 : 0;
+                    const int want = EquipView_GetGlobalSlot();
+                    LOG_INFO("[EquipView] recheck inspect: ctrl=%d slot=%d (sync via poll)", cur, want);
+                } else { s_pEquipViewCheck = nullptr; s_pEquipViewWnd = nullptr; }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                LOG_ERROR("[EquipView] recheck SEH caught -> pointer cleared");
+                s_pEquipViewCheck = nullptr; s_pEquipViewWnd = nullptr;
+            }
+        }
+    }
+
+    // ---- (2) å¸¸é©»åŒå‘åŒæ­¥ï¼šæ§ä»¶çŠ¶æ€ vs æŒä¹…æ§½ ä¸ä¸€è‡´ -> ä»¥"æ§ä»¶"ä¸ºå‡† ----
+    //   [2026-09-27 ç‚¹å‡»å¿…è¾¾] ç”¨æˆ·ç‚¹å‡»ä¼šè®©æ§ä»¶ [+0x48] ç«‹åˆ»ç¿»è½¬ï¼›æœ¬è½®è¯¢ 300ms å†…å¿…æ•è·ï¼Œ
+    //   æ”¶é›†è¿›æŒä¹…æ§½å¹¶èµ°ä¸šåŠ¡(EquipView_OnChildNotify å†…éƒ¨å¹‚ç­‰å»é‡)ã€‚
+    //   ä¸ä¾èµ– OnCreate/OnChildNotify/0x4C1D31 ä»»ä½•é’©å­é“¾è·¯ â€”â€” å½»åº•æ¶ˆé™¤"ç‚¹äº†è‡ªåŠ¨å–æ¶ˆ"ã€‚
+    static DWORD s_dwSlotPoll = 0;
+    if (dwNow - s_dwSlotPoll >= 300) {
+        s_dwSlotPoll = dwNow;
+        if (s_pEquipViewCheck && !IsBadReadPtr(s_pEquipViewCheck, 0x6C)) {
+            __try {
+                void* pObj = s_pEquipViewCheck;
+                void* pVt = *reinterpret_cast<void**>(pObj);
+                const uintptr_t vt = reinterpret_cast<uintptr_t>(pVt);
+                if (vt >= 0x400000 && vt <= 0x10000000) {
+                    const int cur = (*reinterpret_cast<int*>((char*)pObj + 0x48) != 0) ? 1 : 0;
+                    const int slot = EquipView_GetGlobalSlot();
+                    if (cur != slot) {
+                        LOG_INFO("[EquipView] poll caught click ctrl=%d slot=%d", cur, slot);
+                        EquipView_SetGlobalSlot(cur);                        // æ”¶é›†ï¼šæ§ä»¶ -> æ§½
+                        EquipView_OnChildNotify(nullptr, 1013, 200, cur);    // ä¸šåŠ¡ï¼ˆå¹‚ç­‰å»é‡+å‘åŒ…ï¼‰
+                    }
+                } else { s_pEquipViewCheck = nullptr; s_pEquipViewWnd = nullptr; }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                LOG_ERROR("[EquipView] poll SEH caught -> pointer cleared");
+                s_pEquipViewCheck = nullptr; s_pEquipViewWnd = nullptr;
+            }
+        }
     }
 }
 
-// CUIGameOpt ¹Ø±Õ/SaveGlobal hook µ÷ÓÃÊ±Í³Ò»ÉÏ±¨ toggle ×´Ì¬
+// æ¸¸æˆè®¾ç½®çª— OnChildNotifyï¼Œå“åº”"è£…å¤‡æŸ¥çœ‹"å¤é€‰æ¡†
+// æ³¨æ„ï¼šåŸç‰ˆ OnChildNotify ç”± resolution.cpp çš„ CUIGameOpt::OnChildNotify_hook è°ƒç”¨æœ¬å‡½æ•°ã€‚
+void EquipView_OnChildNotify(CWnd* pThis, int a2, int a3, int a4) {
+    // a3==200 æ˜¯å¤é€‰æ¡†çŠ¶æ€å˜æ›´é€šçŸ¥ï¼›a2 æ˜¯è¢«ç‚¹å‡»æ§ä»¶çš„ ID
+    if (a3 == 200 && (unsigned int)a2 == kCheckEquipView) {
+        // [2026-09-27 å¹‚ç­‰ä¿®å¤] a4 = åŸç”Ÿ 0x4C1D31 ä¼ å…¥çš„"æ§ä»¶ç¿»è½¬åçœŸå®çŠ¶æ€"ï¼ˆm_bCheckedï¼‰ã€‚
+        //   æ—§å®ç°å®¢æˆ·ç«¯ !g_bAllowViewEquip ä¸æœåŠ¡ç«¯ !isAllowViewEquip() åŒé‡ç›²ç¿»è½¬ï¼š
+        //   åªè¦æœ¬åœ°ä¸æœåŠ¡ç«¯ä¸åŒæ­¥ä¸€æ¬¡ï¼ˆ0x3718 æœªè¾¾/ä¸¢åŒ…ï¼‰ï¼Œä¸¤è¾¹å°±æ°¸ä¹…é”™å¼€ï¼Œ
+        //   è¡¨ç°ä¸º"å‹¾é€‰åé‡å¼€ä»æœªå‹¾é€‰ / æç¤ºå·²å¼€å¯å´çœ‹ä¸åˆ°"ã€‚
+        //   ç°åœ¨æ¯æ¬¡é€šçŸ¥éƒ½æŠŠæ§ä»¶çœŸå®çŠ¶æ€ä½œä¸ºç›®æ ‡å€¼ä¸ŠæŠ¥ï¼ˆæœåŠ¡ç«¯å¹‚ç­‰ï¼Œé‡å¤/ä¹±åºéƒ½æ”¶æ•›ï¼‰ã€‚
+        const bool bNew = (a4 != 0);
+        LOG_INFO("[EquipView] notify a4=%d local=%d", a4, (int)g_bAllowViewEquip);
+        EquipView_SetGlobalSlot(bNew ? 1 : 0);   // [æ‰©æ§½] æ”¶é›†ï¼ˆå¹‚ç­‰ï¼›æºå¤´æ•è·å·²å†™ï¼Œæ­¤å¤„åŒä¿é™©ï¼‰
+        if (bNew == g_bAllowViewEquip) {
+            // [2026-09-27] ç‚¹å‡»æºå¤´(0x4C1D31)ä¸çª—å£ OnChildNotify é“¾å¯èƒ½å„æŠ•é€’ä¸€æ¬¡ï¼›
+            //   å€¼æœªå˜åŒ– â†’ ä¸å‘åŒ…ï¼ˆå»é‡ï¼Œé˜²æ­¢é‡å¤èŠå¤©æç¤ºï¼›ä¹Ÿæ˜¯å¹‚ç­‰æ”¶æ•›ç‚¹ï¼‰ã€‚
+            LOG_INFO("[EquipView] state unchanged, skip send");
+            return;
+        }
+        g_bAllowViewEquip = bNew;
+        g_bEquipViewDirty = false;
+        SendEquipViewToggle(bNew);
+        LOG_INFO("[EquipView] toggled + sent -> %d", (int)bNew);
+    }
+}
+
+// CUIGameOpt å…³é—­/SaveGlobal hook è°ƒç”¨æ—¶ç»Ÿä¸€ä¸ŠæŠ¥ toggle çŠ¶æ€
 void EquipView_FlushIfDirty() {
     if (g_bEquipViewDirty) {
-        SendEquipViewToggle();
+        SendEquipViewToggle(g_bAllowViewEquip);
         g_bEquipViewDirty = false;
         LOG_INFO("[EquipView] flushed toggle on close");
     }
+}
+
+// [2026-09-27 ä¿®å¤] åŸç‰ˆ"é…ç½®å­—æ®µ -> æ§ä»¶"å†™å›å‡½æ•°æ‰§è¡Œåè°ƒç”¨ï¼š
+//   åŸç‰ˆå¤é€‰æ¡†é‡å¼€ä¿æŒé "çª—å£å¯¹è±¡é‡Œçš„é…ç½®å­—æ®µï¼ˆæ”¶é›† 0x994B1B / å†™å› 0x994A41ï¼‰"ï¼Œ
+//   æˆ‘ä»¬çš„å¤é€‰æ¡†ï¼ˆç¬¬ 15 ä¸ªåˆ›å»ºï¼Œæ§½ 0xF0ï¼‰ä¸åœ¨å…¶ 12 ä¸ªæ§½ä½å†…ï¼Œä¸ä¼šè¢«åŸç‰ˆæ¢å¤ã€‚
+//   åœ¨å†™å›å‡½æ•°ï¼ˆCUISysOpt 0x994A41 / CUIGameOpt 0x993FFCï¼‰ä¹‹åæ ¡æ­£æˆ‘ä»¬çš„æ§ä»¶ï¼Œ
+//   å³å¯è®©å‹¾é€‰çŠ¶æ€åƒåŸç”Ÿä¸€æ ·"é‡å¼€ä¿æŒ"ã€‚
+void EquipView_ReassertChecked() {
+    if (!s_pEquipViewCheck) return;
+    // [2026-09-27 å´©æºƒä¿®å¤] å†™å›å‡½æ•°å¯èƒ½åœ¨"çª—å£é”€æ¯/æ¸…ç†"è·¯å¾„ä¸Šè¢«æ‰§è¡Œï¼Œ
+    //   æ­¤æ—¶æ§ä»¶å¯¹è±¡å¯èƒ½å·²å¤±æ•ˆ -> SetChecked å†…éƒ¨ `call [eax+0x20]` ä¼šè·³åˆ°åƒåœ¾åœ°å€
+    //   ï¼ˆå®æµ‹é—ªé€€ï¼šeip=0x21071000, GR2D_DX8 æ ˆï¼‰ã€‚ä¸‰é‡é˜²æŠ¤ï¼šå¯è¯»æ€§ + vtable èŒƒå›´ + SEHã€‚
+    __try {
+        void* pObj = s_pEquipViewCheck;
+        if (IsBadReadPtr(pObj, 0x6C)) { s_pEquipViewCheck = nullptr; return; }
+        void* pVt = *reinterpret_cast<void**>(pObj);
+        const uintptr_t vt = reinterpret_cast<uintptr_t>(pVt);
+        if (vt < 0x400000 || vt > 0x10000000) { s_pEquipViewCheck = nullptr; return; }
+        const int cur = (*reinterpret_cast<int*>((char*)pObj + 0x48) != 0) ? 1 : 0;
+        const int want = EquipView_GetGlobalSlot();
+        // [2026-09-27 å–æ¶ˆå™¨ä¿®å¤] å†™å›è·¯å¾„ä¸å† SetChecked â€”â€” å†™å›åœ¨å¼€çª—æµç¨‹å†…æ‰§è¡Œï¼Œ
+        //   è‹¥æ­¤åˆ»æ§½å°šæœªè¢«ç‚¹å‡»é“¾æ›´æ–°ï¼Œæ— æ¡ä»¶é‡è®¾ä¼šæŠŠçŠ¶æ€æ”¹å›ï¼ˆç—‡çŠ¶ï¼š"ç‚¹äº†è‡ªåŠ¨å–æ¶ˆ"ï¼‰ã€‚
+        //   çŠ¶æ€åŒæ­¥ç»Ÿä¸€ç”± ç›´æ³¨ AddCheckBoxï¼ˆæ§½->æ§ä»¶ï¼‰ + å¸¸é©»è½®è¯¢ï¼ˆæ§ä»¶<->æ§½ï¼Œ300msï¼‰è´Ÿè´£ã€‚
+        LOG_INFO("[EquipView] reassert inspect: cur=%d slot=%d (no visual touch)", cur, want);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        LOG_ERROR("[EquipView] ReassertChecked SEH caught -> pointer cleared");
+        s_pEquipViewCheck = nullptr;
+    }
+}
+
+// [2026-09-27] çª—å£é”€æ¯æ—¶æ¸…ç©ºæ§ä»¶æŒ‡é’ˆï¼Œé˜²æ­¢åç»­å†™å›è·¯å¾„ä½¿ç”¨æ‚¬ç©ºæŒ‡é’ˆã€‚
+void EquipView_OnWindowDestroyed() {
+    s_pEquipViewCheck = nullptr;
+    s_pEquipViewWnd = nullptr;   // [2026-09-27 ç›´æ³¨] ä¸€å¹¶æ¸…çª—å£è®°å½•
 }

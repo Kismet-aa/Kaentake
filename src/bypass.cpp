@@ -163,13 +163,13 @@ void CWvsApp::SetUp_hook() {
     reinterpret_cast<void(__thiscall*)(CConfig*, void*, void*)>(0x0049EA33)(CConfig::GetInstance(), nullptr, nullptr);
 
     // TSingleton<CActionMan>::CreateInstance()->Init();
-    // Ê×´Î Init Ê±Ñ­»·ÉÏÏŞÈÔÊÇ 162(Early ²» patch pInitLimit), Ö»Ô¤ÔØ 0-161¡£
-    // Ô­¶¯×÷±í bsName(+0) ÊÇÆô¶¯ÆÚ¶¯Ì¬³õÊ¼»¯Æ÷Ìî³äµÄ, Ê×´Î Init ºóÒÑ¾ÍĞ÷,
-    // Òò´ËÓ°×Ó±í×¢Èë±ØĞëµÈÊ×´Î Init Íê³É(¼û±¾º¯ÊıÎ²²¿ post-Init ÖØ½¨)¡£
+    // é¦–æ¬¡ Init æ—¶å¾ªç¯ä¸Šé™ä»æ˜¯ 162(Early ä¸ patch pInitLimit), åªé¢„è½½ 0-161ã€‚
+    // åŸåŠ¨ä½œè¡¨ bsName(+0) æ˜¯å¯åŠ¨æœŸåŠ¨æ€åˆå§‹åŒ–å™¨å¡«å……çš„, é¦–æ¬¡ Init åå·²å°±ç»ª,
+    // å› æ­¤å½±å­è¡¨æ³¨å…¥å¿…é¡»ç­‰é¦–æ¬¡ Init å®Œæˆ(è§æœ¬å‡½æ•°å°¾éƒ¨ post-Init é‡å»º)ã€‚
     auto pActionMan = reinterpret_cast<void*(__cdecl*)()>(0x009F9DA6)();
-    ActionTableExpand_Prepare();   // ¶¯×÷±íÀ©Èİ£º°ÑÔ­Éú±í°á½øĞÂ±í²¢À©Èİ£¨±ØĞëÔÚ Init Ö®Ç°£©
+    ActionTableExpand_Prepare();   // åŠ¨ä½œè¡¨æ‰©å®¹ï¼šæŠŠåŸç”Ÿè¡¨æ¬è¿›æ–°è¡¨å¹¶æ‰©å®¹ï¼ˆå¿…é¡»åœ¨ Init ä¹‹å‰ï¼‰
     reinterpret_cast<void(__thiscall*)(void*)>(0x00406ABD)(pActionMan);
-    ActionTableExpand_AfterInit();  // ´òÓ¡ĞÂ±íÏî£¬È·ÈÏ Init ÒÑ°´Ãû×Ö½¨ºÃÖ¡Êı¾İ
+    ActionTableExpand_AfterInit();  // æ‰“å°æ–°è¡¨é¡¹ï¼Œç¡®è®¤ Init å·²æŒ‰åå­—å»ºå¥½å¸§æ•°æ®
     // TSingleton<CAnimationDisplayer>::CreateInstance();
     reinterpret_cast<void*(__cdecl*)()>(0x009F9DFC)();
     // TSingleton<CMapleTVMan>::CreateInstance()->Init()
@@ -201,8 +201,8 @@ void CWvsApp::SetUp_hook() {
     // set_stage(pStage, nullptr);
     reinterpret_cast<void(__cdecl*)(CStage*, void*)>(0x00777347)(pStage, nullptr);
 
-    // ??? UI ??§¹???¹×??¦Å?????? Sound.wz ???? + CSoundMan ???????
-    // ???????§Ñ?? hover/click ??§¹????????
+    // ??? UI ??Ğ§???æ£º??Îµ?????? Sound.wz ???? + CSoundMan ???????
+    // ???????Ğ°?? hover/click ??Ğ§????????
     auto play_ui_sound = reinterpret_cast<void(__cdecl*)(const wchar_t*)>(0x00989588);
     play_ui_sound(L"BtMouseOver");
     play_ui_sound(L"BtMouseClick");
@@ -214,6 +214,16 @@ void CWvsApp::SetUp_hook() {
 void CWvsApp::CallUpdate_hook(int tCurTime) {
     if (m_bFirstUpdate) {
         m_tUpdateTime = tCurTime;
+        // [åŸç‰ˆå¯¹é½] CWvsApp::CallUpdate(0x009F84D0) çš„é¦–å¸§ä¸æ­¢å†™ m_tUpdateTimeï¼š
+        // åæ±‡ç¼– 0x5F8506..0x5F853F æ˜¾ç¤ºï¼ŒåŸç‰ˆè¿˜ä¼šæŠŠ 0x44/0x48/0x4C/0x50 è¿™å››ä¸ª
+        // æ—¶é—´æˆ³ä¸€å¹¶è®¾ä¸º tCurTimeï¼Œè€Œä¸”å…¨äºŒè¿›åˆ¶åªæœ‰è¿™ä¸€å¤„å†™å®ƒä»¬ã€‚æˆ‘ä»¬å¤åˆ»æ—¶æ¼äº†ï¼Œ
+        // å®ƒä»¬ä¼šæ°¸è¿œæ˜¯ 0ï¼Œå‡¡æ˜¯ç”¨ "tCurTime - è¯¥å­—æ®µ" åšåˆ°æœŸ/é—´éš”åˆ¤æ–­çš„åŸç”Ÿé€»è¾‘
+        // ï¼ˆä¾‹å¦‚ 0x5F8697 å¤„ tCurTime - [this+0x44] ä¸ n*30 ç§’çš„æ¯”è¾ƒï¼‰éƒ½ä¼š
+        // åœ¨å¯åŠ¨åç«‹åˆ»åˆ¤æˆ"æ—©å·²è¿‡æœŸ"ã€‚
+        m_tUnkTime0 = tCurTime;
+        m_tUnkTime1 = tCurTime;
+        m_tUnkTime2 = tCurTime;
+        m_tUnkTime3 = tCurTime;
         m_bFirstUpdate = 0;
     }
     while (tCurTime - m_tUpdateTime > 0) {
@@ -237,9 +247,9 @@ void CWvsApp::CallUpdate_hook(int tCurTime) {
     CashShopButton_Update();
     QuestAlertButton_Update();
     CashShopWnd_Tick();
-    ChatEmoticon_Update();   // ÁÄÌì±íÇé°ü£º°´Å¥¶ÔÆë / ĞüÍ£²¥·Å / Í·¶¥¶¯»­»ØÊÕ
-    BattleStats_Update();    // Õ½¶·Í³¼Æ£º×ó²àÈıÌ¬°´Å¥ + Îü¸½ÉËº¦Í³¼Æµ×²¿µÄ mini Ãæ°å
-    DbgBuff_PollSecondaryStat();   // [DbgBuff] buff ÉúĞ§ÖµÌ½Õë£¨Ã¿ÃëÂÖÑ¯ CTS£¬Ö»´ò±ä»¯Ïî£©
+    ChatEmoticon_Update();   // èŠå¤©è¡¨æƒ…åŒ…ï¼šæŒ‰é’®å¯¹é½ / æ‚¬åœæ’­æ”¾ / å¤´é¡¶åŠ¨ç”»å›æ”¶
+    BattleStats_Update();    // æˆ˜æ–—ç»Ÿè®¡ï¼šå·¦ä¾§ä¸‰æ€æŒ‰é’® + å¸é™„ä¼¤å®³ç»Ÿè®¡åº•éƒ¨çš„ mini é¢æ¿
+    DbgBuff_PollSecondaryStat();   // [DbgBuff] buff ç”Ÿæ•ˆå€¼æ¢é’ˆï¼ˆæ¯ç§’è½®è¯¢ CTSï¼Œåªæ‰“å˜åŒ–é¡¹ï¼‰
 }
 
 void CWvsApp::Run_hook(int* pbTerminate) {
@@ -370,22 +380,22 @@ int CLogin::SendCheckPasswordPacket_hook(char* sID, char* sPasswd) {
     return 1;
 }
 // ============================================================================
-// [2026-09-23] ¼üÅÌ½¹µã×ÔÓú ¡ª¡ª "NPC/ÈÎÎñ¶Ô»°¿ò°´¿Õ¸ñ/Y ¹Ø²»µô"µÄĞŞ·¨
+// [2026-09-23] é”®ç›˜ç„¦ç‚¹è‡ªæ„ˆ â€”â€” "NPC/ä»»åŠ¡å¯¹è¯æ¡†æŒ‰ç©ºæ ¼/Y å…³ä¸æ‰"çš„ä¿®æ³•
 // ----------------------------------------------------------------------------
-// ¿Í»§¶Ë»úÖÆ£¨IDA ÊµÖ¤£©£º
-//   1) ¶Ô»°¿òµÄ¼üÅÌ½¹µãÀ´×Ô CDialog::DoModal(0x4EDBA1) ¿ªÍ·µÄ sub_4EDBE9£º
-//        CWndMan::SetCaptureWnd(dlg+4) + CWndMan::SetFocus(dlg+4)¡£
-//   2) CWndMan::Unlink(0x9E3454)£¨ÓÉ CWnd::Destroy µ÷ÓÃ£©ÔÚ"±»Ïú»ÙµÄ´°¿ÚÕıÊÇµ±Ç°½¹µã
-//      ´°¿Ú"Ê±°Ñ m_pFocus(CWndMan+0x88) Çå 0£»m_pActiveWnd ÊÇ CWndMan+0x80¡£
-//   3) CWndMan::ProcessKey(0x9E40F1) Àï m_pFocus==0 Ê±»á SetFocus(CWndMan ×Ô¼º)£º
-//        ÏÂÒ»´Î°´¼ü => ¼üÅÌÅĞ¸øµØÍ¼²ã CField::OnKey => ¿Õ¸ñ = NPC¶Ô»°¼ü
-//        => ¶Ô»°¿ò°´¿Õ¸ñ/Y ºÁÎŞ·´Ó¦£¬ÔÙ°´Ò»´Î¿Õ¸ñ·´¶øÓÖÖØĞÂºÍ NPC Ëµ»°¡£
-//   4) m_pActiveWnd ÓÉ CWndMan ×Ô¼ºÎ¬»¤£¨¶Ô»°¿ò´ò¿ªÊ±¾ÍÊÇ¸Ã¶Ô»°¿ò£»»î¶¯´°¿Ú±»Ïú»ÙÊ±
-//      Unlink »á°²È«µØ°ÑËü¸Ä»ØÖ÷´°¿Ú£©£¬ËùÒÔÒ»¶¨ÊÇ»îÖ¸Õë£¬¿ÉÒÔÄÃÀ´"»¹½¹µã"¡£
-// ĞŞ·¨£º°´¼ü°´ÏÂÊ±£¬Èô"×îÉÏ²ãÄ£Ì¬¶Ô»°¿ò"¾ÍÊÇµ±Ç°»î¶¯´°¿Ú¡¢µ«¼üÅÌ²»ÔÚËüÉíÉÏ
-//   £¨ÇÒËüÄÚ²¿µÄ×Ó¿Ø¼ş¡ª¡ª±à¼­¿ò/ÁĞ±í¡ª¡ªÒ²Ã»ÄÃ×Å¼üÅÌ£©£¬¾ÍÓÃÔ­Éú SetFocus °Ñ¼üÅÌ»¹¸ø
-//   Õâ¸ö¶Ô»°¿ò¡£Ö»ÔÚ"Ä£Ì¬¶Ô»°¿ò == m_pActiveWnd"Ê±¶¯ÊÖ£º²»ÅöÉÌ³Ç/Ô¤ÀÀÕâÀà·ÇÄ£Ì¬´°¿Ú£¬
-//   Ò²²»»áÈ¥ÇÀ¶Ô»°¿òÄÚ²¿×Ó¿Ø¼şµÄ¼üÅÌ¡£
+// å®¢æˆ·ç«¯æœºåˆ¶ï¼ˆIDA å®è¯ï¼‰ï¼š
+//   1) å¯¹è¯æ¡†çš„é”®ç›˜ç„¦ç‚¹æ¥è‡ª CDialog::DoModal(0x4EDBA1) å¼€å¤´çš„ sub_4EDBE9ï¼š
+//        CWndMan::SetCaptureWnd(dlg+4) + CWndMan::SetFocus(dlg+4)ã€‚
+//   2) CWndMan::Unlink(0x9E3454)ï¼ˆç”± CWnd::Destroy è°ƒç”¨ï¼‰åœ¨"è¢«é”€æ¯çš„çª—å£æ­£æ˜¯å½“å‰ç„¦ç‚¹
+//      çª—å£"æ—¶æŠŠ m_pFocus(CWndMan+0x88) æ¸… 0ï¼›m_pActiveWnd æ˜¯ CWndMan+0x80ã€‚
+//   3) CWndMan::ProcessKey(0x9E40F1) é‡Œ m_pFocus==0 æ—¶ä¼š SetFocus(CWndMan è‡ªå·±)ï¼š
+//        ä¸‹ä¸€æ¬¡æŒ‰é”® => é”®ç›˜åˆ¤ç»™åœ°å›¾å±‚ CField::OnKey => ç©ºæ ¼ = NPCå¯¹è¯é”®
+//        => å¯¹è¯æ¡†æŒ‰ç©ºæ ¼/Y æ¯«æ— ååº”ï¼Œå†æŒ‰ä¸€æ¬¡ç©ºæ ¼åè€Œåˆé‡æ–°å’Œ NPC è¯´è¯ã€‚
+//   4) m_pActiveWnd ç”± CWndMan è‡ªå·±ç»´æŠ¤ï¼ˆå¯¹è¯æ¡†æ‰“å¼€æ—¶å°±æ˜¯è¯¥å¯¹è¯æ¡†ï¼›æ´»åŠ¨çª—å£è¢«é”€æ¯æ—¶
+//      Unlink ä¼šå®‰å…¨åœ°æŠŠå®ƒæ”¹å›ä¸»çª—å£ï¼‰ï¼Œæ‰€ä»¥ä¸€å®šæ˜¯æ´»æŒ‡é’ˆï¼Œå¯ä»¥æ‹¿æ¥"è¿˜ç„¦ç‚¹"ã€‚
+// ä¿®æ³•ï¼šæŒ‰é”®æŒ‰ä¸‹æ—¶ï¼Œè‹¥"æœ€ä¸Šå±‚æ¨¡æ€å¯¹è¯æ¡†"å°±æ˜¯å½“å‰æ´»åŠ¨çª—å£ã€ä½†é”®ç›˜ä¸åœ¨å®ƒèº«ä¸Š
+//   ï¼ˆä¸”å®ƒå†…éƒ¨çš„å­æ§ä»¶â€”â€”ç¼–è¾‘æ¡†/åˆ—è¡¨â€”â€”ä¹Ÿæ²¡æ‹¿ç€é”®ç›˜ï¼‰ï¼Œå°±ç”¨åŸç”Ÿ SetFocus æŠŠé”®ç›˜è¿˜ç»™
+//   è¿™ä¸ªå¯¹è¯æ¡†ã€‚åªåœ¨"æ¨¡æ€å¯¹è¯æ¡† == m_pActiveWnd"æ—¶åŠ¨æ‰‹ï¼šä¸ç¢°å•†åŸ/é¢„è§ˆè¿™ç±»éæ¨¡æ€çª—å£ï¼Œ
+//   ä¹Ÿä¸ä¼šå»æŠ¢å¯¹è¯æ¡†å†…éƒ¨å­æ§ä»¶çš„é”®ç›˜ã€‚
 // ============================================================================
 extern void* QuestAlert_TopModalDialog();
 
@@ -393,7 +403,7 @@ namespace {
 
 unsigned s_nKbdFixLogs = 0;
 
-// ¸ÃÖ¸Õë¿´ÆğÀ´»¹ÏñÒ»¸ö»î×ÅµÄ CWnd Âğ£¿Ö»¶Á vtable / m_pLayer Á½¸ö×Ö¶Î£¬ÓÃÀ´¹ıÂËĞü¿ÕÖµ¡£
+// è¯¥æŒ‡é’ˆçœ‹èµ·æ¥è¿˜åƒä¸€ä¸ªæ´»ç€çš„ CWnd å—ï¼Ÿåªè¯» vtable / m_pLayer ä¸¤ä¸ªå­—æ®µï¼Œç”¨æ¥è¿‡æ»¤æ‚¬ç©ºå€¼ã€‚
 static bool LooksLikeLiveWnd(const void* p) {
     if (!p || IsBadReadPtr(p, 0x20)) {
         return false;
@@ -405,7 +415,7 @@ static bool LooksLikeLiveWnd(const void* p) {
     const uintptr_t uVt = reinterpret_cast<uintptr_t>(pVt);
     const uintptr_t uBase = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
     if (uVt < uBase + 0x1000 || uVt >= uBase + 0xA95000) {
-        return false;   // ²»ÔÚÖ÷Ä£¿é´úÂë¶Î -> ²»ÊÇ±¾ÓÎÏ·µÄ´°¿Ú¶ÔÏó
+        return false;   // ä¸åœ¨ä¸»æ¨¡å—ä»£ç æ®µ -> ä¸æ˜¯æœ¬æ¸¸æˆçš„çª—å£å¯¹è±¡
     }
     const void* pLayer = *reinterpret_cast<const void* const*>(
             reinterpret_cast<const char*>(p) + 0x18);   // CWnd::m_pLayer
@@ -421,15 +431,15 @@ static void RepairKeyboardFocus(CWndMan* pMan, unsigned int vk) {
     void* pActive = *reinterpret_cast<void**>(pBase + 0x80);   // CWndMan::m_pActiveWnd
     void* pModal  = QuestAlert_TopModalDialog();
     if (!pModal) {
-        return;   // Ã»ÓĞÄ£Ì¬¶Ô»°¿òÊ±²»²ÎÓë¼üÅÌÍ¶µİ
+        return;   // æ²¡æœ‰æ¨¡æ€å¯¹è¯æ¡†æ—¶ä¸å‚ä¸é”®ç›˜æŠ•é€’
     }
 
     const bool bModalAlive  = LooksLikeLiveWnd(pModal);
-    char* pDlgHandler = reinterpret_cast<char*>(pModal) + 4;   // CWnd µÄ IUIMsgHandler ×Ó¶ÔÏó
+    char* pDlgHandler = reinterpret_cast<char*>(pModal) + 4;   // CWnd çš„ IUIMsgHandler å­å¯¹è±¡
     const bool bModalActive = bModalAlive && (pActive == pModal);
     const bool bFocusOnDlg  = (pFocus == pDlgHandler);
     void* pChild = bModalAlive
-            ? *reinterpret_cast<void**>(reinterpret_cast<char*>(pModal) + 0x60)  // ÒÑÈ¡µÃ½¹µãµÄ×Ó¿Ø¼ş
+            ? *reinterpret_cast<void**>(reinterpret_cast<char*>(pModal) + 0x60)  // å·²å–å¾—ç„¦ç‚¹çš„å­æ§ä»¶
             : nullptr;
     const bool bChildOwns = (pChild != nullptr && pChild == reinterpret_cast<char*>(pFocus) - 4);
 
@@ -452,6 +462,8 @@ static void RepairKeyboardFocus(CWndMan* pMan, unsigned int vk) {
 
 } // anonymous namespace
 
+// [2026-09-27] equipview.cppï¼šçª—å£å°±ç»ªåå»¶è¿Ÿé‡è®¾å¤é€‰æ¡†è§†è§‰ï¼ˆæ¯å¸§è½®è¯¢ï¼Œå†…éƒ¨æœ‰æŒ‚èµ·æ£€æŸ¥ï¼‰
+void EquipView_PollDeferredRecheck();
 
 int CWndMan::TranslateMessage_hook(
         UINT& msg,
@@ -477,8 +489,9 @@ int CWndMan::TranslateMessage_hook(
     CashShopButton_HandleMouseMessage(msg, wParam, lParam, plResult);
     QuestAlertButton_HandleMouseMessage(msg, wParam, lParam, plResult);
     BattleStats_HandleMouseMessage(msg, wParam, lParam, plResult);
+    EquipView_PollDeferredRecheck();   // [2026-09-27] è£…å¤‡æŸ¥çœ‹ï¼šçª—å£å°±ç»ªåçš„å»¶è¿Ÿè§†è§‰æ ¡æ­£ï¼ˆæ¯å¸§è½®è¯¢ï¼‰
 
-    // [2026-09-23] ¼üÅÌ½¹µã×ÔÓú£¨¼û±¾º¯ÊıÉÏ·½×¢ÊÍ¿é£©
+    // [2026-09-23] é”®ç›˜ç„¦ç‚¹è‡ªæ„ˆï¼ˆè§æœ¬å‡½æ•°ä¸Šæ–¹æ³¨é‡Šå—ï¼‰
     if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         RepairKeyboardFocus(this, static_cast<unsigned int>(wParam));
     }

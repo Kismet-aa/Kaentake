@@ -13,6 +13,15 @@ public:
     MEMBER_AT(int, 0x14, m_bWin9x)
     MEMBER_AT(int, 0x18, m_tUpdateTime)
     MEMBER_AT(int, 0x1C, m_bFirstUpdate)
+    // 原版 CWvsApp::CallUpdate(0x009F84D0) 的首帧会把 0x44/0x48/0x4C/0x50 这四个时间戳
+    // 与 m_tUpdateTime 一起对齐（反汇编实证 0x5F8506..0x5F853F，且全二进制只有这一处写它们）。
+    // 我们复刻 CallUpdate 时漏了这一笔（旧代码只写 0x18），四个字段永远是 0：
+    // 任何用 "tCurTime - 该字段" 做到期/间隔判断的原生逻辑都会当成"早已过期"。
+    // 原名未考证，按偏移保留。
+    MEMBER_AT(int, 0x44, m_tUnkTime0)
+    MEMBER_AT(int, 0x48, m_tUnkTime1)
+    MEMBER_AT(int, 0x4C, m_tUnkTime2)
+    MEMBER_AT(int, 0x50, m_tUnkTime3)
     MEMBER_AT(ZXString<char>, 0x20, m_sCmdLine)
     MEMBER_AT(int, 0x24, m_nGameStartMode)
     MEMBER_AT(int, 0x28, m_bAutoConnect)

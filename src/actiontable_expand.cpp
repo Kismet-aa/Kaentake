@@ -1369,43 +1369,25 @@ static void __fastcall MergeCharacterSprite_hook(void* pThis, void* edx,
     //    所以非真双刀一律原样交回引擎函数体，一行都不插手 ----
     //    要改某个职业，就在【这个位置】加条件，不要改全局路径。
     if (!IsDualBladePath()) {
-        // * [2026-09-25] 只读记录这次合成的【真实输入】，不改任何行为：
-        //   AHECODES+0xD0 = 动作索引 X → entry[X].nZigZag（决定输出帧数是否 2n-2）
-        //   ZArray<CActionFrame> 的 count = 从角色图实际加载到的帧数（跟肤色走）
-        //   CActionFrame+0x18..0x24 = MBR 包围盒（UpdateMBR 只算一次就锁死）
-        //   ? 这三者的组合决定"拼出来的角色摆在哪"，正是"头在地上"的落点。
-        __try {
-            int nX = -1, nZig = -99, nFrames = -1;
-            int nLayers = -1;
-            const unsigned char* pA = static_cast<const unsigned char*>(pSticker);
-            if (pA) {
-                nX = *reinterpret_cast<const int*>(pA + 0xD0);
-                if (nX >= 0 && nX < kNewTableCount) {
-                    nZig = g_newTable[nX].nZigZag;
-                }
-            }
-            if (pTmp) {
-                void* pData = *reinterpret_cast<void* const*>(pTmp);
-                if (pData) {
-                    nFrames = *reinterpret_cast<int*>(static_cast<char*>(pData) - 4);
-                    // CActionFrame+0x10 = 图层数组（ZArray 布局：+0=data，count 在 data-4）
-                    //   ---- UpdateMBR(0x401BF5) 就是遍历它求包围盒的。
-                    const char* pF0 = static_cast<const char*>(pData);
-                    void* pLayerData = *reinterpret_cast<void* const*>(pF0 + 0x10);
-                    if (pLayerData) {
-                        nLayers = *reinterpret_cast<int*>(
-                            static_cast<char*>(pLayerData) - 4);
-                    }
-                }
-            }
-            LOG_INFO("[MCS] X=%d zigzag=%d frames=%d -> out=%d layers=%d",
-                     nX, nZig, nFrames,
-                     (nZig != 0 && nFrames > 0) ? (2 * nFrames - 2) : nFrames,
-                     nLayers);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-        }
+        // [2026-09-27] 探针已撤（原 [MCS] 合成输入日志，read-only）。   }
         Real_MergeCharacterSprite(pThis, edx, pSticker, pTmp, pSlot1);
         return;
+    }
+    // [2026-09-27 修] 只保护我们注册的扩展动作（code >= kStockCount = 162）。
+    // 原生动作（0..161，含选人界面站姿/待机）的帧表本来是完好的：对它们做
+    // 空帧复用前一帧、全空则整块跳过，会把正常部件改坏 —— 实测表现为
+    // 选人界面看不到副手刀（katara 帧数天生与身体不一致，空帧判定必然命中）。
+    {
+        int nCode = -1;
+        __try {
+            nCode = *reinterpret_cast<const int*>(static_cast<const char*>(pSticker) + 0xD0);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            nCode = -1;
+        }
+        if (nCode >= 0 && nCode < kStockCount) {
+            Real_MergeCharacterSprite(pThis, edx, pSticker, pTmp, pSlot1);
+            return;
+        }
     }
     int nCount = 0;
     int nFirstBad = -1;
@@ -1735,13 +1717,7 @@ static int __fastcall MoveAction2RawAction_hook(void* pThis, void* edx, int nMA,
         // * 只在【值变化】时打：登录/选角界面那些预览像每秒调用几百次
         //   (nMA=4->code=2 / nMA=2->code=0)，固定条数上限会被它们瞬间耗光，
         //   真正攻击时的记录反而打不出来（实测 02:40:18 就把 60 条用完了）。
-        static int s_lastMA = -99999, s_lastCode = -99999, s_nNative = 0;
-        if ((nMA != s_lastMA || r != s_lastCode) && s_nNative < 400) {
-            s_lastMA = nMA;
-            s_lastCode = r;
-            ++s_nNative;
-            LOG_INFO("[M2R] nMA=%d -> code=%d (native)", nMA, r);
-        }
+        // [2026-09-27] 探针已撤（原 [M2R] 值变化日志）。
         return r;
     }
     if (Real_MoveAction2RawAction) {
@@ -1937,25 +1913,8 @@ typedef void(__thiscall* fnUserLocalSetMoveAction)(void*, int, int);
 static fnUserLocalSetMoveAction Real_UserLocalSetMoveAction =
     reinterpret_cast<fnUserLocalSetMoveAction>(0x0094A10A);
 
-static void __cdecl LogUserLocalFields(void* p) {
-    int f4E8 = 0, f4F8 = 0, f570 = 0;
-    __try {
-        f4E8 = *reinterpret_cast<int*>(static_cast<char*>(p) + 0x4E8);
-        f4F8 = *reinterpret_cast<int*>(static_cast<char*>(p) + 0x4F8);
-        f570 = *reinterpret_cast<int*>(static_cast<char*>(p) + 0x570);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return;
-    }
-    static int s_last570 = -99999, s_last4F8 = -99999, s_n = 0;
-    if ((f570 != s_last570 || f4F8 != s_last4F8) && s_n < 40) {
-        s_last570 = f570;
-        s_last4F8 = f4F8;
-        ++s_n;
-        LOG_INFO("[ULSMA] this=0x%08X 4E8=%d 4F8=%d 570=%d (570&~1=%d) %s",
-                 static_cast<unsigned>(reinterpret_cast<uintptr_t>(p)),
-                 f4E8, f4F8, f570, (f570 & ~1),
-                 ((f570 & ~1) == 10) ? "<== 引擎会把动作码强制成 proneStab(32)!" : "");
-    }
+static void __cdecl LogUserLocalFields(void* /*p*/) {
+    // [2026-09-27] 探针已撤（原 [ULSMA] 字段日志）。
 }
 
 static void __declspec(naked) UserLocalSetMoveAction_hook() {
@@ -1979,13 +1938,8 @@ typedef void(__thiscall* fnUserPrepareActionLayer)(void*, int, int, int);
 static fnUserPrepareActionLayer Real_UserPrepareActionLayer =
     reinterpret_cast<fnUserPrepareActionLayer>(0x0092EF56);
 
-static void __cdecl UserPrepareActionLayer_log(void* pThis, int a1, int a2, int a3) {
-    static int s_nUpal = 0;
-    if (s_nUpal < 400) {
-        ++s_nUpal;
-        LOG_INFO("[UPAL] user=0x%08X a1=%d a2=%d a3=%d",
-                 static_cast<unsigned>(reinterpret_cast<uintptr_t>(pThis)), a1, a2, a3);
-    }
+static void __cdecl UserPrepareActionLayer_log(void* /*pThis*/, int /*a1*/, int /*a2*/, int /*a3*/) {
+    // [2026-09-27] 探针已撤（原 [UPAL] 日志）。
 }
 
 static void __declspec(naked) UserPrepareActionLayer_hook() {
@@ -2010,13 +1964,8 @@ typedef void(__thiscall* fnSetMoveAction)(void*, int, int);
 static fnSetMoveAction Real_SetMoveAction =
     reinterpret_cast<fnSetMoveAction>(0x004520F1);
 
-static void __cdecl SetMoveAction_log(void* pThis, int a1, int a2) {
-    static int s_n = 0;
-    if (s_n < 80) {
-        ++s_n;
-        LOG_INFO("[SetMove] avatar=0x%08X a1=%d a2=%d",
-                 static_cast<unsigned>(reinterpret_cast<uintptr_t>(pThis)), a1, a2);
-    }
+static void __cdecl SetMoveAction_log(void* /*pThis*/, int /*a1*/, int /*a2*/) {
+    // [2026-09-27] 探针已撤（原 [SetMove] 日志）。
 }
 
 static void __declspec(naked) SetMoveAction_hook() {
@@ -3151,7 +3100,20 @@ void AttachActionTableExpand() {
 }
 
 // 步骤 2：必须在 CActionMan::Init 运行之前调用（见 bypass.cpp）
+// [2026-09-27] 二分开关：KAENTAKE_NO_ACTIONTABLE=1 时整个表扩展不安装（不建新表、
+// 不重定位引用、不装任何 gate/cave），完全回到原生行为。用于定位"选完角色进
+// 游戏闪退"是否由整表替换/重定位引起。
+static bool ActionTableExpand_DisabledByEnv() {
+    char sBuf[8] = {};
+    return GetEnvironmentVariableA("KAENTAKE_NO_ACTIONTABLE", sBuf, sizeof(sBuf)) > 0
+        && sBuf[0] == '1';
+}
+
 void ActionTableExpand_Prepare() {
+    if (ActionTableExpand_DisabledByEnv()) {
+        LOG_WARN("[ActionTable] DISABLED by KAENTAKE_NO_ACTIONTABLE (binary search)", 0);
+        return;
+    }
     if (g_bPrepared) {
         return;
     }

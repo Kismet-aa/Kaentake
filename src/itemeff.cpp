@@ -396,6 +396,7 @@ void* __fastcall GetCharacterImgEntry_hook(void* pThis, void* _EDX, void* pOut, 
     return CActionMan__GetCharacterImgEntry(pThis, pOut, a3);
 }
 
+// ============================================================================
 void AttachItemEffectMod() {
     ATTACH_HOOK(CUser_LoadLayer_orig, CUser_LoadLayer_hook);   // 禁原生跟随头顶任务灯泡 + 记录任务态
     ATTACH_HOOK(CUser_GetQuest_orig, CUser_GetQuest_hook);     // 任务到达提示闸门（防刷屏）
@@ -414,6 +415,7 @@ void AttachItemEffectMod() {
     ATTACH_HOOK(CItemInfo__IterateItemInfo, CItemInfo__IterateItemInfo_hook);
     // 动漫皮肤：单一手术点——加载期替换帽槽 img，不再写回 AvatarLook 帽槽
     ATTACH_HOOK(CAvatar__PrepareActionLayer, CAvatar__PrepareActionLayer_hook);
+    // [2026-09-27] 三点槽位探针已撤（Decode/SetAvatarLook hook 与安装点均移除）。
     ATTACH_HOOK(CActionMan__GetCharacterImgEntry, GetCharacterImgEntry_hook);
 }
 
