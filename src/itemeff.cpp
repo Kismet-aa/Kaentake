@@ -5,7 +5,7 @@
 #include "wvs/iteminfo.h"
 #include "wvs/util.h"
 #include "wvs/packet.h"
-#include "weather/hairsway.h"   // å¤´å‘æ‘†åŠ¨ï¼ˆåˆå¹¶è‡ª hairswayhost.cppï¼Œé¿å…ä¸åŒåœ°å€ PrepareActionLayer hook å†²çªï¼‰
+#include "weather/hairsway.h"   // Í··¢°Ú¶¯£¨ºÏ²¢×Ô hairswayhost.cpp£¬±ÜÃâÓëÍ¬µØÖ· PrepareActionLayer hook ³åÍ»£©
 #include "ztl/ztl.h"
 #include <map>
 #include <excpt.h>
@@ -16,29 +16,29 @@
 #define AVATAR_OFFSET 0x88
 
 
-// åŠ¨æ¼«çš®è‚¤è¦†ç›– IDï¼ˆå®šä¹‰äºæœ¬æ–‡ä»¶ï¼Œç¾å®¹é™¢ beautyshop.cpp å·²åºŸå¼ƒã€åŠ¨æ¼«çš®è‚¤é€»è¾‘è¿å…¥æœ¬æ–‡ä»¶ï¼‰ã€‚
-// ç”± GetCharacterImgEntry hook åœ¨"åŠ è½½æœŸ"æ›¿æ¢æœ¬æœºç©å®¶å¸½å­çš„ imgï¼Œ
-// ä¸å†™å› AvatarLook å¸½æ§½ï¼Œå› æ­¤æœåŠ¡å™¨ updateCharLook ä¸ä¼šè¦†ç›–ã€ä¹Ÿä¸ä¼šè§¦å‘åä½œå¼Šã€‚
+// ¶¯ÂşÆ¤·ô¸²¸Ç ID£¨¶¨ÒåÓÚ±¾ÎÄ¼ş£¬ÃÀÈİÔº beautyshop.cpp ÒÑ·ÏÆú¡¢¶¯ÂşÆ¤·ôÂß¼­Ç¨Èë±¾ÎÄ¼ş£©¡£
+// ÓÉ GetCharacterImgEntry hook ÔÚ"¼ÓÔØÆÚ"Ìæ»»±¾»úÍæ¼ÒÃ±×ÓµÄ img£¬
+// ²»Ğ´»Ø AvatarLook Ã±²Û£¬Òò´Ë·şÎñÆ÷ updateCharLook ²»»á¸²¸Ç¡¢Ò²²»»á´¥·¢·´×÷±×¡£
 int g_nCurrentAnimeCapOverlay = 0;
 
-// åº”ç”¨/ç§»é™¤åŠ¨æ¼«çš®è‚¤åˆ°æœ¬æœºç©å®¶ï¼šåªè®¾ç½®è¦†ç›– ID å¹¶è§¦å‘æœ¬åœ° Avatar é‡å»ºã€‚
-// animeId=0 è¡¨ç¤ºç§»é™¤è¦†ç›–ã€‚ç”±å•†åŸ"çš®è‚¤å¹»åŒ–"tabï¼ˆcashshopwndï¼‰åº”ç”¨/è¿˜åŸæ—¶è°ƒç”¨ï¼Œ
-// ä»¥åŠç™»å½•æ—¶æœåŠ¡ç«¯ä¸»åŠ¨ä¸‹å‘ï¼ˆbeauty::HandleResponse kResp_AnimeLoginï¼‰è°ƒç”¨ã€‚
+// Ó¦ÓÃ/ÒÆ³ı¶¯ÂşÆ¤·ôµ½±¾»úÍæ¼Ò£ºÖ»ÉèÖÃ¸²¸Ç ID ²¢´¥·¢±¾µØ Avatar ÖØ½¨¡£
+// animeId=0 ±íÊ¾ÒÆ³ı¸²¸Ç¡£ÓÉÉÌ³Ç"Æ¤·ô»Ã»¯"tab£¨cashshopwnd£©Ó¦ÓÃ/»¹Ô­Ê±µ÷ÓÃ£¬
+// ÒÔ¼°µÇÂ¼Ê±·şÎñ¶ËÖ÷¶¯ÏÂ·¢£¨beauty::HandleResponse kResp_AnimeLogin£©µ÷ÓÃ¡£
 void ApplyAnimeToPlayerAvatar(int animeId) {
     g_nCurrentAnimeCapOverlay = animeId;
-    // è§¦å‘æœ¬åœ° Avatar é‡å»ºï¼ˆå†…éƒ¨å·²åšç©ºæŒ‡é’ˆä¸å¼‚å¸¸ä¿æŠ¤ï¼‰
+    // ´¥·¢±¾µØ Avatar ÖØ½¨£¨ÄÚ²¿ÒÑ×ö¿ÕÖ¸ÕëÓëÒì³£±£»¤£©
     RebuildLocalAvatar();
 }
 
-// æœ¬åœ°ç©å®¶åŠ è½½æ ‡å¿—ï¼šè¿›å…¥æœ¬æœºç©å®¶ CAvatar çš„ PrepareActionLayer æ—¶ç½® trueï¼Œé€€å‡ºæ—¶æ¸… falseã€‚
-// ä»…ç”¨äºæ ‡è®°"æœ¬æœºç©å®¶"ï¼Œé©±åŠ¨ç™»å½•é‡æ–°åº”ç”¨é€»è¾‘ï¼›æ›¿æ¢é—¨æ§å·²ç”± g_bAnimeOverlayActive æ¥ç®¡ã€‚
+// ±¾µØÍæ¼Ò¼ÓÔØ±êÖ¾£º½øÈë±¾»úÍæ¼Ò CAvatar µÄ PrepareActionLayer Ê±ÖÃ true£¬ÍË³öÊ±Çå false¡£
+// ½öÓÃÓÚ±ê¼Ç"±¾»úÍæ¼Ò"£¬Çı¶¯µÇÂ¼ÖØĞÂÓ¦ÓÃÂß¼­£»Ìæ»»ÃÅ¿ØÒÑÓÉ g_bAnimeOverlayActive ½Ó¹Ü¡£
 bool g_bLocalAvatarLoading = false;
-// åŠ¨æ¼«çš®è‚¤è¦†ç›–åŠ è½½æ ‡å¿—ï¼šä»…åœ¨æœ¬æœºç©å®¶(CUserLocal)çš„ CAvatar åŠ è½½æœŸç½®ä½ã€‚
-// é€‰äºº/é¢„è§ˆç‰ˆæœ¬ç©å®¶ä¸åœ¨åœºï¼Œä¸ç½®ä½ï¼Œå„è§’è‰²æ˜¾ç¤ºè‡ªå·±æœåŠ¡ç«¯ä¸‹å‘çš„åŠ¨æ¼«å¸½æ§½ã€‚
+// ¶¯ÂşÆ¤·ô¸²¸Ç¼ÓÔØ±êÖ¾£º½öÔÚ±¾»úÍæ¼Ò(CUserLocal)µÄ CAvatar ¼ÓÔØÆÚÖÃÎ»¡£
+// Ñ¡ÈË/Ô¤ÀÀ°æ±¾Íæ¼Ò²»ÔÚ³¡£¬²»ÖÃÎ»£¬¸÷½ÇÉ«ÏÔÊ¾×Ô¼º·şÎñ¶ËÏÂ·¢µÄ¶¯ÂşÃ±²Û¡£
 bool g_bAnimeOverlayActive = false;
 
-// åŠ¨æ¼«çš®è‚¤è¦†ç›–å€¼ g_nCurrentAnimeCapOverlay ç”±æœåŠ¡ç«¯åœ¨ç™»å½•æ—¶ä¸‹å‘ï¼ˆkResp_AnimeLoginï¼‰æˆ–
-// ç¾å®¹é™¢ç‚¹"åº”ç”¨"æ—¶å›å†™ï¼Œæ¥æºä¸ºæ•°æ®åº“ char_appearanceï¼Œä¸å†ä½¿ç”¨æœ¬åœ°ç¼“å­˜æ–‡ä»¶ï¼Œä¹Ÿä¸è·Ÿè¸ª"é‡æ–°ç™»å½•"åœ°å€ã€‚
+// ¶¯ÂşÆ¤·ô¸²¸ÇÖµ g_nCurrentAnimeCapOverlay ÓÉ·şÎñ¶ËÔÚµÇÂ¼Ê±ÏÂ·¢£¨kResp_AnimeLogin£©»ò
+// ÃÀÈİÔºµã"Ó¦ÓÃ"Ê±»ØĞ´£¬À´Ô´ÎªÊı¾İ¿â char_appearance£¬²»ÔÙÊ¹ÓÃ±¾µØ»º´æÎÄ¼ş£¬Ò²²»¸ú×Ù"ÖØĞÂµÇÂ¼"µØÖ·¡£
 
 
 class CUser {
@@ -50,43 +50,43 @@ public:
     }
 };
 
-// ä»»åŠ¡ç¯æ³¡åŸç”Ÿæ€ï¼ˆä¾›å·¦ä¾§æŒ‰é’®è¯»å–ï¼Œé¿å…æ¨å¯¼ ZArrayï¼‰ï¼š
-//   g_qaAnyQuest = å½“å‰æ˜¯å¦æœ‰ä»»ä½•å¯æ¥/å¯äº¤ä»»åŠ¡ï¼ˆå¯¹åº”å¤´é¡¶ç¯æ³¡æ˜¯å¦åº”å‡ºç°ï¼‰
-//   g_qaReady    = å…¶ä¸­æ˜¯å¦å­˜åœ¨"å¯äº¤"ä»»åŠ¡ï¼ˆå›¾æ ‡ç”¨æ£•ä¹¦è€Œéç™½ç¯æ³¡ï¼‰
+// ÈÎÎñµÆÅİÔ­ÉúÌ¬£¨¹©×ó²à°´Å¥¶ÁÈ¡£¬±ÜÃâÍÆµ¼ ZArray£©£º
+//   g_qaAnyQuest = µ±Ç°ÊÇ·ñÓĞÈÎºÎ¿É½Ó/¿É½»ÈÎÎñ£¨¶ÔÓ¦Í·¶¥µÆÅİÊÇ·ñÓ¦³öÏÖ£©
+//   g_qaReady    = ÆäÖĞÊÇ·ñ´æÔÚ"¿É½»"ÈÎÎñ£¨Í¼±êÓÃ×ØÊé¶ø·Ç°×µÆÅİ£©
 bool g_qaAnyQuest = false;
 bool g_qaReady    = false;
 volatile bool g_qaAppear = false;
 
-// ç¦æ‰åŸç”Ÿ"è·Ÿéšç©å®¶å¤´é¡¶çš„ QuestAlert ç¯æ³¡"ï¼šCUser::GetQuest æ¯æ¬¡ä»»åŠ¡çŠ¶æ€å˜åŒ–æ—¶æŠŠ
-// Effect/BasicEff.img/QuestAlert/appearï¼ˆæ–°å‡ºç°ï¼‰æˆ– /defaultï¼ˆå¸¸é©»ï¼‰é€šè¿‡ LoadLayer æŒ‚åˆ°
-// ç©å®¶ CAvatar å¤´é¡¶ï¼Œå¯¼è‡´ç¯æ³¡è·Ÿéšç©å®¶ç§»åŠ¨ã€‚æ­¤å¤„ hook LoadLayerï¼Œæ‹¦æˆª uol å« "QuestAlert"
-// çš„è°ƒç”¨ï¼ŒæŒ‰çœŸå® UOLï¼ˆappear/defaultï¼Œæœ«ä½æ˜¯å­—æ¯è€Œéæ•°å­—ï¼‰å–ä¿¡å·å¹¶ç›´æ¥è¿”å›ï¼Œæ”¹ç”±
-// hudbuttons.cpp çš„å±å¹•å·¦ä¾§å›ºå®šä»»åŠ¡æŒ‰é’®æ›¿ä»£ï¼ˆç‚¹å‡» â†’ CUserLocal::ShowAutoStartQuestListï¼‰ã€‚
+// ½ûµôÔ­Éú"¸úËæÍæ¼ÒÍ·¶¥µÄ QuestAlert µÆÅİ"£ºCUser::GetQuest Ã¿´ÎÈÎÎñ×´Ì¬±ä»¯Ê±°Ñ
+// Effect/BasicEff.img/QuestAlert/appear£¨ĞÂ³öÏÖ£©»ò /default£¨³£×¤£©Í¨¹ı LoadLayer ¹Òµ½
+// Íæ¼Ò CAvatar Í·¶¥£¬µ¼ÖÂµÆÅİ¸úËæÍæ¼ÒÒÆ¶¯¡£´Ë´¦ hook LoadLayer£¬À¹½Ø uol º¬ "QuestAlert"
+// µÄµ÷ÓÃ£¬°´ÕæÊµ UOL£¨appear/default£¬Ä©Î»ÊÇ×ÖÄ¸¶ø·ÇÊı×Ö£©È¡ĞÅºÅ²¢Ö±½Ó·µ»Ø£¬¸ÄÓÉ
+// hudbuttons.cpp µÄÆÁÄ»×ó²à¹Ì¶¨ÈÎÎñ°´Å¥Ìæ´ú£¨µã»÷ ¡ú CUserLocal::ShowAutoStartQuestList£©¡£
 //
-// åŸç”ŸçŠ¶æ€æœºæ¢å¤ï¼ˆä¸¤ç‚¹ç¼ºä¸€ä¸å¯ï¼Œå¦åˆ™"ä»»åŠ¡åˆ°è¾¾"èŠå¤©æ æç¤ºä¼šæ¯å¸§é‡å¤åˆ·å±ï¼‰ï¼š
-//   1) åŸç”Ÿ CUser::GetQuest(0x95CED9) åªåœ¨ LoadLayer æˆåŠŸ(è¿”å›é 0)æ—¶æ‰å†™"æœ¬å›¾å·² appear"æ ‡å¿—
-//      this[3167]â€”â€”æ³¨æ„ 3167 æ˜¯ dword ä¸‹æ ‡ï¼Œå®é™…å­—èŠ‚åç§»ä¸º 0x317Cï¼ˆappearâ†’1 / defaultâ†’0ï¼›
-//      disasm å®è¯: mov dword ptr [eax+317Ch], 1ï¼‰ã€‚æˆ‘ä»¬ return 0 ä¼šè®©åŸç”Ÿè·³è¿‡è¯¥ç½®ä½ï¼Œæ•…æŒ‰ UOL æ‰‹åŠ¨å†™å›ã€‚
-//      ï¼ˆæ—§ä»£ç æŠŠ dword ä¸‹æ ‡ 3167 å½“å­—èŠ‚åç§»ç”¨ï¼Œå®é™…å†™åˆ° CUser+0xC5F çš„æ— å…³å†…å­˜ï¼Œæœ¬æ¬¡ä¿®æ­£ã€‚ï¼‰
-//   2) åŸç”ŸåŒä¸€æˆåŠŸåˆ†æ”¯è¿˜ä¼šæ¸… CWvsContext+0x379C / +0x37BC ä¸¤ä¸ª"ä»»åŠ¡é€šçŸ¥å¾…æç¤º"æ ‡å¿—ã€‚
-//      è¿™ä¸¤ä¸ªæ ‡å¿—æ­£æ˜¯ GetQuest å‘èŠå¤©æç¤ºçš„åˆ¤æ®ï¼ˆA è·¯å¾„æ¡ä»¶ = pCtx[0x30B0]==0 ä¸”ä¸¤è€…ä¹‹ä¸€éé›¶ï¼Œ
-//      å‘½ä¸­å³ CHATLOG_ADD + play_game_soundï¼‰ï¼›æˆ‘ä»¬ return 0 è®©åŸç”Ÿæå‰ returnï¼Œæ ‡å¿—æ°¸ä¸æ¸…é›¶
-//      â†’ æ¯å¸§ UpdateAutoQuestAlertIconâ†’GetQuest éƒ½é‡å‘æç¤ºï¼ˆèŠå¤©æ åˆ·å±ï¼‰ã€‚æ­¤å¤„å¤åˆ»åŸç”Ÿæ¸…ç†ã€‚
+// Ô­Éú×´Ì¬»ú»Ö¸´£¨Á½µãÈ±Ò»²»¿É£¬·ñÔò"ÈÎÎñµ½´ï"ÁÄÌìÀ¸ÌáÊ¾»áÃ¿Ö¡ÖØ¸´Ë¢ÆÁ£©£º
+//   1) Ô­Éú CUser::GetQuest(0x95CED9) Ö»ÔÚ LoadLayer ³É¹¦(·µ»Ø·Ç 0)Ê±²ÅĞ´"±¾Í¼ÒÑ appear"±êÖ¾
+//      this[3167]¡ª¡ª×¢Òâ 3167 ÊÇ dword ÏÂ±ê£¬Êµ¼Ê×Ö½ÚÆ«ÒÆÎª 0x317C£¨appear¡ú1 / default¡ú0£»
+//      disasm ÊµÖ¤: mov dword ptr [eax+317Ch], 1£©¡£ÎÒÃÇ return 0 »áÈÃÔ­ÉúÌø¹ı¸ÃÖÃÎ»£¬¹Ê°´ UOL ÊÖ¶¯Ğ´»Ø¡£
+//      £¨¾É´úÂë°Ñ dword ÏÂ±ê 3167 µ±×Ö½ÚÆ«ÒÆÓÃ£¬Êµ¼ÊĞ´µ½ CUser+0xC5F µÄÎŞ¹ØÄÚ´æ£¬±¾´ÎĞŞÕı¡££©
+//   2) Ô­ÉúÍ¬Ò»³É¹¦·ÖÖ§»¹»áÇå CWvsContext+0x379C / +0x37BC Á½¸ö"ÈÎÎñÍ¨Öª´ıÌáÊ¾"±êÖ¾¡£
+//      ÕâÁ½¸ö±êÖ¾ÕıÊÇ GetQuest ·¢ÁÄÌìÌáÊ¾µÄÅĞ¾İ£¨A Â·¾¶Ìõ¼ş = pCtx[0x30B0]==0 ÇÒÁ½ÕßÖ®Ò»·ÇÁã£¬
+//      ÃüÖĞ¼´ CHATLOG_ADD + play_game_sound£©£»ÎÒÃÇ return 0 ÈÃÔ­ÉúÌáÇ° return£¬±êÖ¾ÓÀ²»ÇåÁã
+//      ¡ú Ã¿Ö¡ UpdateAutoQuestAlertIcon¡úGetQuest ¶¼ÖØ·¢ÌáÊ¾£¨ÁÄÌìÀ¸Ë¢ÆÁ£©¡£´Ë´¦¸´¿ÌÔ­ÉúÇåÀí¡£
 using t_CUser_LoadLayer = int(__thiscall*)(CUser*, Ztl_bstr_t, int, USERLAYER&, int*);
 static t_CUser_LoadLayer CUser_LoadLayer_orig = reinterpret_cast<t_CUser_LoadLayer>(0x00941417);
 
-// CWvsContext å•ä¾‹æŒ‡é’ˆå˜é‡ï¼ˆä¸ addr_common.h çš„ kAddr_CWvsContext_Instance åŒå€¼ï¼‰ã€‚
+// CWvsContext µ¥ÀıÖ¸Õë±äÁ¿£¨Óë addr_common.h µÄ kAddr_CWvsContext_Instance Í¬Öµ£©¡£
 static const unsigned int kAddr_CWvsContext    = 0x00BE7918;
-// CWvsContext å†…ä¸¤ä¸ª"ä»»åŠ¡é€šçŸ¥å¾…æç¤º"æ ‡å¿—ï¼ˆGetQuest A è·¯å¾„åˆ¤æ® / LABEL_21 æ¸…é›¶ç‚¹ï¼Œdisasm å®è¯ï¼‰ã€‚
+// CWvsContext ÄÚÁ½¸ö"ÈÎÎñÍ¨Öª´ıÌáÊ¾"±êÖ¾£¨GetQuest A Â·¾¶ÅĞ¾İ / LABEL_21 ÇåÁãµã£¬disasm ÊµÖ¤£©¡£
 static const int kOffCtx_QuestNotifyA          = 0x379C;
 static const int kOffCtx_QuestNotifyB          = 0x37BC;
-// CUser å†…"æœ¬å›¾å·² appear"æ ‡å¿—ï¼ˆdwordï¼‰ã€‚
+// CUser ÄÚ"±¾Í¼ÒÑ appear"±êÖ¾£¨dword£©¡£
 static const int kOffUser_QuestAppeared        = 0x317C;
 
 int __fastcall CUser_LoadLayer_hook(CUser* pThis, void* /*edx*/, Ztl_bstr_t bsUOL, int bLeft, USERLAYER& l, int* pnRepeatStartIndex) {
     const wchar_t* bstr = bsUOL.GetBSTR();
-    // [2026-09-24 è¯Šæ–­ 14] æŒ‰ç”¨æˆ·è¦æ±‚ï¼šæ‰“å°ã€è§’è‰²å±‚å®é™…åŠ è½½çš„ img UOLã€‘ï¼ˆè¿™å°±æ˜¯"ç”¨äº†å“ªä¸ª img"ï¼‰ã€‚
-    //   åªè¯»ï¼›å‰ 8 æ¡å¿…æ‰“ï¼Œä¹‹åæ¯ 300ms æœ€å¤šä¸€æ¡ï¼Œä¸Šé™ 80 æ¡ï¼›åªç”¨ IsBadStringPtrW æŠ¤æ ã€‚
+    // [2026-09-24 Õï¶Ï 14] °´ÓÃ»§ÒªÇó£º´òÓ¡¡¾½ÇÉ«²ãÊµ¼Ê¼ÓÔØµÄ img UOL¡¿£¨Õâ¾ÍÊÇ"ÓÃÁËÄÄ¸ö img"£©¡£
+    //   Ö»¶Á£»Ç° 8 Ìõ±Ø´ò£¬Ö®ºóÃ¿ 300ms ×î¶àÒ»Ìõ£¬ÉÏÏŞ 80 Ìõ£»Ö»ÓÃ IsBadStringPtrW »¤À¸¡£
     if (bstr && !IsBadStringPtrW(bstr, 512)) {
         static int   s_nUolLog = 0;
         static DWORD s_dwUolLast = 0;
@@ -97,10 +97,10 @@ int __fastcall CUser_LoadLayer_hook(CUser* pThis, void* /*edx*/, Ztl_bstr_t bsUO
         }
     }
     if (bstr && wcsstr(bstr, L"QuestAlert") != nullptr) {
-        g_qaAnyQuest = true;   // å…œåº•ä¿¡å·ï¼ˆUAAI hook ç¼ºå¤±æ—¶ç”¨ï¼‰ï¼›æ­£å¸¸ç”± UAAI hook æŒ‰ä¸‰è¡¨è¦†ç›–
+        g_qaAnyQuest = true;   // ¶µµ×ĞÅºÅ£¨UAAI hook È±Ê§Ê±ÓÃ£©£»Õı³£ÓÉ UAAI hook °´Èı±í¸²¸Ç
         if (wcsstr(bstr, L"appear") != nullptr) {
-            g_qaAppear = true;   // è§¦å‘å·¦ä¾§æŒ‰é’®"å¼¹å‡º"è„‰å†²ä¸€æ¬¡
-            // è¯Šæ–­ï¼šç»Ÿè®¡ appear è§¦å‘èŠ‚å¥ï¼ˆåŸç”Ÿåªåœ¨"æ–°ä»»åŠ¡åˆ°è¾¾"æ—¶èµ°è¿™é‡Œï¼›é™æµ 1 ç§’ 1 æ¡ï¼‰
+            g_qaAppear = true;   // ´¥·¢×ó²à°´Å¥"µ¯³ö"Âö³åÒ»´Î
+            // Õï¶Ï£ºÍ³¼Æ appear ´¥·¢½Ú×à£¨Ô­ÉúÖ»ÔÚ"ĞÂÈÎÎñµ½´ï"Ê±×ßÕâÀï£»ÏŞÁ÷ 1 Ãë 1 Ìõ£©
             {
                 static int   s_appearCount = 0;
                 static DWORD s_appearLogTick = 0;
@@ -111,8 +111,8 @@ int __fastcall CUser_LoadLayer_hook(CUser* pThis, void* /*edx*/, Ztl_bstr_t bsUO
                     LOG_INFO("[QA] appear #%d tick=%u", s_appearCount, dwNow);
                 }
             }
-            *reinterpret_cast<int*>((char*)pThis + kOffUser_QuestAppeared) = 1;   // å¤åˆ»åŸç”Ÿï¼šæœ¬å›¾å·² appear
-            // å¤åˆ»åŸç”ŸæˆåŠŸåˆ†æ”¯çš„æ”¶å°¾ï¼šæ¸…æ‰"å¾…æç¤º"æ ‡å¿—ï¼Œå¦åˆ™èŠå¤©æ æç¤º + éŸ³æ•ˆæ¯å¸§é‡å¤ã€‚
+            *reinterpret_cast<int*>((char*)pThis + kOffUser_QuestAppeared) = 1;   // ¸´¿ÌÔ­Éú£º±¾Í¼ÒÑ appear
+            // ¸´¿ÌÔ­Éú³É¹¦·ÖÖ§µÄÊÕÎ²£ºÇåµô"´ıÌáÊ¾"±êÖ¾£¬·ñÔòÁÄÌìÀ¸ÌáÊ¾ + ÒôĞ§Ã¿Ö¡ÖØ¸´¡£
             int* pCtx = *reinterpret_cast<int**>(kAddr_CWvsContext);
             if (pCtx) {
                 int* pNotifyA = reinterpret_cast<int*>((char*)pCtx + kOffCtx_QuestNotifyA);
@@ -120,31 +120,31 @@ int __fastcall CUser_LoadLayer_hook(CUser* pThis, void* /*edx*/, Ztl_bstr_t bsUO
                 if (*pNotifyA != 0 || *pNotifyB != 0) { *pNotifyA = 0; *pNotifyB = 0; }
             }
         } else if (wcsstr(bstr, L"default") != nullptr) {
-            *reinterpret_cast<int*>((char*)pThis + kOffUser_QuestAppeared) = 0;   // å¸¸é©»æ—¶æ¸…"å·² appear"æ ‡å¿—
+            *reinterpret_cast<int*>((char*)pThis + kOffUser_QuestAppeared) = 0;   // ³£×¤Ê±Çå"ÒÑ appear"±êÖ¾
         }
-        return 0;   // ä¸æŒ‚ CAvatar å¤´é¡¶å›¾å±‚ï¼Œç¦æ‰è·Ÿéšç¯æ³¡
+        return 0;   // ²»¹Ò CAvatar Í·¶¥Í¼²ã£¬½ûµô¸úËæµÆÅİ
     }
     return CUser_LoadLayer_orig(pThis, bsUOL, bLeft, l, pnRepeatStartIndex);
 }
 
-// ä»»åŠ¡ä¸‰è¡¨çŠ¶æ€ï¼ˆCWvsContext æˆå‘˜ï¼›AddQuestList çš„ä¸‰ä¸ªåˆ†ç»„ï¼Œè¯­ä¹‰ç”±å…¶åç¼€å­—ç¬¦ä¸²å®è¯ï¼‰ï¼š
-//   0x3760 = å¯è‡ªåŠ¨æ¥å–ä»»åŠ¡ï¼ˆAddQuestList a4=0ï¼‰
-//   0x3790 = è¿›è¡Œä¸­ä»»åŠ¡ï¼ˆa4=1ï¼Œæ ‡é¢˜åç¼€ "In Progress"ï¼‰
-//   0x37B0 = å¯äº¤ä»»åŠ¡ï¼ˆa4=2ï¼Œæ ‡é¢˜åç¼€ "Pre-Completion Enabled"ï¼‰â˜… æ£•ä¹¦å›¾æ ‡ä¿¡å·
+// ÈÎÎñÈı±í×´Ì¬£¨CWvsContext ³ÉÔ±£»AddQuestList µÄÈı¸ö·Ö×é£¬ÓïÒåÓÉÆäºó×º×Ö·û´®ÊµÖ¤£©£º
+//   0x3760 = ¿É×Ô¶¯½ÓÈ¡ÈÎÎñ£¨AddQuestList a4=0£©
+//   0x3790 = ½øĞĞÖĞÈÎÎñ£¨a4=1£¬±êÌâºó×º "In Progress"£©
+//   0x37B0 = ¿É½»ÈÎÎñ£¨a4=2£¬±êÌâºó×º "Pre-Completion Enabled"£©¡ï ×ØÊéÍ¼±êĞÅºÅ
 static const int kOffCtx_QuestListAutoStart   = 0x3760;
 static const int kOffCtx_QuestListInProgress  = 0x3790;
 static const int kOffCtx_QuestListPreComplete = 0x37B0;
 
-// ä»»åŠ¡è¡¨å¿«ç…§ï¼ˆæç¤ºé—¸é—¨æ¯”è¾ƒç”¨ï¼›å¿…é¡»æ¯å¸§åˆ·æ–°ï¼Œè§ UpdateAutoQuestAlertIcon_hookï¼‰
+// ÈÎÎñ±í¿ìÕÕ£¨ÌáÊ¾Õ¢ÃÅ±È½ÏÓÃ£»±ØĞëÃ¿Ö¡Ë¢ĞÂ£¬¼û UpdateAutoQuestAlertIcon_hook£©
 static int s_prevQuestListAutoStart   = -1;
 static int s_prevQuestListPreComplete = -1;
 
-// CWvsContext::UpdateAutoQuestAlertIcon(0xA08D30) æ¯å¸§ç”± CUserLocal::Update è°ƒç”¨ï¼ŒåŸç”Ÿæ®
-// "ä¸‰è¡¨æ˜¯å¦éç©º"å†³å®šå¤´é¡¶ç¯æ³¡ã€‚è¿™é‡Œ hook å®ƒï¼Œç›´æ¥è¯»ä¸‰è¡¨æŠŠçŠ¶æ€åŒæ­¥ç»™å·¦ä¾§å›ºå®šæŒ‰é’®ï¼š
-//   g_qaAnyQuest = ä»»ä¸€è¡¨éç©ºï¼›g_qaReady = å¯äº¤è¡¨(0x37B0)éç©ºã€‚
-// å–ä»£æ—§å®ç°ï¼ˆä» GetQuest/LoadLayer é—´æ¥æ¨å¯¼ï¼Œå¹¶è¯¯è¯» CUser+14236ï¼‰ï¼šæ›´å‡†ç¡®ï¼Œ
-// ä¸”ä»»åŠ¡å…¨éƒ¨æ¸…ç©ºæ—¶ä¹Ÿèƒ½ç«‹åˆ»è®©æŒ‰é’®æ¶ˆå¤±ï¼ˆæ—§å®ç°åªåœ¨ GetQuest è¢«è°ƒç”¨æ—¶æ‰æ›´æ–°ï¼‰ã€‚
-// å®šä½ç”¨ç‰¹å¾ç ï¼ˆå…¨äºŒè¿›åˆ¶å”¯ä¸€å‘½ä¸­ 0xA08D30ï¼‰ï¼›å¤±è´¥åˆ™è·³è¿‡ï¼ŒæŒ‰é’®çŠ¶æ€é€€å› LoadLayer å…œåº•ä¿¡å·ã€‚
+// CWvsContext::UpdateAutoQuestAlertIcon(0xA08D30) Ã¿Ö¡ÓÉ CUserLocal::Update µ÷ÓÃ£¬Ô­Éú¾İ
+// "Èı±íÊÇ·ñ·Ç¿Õ"¾ö¶¨Í·¶¥µÆÅİ¡£ÕâÀï hook Ëü£¬Ö±½Ó¶ÁÈı±í°Ñ×´Ì¬Í¬²½¸ø×ó²à¹Ì¶¨°´Å¥£º
+//   g_qaAnyQuest = ÈÎÒ»±í·Ç¿Õ£»g_qaReady = ¿É½»±í(0x37B0)·Ç¿Õ¡£
+// È¡´ú¾ÉÊµÏÖ£¨´Ó GetQuest/LoadLayer ¼ä½ÓÍÆµ¼£¬²¢Îó¶Á CUser+14236£©£º¸ü×¼È·£¬
+// ÇÒÈÎÎñÈ«²¿Çå¿ÕÊ±Ò²ÄÜÁ¢¿ÌÈÃ°´Å¥ÏûÊ§£¨¾ÉÊµÏÖÖ»ÔÚ GetQuest ±»µ÷ÓÃÊ±²Å¸üĞÂ£©¡£
+// ¶¨Î»ÓÃÌØÕ÷Âë£¨È«¶ş½øÖÆÎ¨Ò»ÃüÖĞ 0xA08D30£©£»Ê§°ÜÔòÌø¹ı£¬°´Å¥×´Ì¬ÍË»Ø LoadLayer ¶µµ×ĞÅºÅ¡£
 using t_UpdateAutoQuestAlertIcon = void(__thiscall*)(void*);
 static t_UpdateAutoQuestAlertIcon UpdateAutoQuestAlertIcon_orig = nullptr;
 
@@ -160,21 +160,21 @@ void __fastcall UpdateAutoQuestAlertIcon_hook(void* pThis, void* /*edx*/) {
                      || (nAuto != 0);
     g_qaReady    = bReady;
     g_qaAnyQuest = bAny;
-    // ä»»åŠ¡è¡¨å¿«ç…§ï¼šæ¯å¸§åœ¨æœ¬ hookï¼ˆorig ä¹‹åï¼‰åˆ·æ–°ã€‚GetQuest hook è¯»å®ƒåš"æœ¬å¸§ vs ä¸Šä¸€å¸§"æ¯”è¾ƒï¼Œ
-    // å› æ­¤å¿…é¡»åœ¨ GetQuest ä¹‹åå†™ï¼Œå¦åˆ™é—¸é—¨æ°¸è¿œåˆ¤ä¸å‡ºå¢é•¿ã€‚
+    // ÈÎÎñ±í¿ìÕÕ£ºÃ¿Ö¡ÔÚ±¾ hook£¨orig Ö®ºó£©Ë¢ĞÂ¡£GetQuest hook ¶ÁËü×ö"±¾Ö¡ vs ÉÏÒ»Ö¡"±È½Ï£¬
+    // Òò´Ë±ØĞëÔÚ GetQuest Ö®ºóĞ´£¬·ñÔòÕ¢ÃÅÓÀÔ¶ÅĞ²»³öÔö³¤¡£
     s_prevQuestListAutoStart   = nAuto;
     s_prevQuestListPreComplete = nPre;
 }
 
 // ============================================================
-// ä»»åŠ¡åˆ°è¾¾æç¤ºé—¸é—¨ï¼ˆæ ¹æ²»èŠå¤©æ åˆ·å±ï¼‰
+// ÈÎÎñµ½´ïÌáÊ¾Õ¢ÃÅ£¨¸ùÖÎÁÄÌìÀ¸Ë¢ÆÁ£©
 // ------------------------------------------------------------
-// åŸç”Ÿ A è·¯å¾„åªçœ‹ "å¾…æç¤ºæ ‡å¿—" éé›¶å°±å‘æç¤º(SP_4065)+éŸ³æ•ˆï¼Œå…¶"åªæç¤ºä¸€æ¬¡"ä¾èµ–
-// LoadLayer æˆåŠŸæŒ‚å›¾å±‚çš„åˆ†æ”¯ï¼ˆè¢«æœ¬æ’ä»¶æ‹¦æˆªåä¸æˆç«‹ï¼‰ï¼›è€Œè¿™ä¸¤ä¸ªæ ‡å¿—è¿˜ä¼šè¢«
-// CUserLocal::Update æ¯ 10 ç§’ä¸€æ¬¡çš„ sub_A08C3C -> sub_A08C7E åå¤ç½®ä½ã€‚
-// å› æ­¤è¿™é‡Œä¸å†è¢«åŠ¨ä¾èµ–æ¸…æ ‡å¿—ï¼Œè€Œæ˜¯ä¸»åŠ¨åˆ¤å®š"æ˜¯å¦çœŸçš„æœ‰æ–°ä»»åŠ¡åˆ°è¾¾"ï¼š
-//   å¯æ¥è¡¨(CWvsContext+0x3760) æˆ– å¯äº¤è¡¨(CWvsContext+0x37B0) æ•°å€¼å˜å¤§ â†’ æ”¾è¡Œä¸€æ¬¡æç¤ºï¼›
-//   å…¶ä½™æ—¶åˆ»æ¸…æ‰å¾…æç¤ºæ ‡å¿—(0x379C/0x37BC)ï¼Œä½¿åŸç”Ÿ A è·¯å¾„ä¸è¿›å…¥ã€‚
+// Ô­Éú A Â·¾¶Ö»¿´ "´ıÌáÊ¾±êÖ¾" ·ÇÁã¾Í·¢ÌáÊ¾(SP_4065)+ÒôĞ§£¬Æä"Ö»ÌáÊ¾Ò»´Î"ÒÀÀµ
+// LoadLayer ³É¹¦¹ÒÍ¼²ãµÄ·ÖÖ§£¨±»±¾²å¼şÀ¹½Øºó²»³ÉÁ¢£©£»¶øÕâÁ½¸ö±êÖ¾»¹»á±»
+// CUserLocal::Update Ã¿ 10 ÃëÒ»´ÎµÄ sub_A08C3C -> sub_A08C7E ·´¸´ÖÃÎ»¡£
+// Òò´ËÕâÀï²»ÔÙ±»¶¯ÒÀÀµÇå±êÖ¾£¬¶øÊÇÖ÷¶¯ÅĞ¶¨"ÊÇ·ñÕæµÄÓĞĞÂÈÎÎñµ½´ï"£º
+//   ¿É½Ó±í(CWvsContext+0x3760) »ò ¿É½»±í(CWvsContext+0x37B0) ÊıÖµ±ä´ó ¡ú ·ÅĞĞÒ»´ÎÌáÊ¾£»
+//   ÆäÓàÊ±¿ÌÇåµô´ıÌáÊ¾±êÖ¾(0x379C/0x37BC)£¬Ê¹Ô­Éú A Â·¾¶²»½øÈë¡£
 // ============================================================
 using t_CUser_GetQuest = void(__thiscall*)(CUser*);
 static t_CUser_GetQuest CUser_GetQuest_orig = reinterpret_cast<t_CUser_GetQuest>(0x0095CED9);
@@ -187,16 +187,16 @@ void __fastcall CUser_GetQuest_hook(CUser* pThis, void* /*edx*/) {
         const int nPre     = *reinterpret_cast<int*>(ctx + kOffCtx_QuestListPreComplete);
         const int nNotifyA = *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyA);
         const int nNotifyB = *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyB);
-        // å¿«ç…§ç”± UpdateAutoQuestAlertIcon_hook æ¯å¸§åˆ·æ–°ï¼›æ­¤å¤„åªåš"æœ¬å¸§ vs ä¸Šä¸€å¸§"æ¯”è¾ƒ
+        // ¿ìÕÕÓÉ UpdateAutoQuestAlertIcon_hook Ã¿Ö¡Ë¢ĞÂ£»´Ë´¦Ö»×ö"±¾Ö¡ vs ÉÏÒ»Ö¡"±È½Ï
         const bool bNew = (nAuto > s_prevQuestListAutoStart)
                        || (nPre  > s_prevQuestListPreComplete);
         if (!bNew && (nNotifyA != 0 || nNotifyB != 0)) {
-            // ä¸æ˜¯æ–°ä»»åŠ¡åˆ°è¾¾ï¼šæ¸…æ ‡å¿— â†’ åŸç”Ÿ A è·¯å¾„ä¸è¿›å…¥ â†’ ä¸æç¤ºï¼ˆé˜²åˆ·å±ï¼‰
+            // ²»ÊÇĞÂÈÎÎñµ½´ï£ºÇå±êÖ¾ ¡ú Ô­Éú A Â·¾¶²»½øÈë ¡ú ²»ÌáÊ¾£¨·ÀË¢ÆÁ£©
             *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyA) = 0;
             *reinterpret_cast<int*>(ctx + kOffCtx_QuestNotifyB) = 0;
         }
         if (bNew || nNotifyA != 0 || nNotifyB != 0) {
-            // é™æµï¼šæœ€å¤š 1 ç§’ 1 æ¡ï¼ˆnew=1 å¿…æ‰“ï¼‰ï¼Œé¿å…é«˜é¢‘å±è”½æ—¶åˆ·çˆ†æ—¥å¿—
+            // ÏŞÁ÷£º×î¶à 1 Ãë 1 Ìõ£¨new=1 ±Ø´ò£©£¬±ÜÃâ¸ßÆµÆÁ±ÎÊ±Ë¢±¬ÈÕÖ¾
             static DWORD s_notifyLogTick = 0;
             const DWORD dwLogNow = GetTickCount();
             if (bNew || dwLogNow - s_notifyLogTick > 1000) {
@@ -212,19 +212,19 @@ void __fastcall CUser_GetQuest_hook(CUser* pThis, void* /*edx*/) {
 
 static std::map<int, IWzPropertyPtr> g_mPropItemEffect;
 
-// åŠ¨æ¼«çš®è‚¤ï¼šåŠ è½½æœŸæ›¿æ¢æ‰€éœ€çš„åŸå§‹å‡½æ•°æŒ‡é’ˆï¼ˆATTACH_HOOK ä¼šæ”¹å†™ä¸º trampolineï¼‰
+// ¶¯ÂşÆ¤·ô£º¼ÓÔØÆÚÌæ»»ËùĞèµÄÔ­Ê¼º¯ÊıÖ¸Õë£¨ATTACH_HOOK »á¸ÄĞ´Îª trampoline£©
 static auto CItemInfo__IterateItemInfo = reinterpret_cast<int(__thiscall*)(CItemInfo*)>(0x005CA71C);
-// CAvatar::PrepareActionLayerï¼ˆ0x453AD1ï¼Œ__thiscallï¼Œ3 ä¸ªå‚æ•°ï¼‰
+// CAvatar::PrepareActionLayer£¨0x453AD1£¬__thiscall£¬3 ¸ö²ÎÊı£©
 static auto CAvatar__PrepareActionLayer = reinterpret_cast<void(__thiscall*)(CAvatar*, int, int, int)>(0x00453AD1);
-// CAvatar::PrepareActionLayer çœŸå®ç­¾åï¼ˆ__fastcallï¼Œå« this å…± 5 ä¸ªå‚æ•°ï¼‰ï¼š
-//   void __fastcall PrepareActionLayer(CAvatar* this, int a2/*edx æ§½, å‡½æ•°å†…é€»è¾‘æœªä½¿ç”¨*/, int i/*åŠ¨ä½œé€Ÿåº¦, å†…éƒ¨ clamp åˆ° [2,10]*/, int a4/*é€Ÿåº¦, clamp [70,140]*/, void* a5/*ä»…åšéç©ºåˆ¤æ–­, ä»ä¸è§£å¼•ç”¨, ä¼  nullptr å®‰å…¨*/)
-// åŠ¨ä½œç ç”±å‡½æ•°å†…éƒ¨ sub_451E4C æŒ‰ CAvatar å½“å‰çœŸå®å§¿æ€è‡ªåŠ¨è®¡ç®—ï¼Œæ— éœ€å¤–éƒ¨ä¼ å…¥ï¼Œæ•…è£¸è°ƒæ—¶æ— éœ€å†™æ­»åŠ¨ä½œç ã€‚
+// CAvatar::PrepareActionLayer ÕæÊµÇ©Ãû£¨__fastcall£¬º¬ this ¹² 5 ¸ö²ÎÊı£©£º
+//   void __fastcall PrepareActionLayer(CAvatar* this, int a2/*edx ²Û, º¯ÊıÄÚÂß¼­Î´Ê¹ÓÃ*/, int i/*¶¯×÷ËÙ¶È, ÄÚ²¿ clamp µ½ [2,10]*/, int a4/*ËÙ¶È, clamp [70,140]*/, void* a5/*½ö×ö·Ç¿ÕÅĞ¶Ï, ´Ó²»½âÒıÓÃ, ´« nullptr °²È«*/)
+// ¶¯×÷ÂëÓÉº¯ÊıÄÚ²¿ sub_451E4C °´ CAvatar µ±Ç°ÕæÊµ×ËÌ¬×Ô¶¯¼ÆËã£¬ÎŞĞèÍâ²¿´«Èë£¬¹ÊÂãµ÷Ê±ÎŞĞèĞ´ËÀ¶¯×÷Âë¡£
 static auto CAvatar__PrepareActionLayerEx = reinterpret_cast<void(__fastcall*)(CAvatar*, void*, int, int, void*)>(0x00453AD1);
-// CAvatar::ClearActionLayerï¼ˆ0x453A29ï¼Œ__thiscallï¼›å‚æ•°ä¸ºå±‚æ ‡è®°/æ§½ç´¢å¼•ï¼Œ0=å…¨éƒ¨ï¼‰
-// å¿…é¡»å…ˆåœ¨ PrepareActionLayer ä¹‹å‰è°ƒç”¨ï¼Œå¦åˆ™ä¼šå¤ç”¨å·²ç¼“å­˜çš„ CActionï¼Œ
-// ä¸ä¼šä¸‹é’»åˆ° GetCharacterImgEntryï¼ŒåŠ¨æ¼«çš®è‚¤ img æ›¿æ¢ hook æ°¸ä¸è§¦å‘ã€‚
+// CAvatar::ClearActionLayer£¨0x453A29£¬__thiscall£»²ÎÊıÎª²ã±ê¼Ç/²ÛË÷Òı£¬0=È«²¿£©
+// ±ØĞëÏÈÔÚ PrepareActionLayer Ö®Ç°µ÷ÓÃ£¬·ñÔò»á¸´ÓÃÒÑ»º´æµÄ CAction£¬
+// ²»»áÏÂ×êµ½ GetCharacterImgEntry£¬¶¯ÂşÆ¤·ô img Ìæ»» hook ÓÀ²»´¥·¢¡£
 static auto CAvatar__ClearActionLayer = reinterpret_cast<void(__thiscall*)(CAvatar*, int)>(0x00453A29);
-// CActionMan::GetCharacterImgEntryï¼ˆ0x40A2C7ï¼Œ__thiscallï¼›a3=è£…å¤‡ IDï¼‰
+// CActionMan::GetCharacterImgEntry£¨0x40A2C7£¬__thiscall£»a3=×°±¸ ID£©
 static auto CActionMan__GetCharacterImgEntry = reinterpret_cast<void*(__thiscall*)(void*, void*, int)>(0x0040A2C7);
 
 
@@ -236,7 +236,7 @@ int __fastcall CItemInfo__IterateItemInfo_hook(CItemInfo* pThis, void* _EDX) {
 void UpdateItemEff(CUser* pUser) {
     if (!pUser) return;
     CAvatar* pAvatar = &pUser->m_CAvatar;
-    if (!pAvatar->m_pCustomData) return; // m_pCustomData hijack m_bBlinking; native CAvatar  m_pCustomData hijack m_bBlinking; native CAvatar æ­¤å­—æ®µä¸º 0
+    if (!pAvatar->m_pCustomData) return; // m_pCustomData hijack m_bBlinking; native CAvatar  m_pCustomData hijack m_bBlinking; native CAvatar ´Ë×Ö¶ÎÎª 0
     for (auto i = 0; i < 60; ++i) {
         int nItemID = pAvatar->m_avatarLook.anHairEquip[i];
         auto pItemEffectLayer = &pAvatar->m_pCustomData->aItemEffectLayer[i];
@@ -270,8 +270,8 @@ void UpdateItemEff(CUser* pUser) {
     }
 }
 
-// SEH å¤–åŒ…å£³ï¼šUpdateItemEff å†…å« IWzPropertyPtr/Ztl_bstr_t ç­‰æœ‰ææ„å¯¹è±¡ï¼Œä¸èƒ½å†…åµŒ __tryï¼ˆC2712ï¼‰ã€‚
-// SafeUpdateItemEff å‚æ•°ä¸º CUser* åŸå§‹æŒ‡é’ˆï¼ˆPODï¼‰ï¼Œåœ¨å…¶ä½œç”¨åŸŸå†…ç”¨ __try åŒ…è£¹è°ƒç”¨ï¼Œæ—  C2712 å†²çªã€‚
+// SEH Íâ°ü¿Ç£ºUpdateItemEff ÄÚº¬ IWzPropertyPtr/Ztl_bstr_t µÈÓĞÎö¹¹¶ÔÏó£¬²»ÄÜÄÚÇ¶ __try£¨C2712£©¡£
+// SafeUpdateItemEff ²ÎÊıÎª CUser* Ô­Ê¼Ö¸Õë£¨POD£©£¬ÔÚÆä×÷ÓÃÓòÄÚÓÃ __try °ü¹üµ÷ÓÃ£¬ÎŞ C2712 ³åÍ»¡£
 static int LogUpdateItemEffCrash(EXCEPTION_POINTERS* ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     void* addr = ep->ExceptionRecord->ExceptionAddress;
@@ -290,11 +290,11 @@ static void SafeUpdateItemEff(CUser* pUser) {
     __try {
         UpdateItemEff(pUser);
     } __except (LogUpdateItemEffCrash(GetExceptionInformation())) {
-        // åæ‰å¼‚å¸¸ï¼Œé˜»æ­¢è¿›ç¨‹å´©æºƒ
+        // ÍÌµôÒì³££¬×èÖ¹½ø³Ì±ÀÀ£
     }
 }
 
-// å–æœ¬æœºç©å®¶ CAvatar æŒ‡é’ˆï¼šCUserLocal å•ä¾‹åœ¨ 0x00BEBF98ï¼Œå…¶ CAvatar ä½äº +0x88
+// È¡±¾»úÍæ¼Ò CAvatar Ö¸Õë£ºCUserLocal µ¥ÀıÔÚ 0x00BEBF98£¬Æä CAvatar Î»ÓÚ +0x88
 static void* GetLocalCAvatar() {
     void* pUserLocal = nullptr;
     __try { pUserLocal = *reinterpret_cast<void**>(0x00BEBF98); } __except (EXCEPTION_EXECUTE_HANDLER) { pUserLocal = nullptr; }
@@ -302,19 +302,19 @@ static void* GetLocalCAvatar() {
     return reinterpret_cast<unsigned char*>(pUserLocal) + AVATAR_OFFSET;
 }
 
-// è§¦å‘æœ¬æœºç©å®¶ Avatar å…¨é‡é‡å»ºï¼šæ¸…ç©ºå·²ç¼“å­˜åŠ¨ä½œå±‚åè°ƒç”¨ CAvatar::PrepareActionLayerã€‚
-// åŠ è½½æœŸå†… PrepareActionLayer_hook ä¼šç»Ÿä¸€å¤„ç†"å¸½æ§½ä¸´æ—¶å†™å…¥"ï¼ˆå«ä¸æˆ´å¸½å­åœºæ™¯ï¼‰ï¼Œ
-// æŠŠå¸½æ§½ img æ›¿æ¢æˆåŠ¨æ¼«çš®è‚¤ï¼ˆæœªç©¿æˆ´ä¹Ÿå¼ºåˆ¶æ˜¾ç¤ºï¼‰ã€‚
+// ´¥·¢±¾»úÍæ¼Ò Avatar È«Á¿ÖØ½¨£ºÇå¿ÕÒÑ»º´æ¶¯×÷²ãºóµ÷ÓÃ CAvatar::PrepareActionLayer¡£
+// ¼ÓÔØÆÚÄÚ PrepareActionLayer_hook »áÍ³Ò»´¦Àí"Ã±²ÛÁÙÊ±Ğ´Èë"£¨º¬²»´÷Ã±×Ó³¡¾°£©£¬
+// °ÑÃ±²Û img Ìæ»»³É¶¯ÂşÆ¤·ô£¨Î´´©´÷Ò²Ç¿ÖÆÏÔÊ¾£©¡£
 void RebuildLocalAvatar() {
     CAvatar* pAvatar = reinterpret_cast<CAvatar*>(GetLocalCAvatar());
     if (!pAvatar) return;
     __try {
-        // å…ˆæ¸…ç©ºå·²ç¼“å­˜åŠ¨ä½œå±‚ï¼Œç¡®ä¿ä¸‹æ¬¡ PrepareActionLayer ä¼šä¸‹é’»åˆ° GetCharacterImgEntry è§¦å‘è¦†ç›– hook
+        // ÏÈÇå¿ÕÒÑ»º´æ¶¯×÷²ã£¬È·±£ÏÂ´Î PrepareActionLayer »áÏÂ×êµ½ GetCharacterImgEntry ´¥·¢¸²¸Ç hook
         CAvatar__ClearActionLayer(pAvatar, 0);
-        // åº”ç”¨åä¸»åŠ¨å€Ÿé“é‡ç»˜ä¸€æ¬¡æœ¬æœºè§’è‰²ï¼šç›´æ¥è§¦å‘ CAvatar::PrepareActionLayerï¼Œ
-        // ç­‰ä»·äºæ¸¸æˆè‡ªèº«"åŠ¨ä¸€ä¸‹"æ—¶æ‰€èµ°çš„æ ¸å¿ƒé€»è¾‘ï¼Œä½¿ anime å¸½è¦†ç›–ç«‹å³å¥—ç”¨ï¼Œæ— éœ€æ‰‹åŠ¨ç§»åŠ¨ã€‚
-        // åŠ¨ä½œç ç”± CAvatar å½“å‰å§¿æ€è‡ªåŠ¨è®¡ç®—ï¼ˆéå†™æ­»ï¼‰ï¼Œè°ƒç”¨çº¦å®š __fastcall ä¸”å‚æ•°å®‰å…¨ã€‚
-        // å‡½æ•°å¼€å¤´æ£€æŸ¥ *(CAvatar+312)==0 æ‰é‡ç»˜ï¼›ä¸´æ—¶ç½® 0 å€Ÿé“ä¸€æ¬¡åç«‹å³è¿˜åŸï¼Œä¸å½±å“å…¶å®ƒé€»è¾‘ã€‚
+        // Ó¦ÓÃºóÖ÷¶¯½èµÀÖØ»æÒ»´Î±¾»ú½ÇÉ«£ºÖ±½Ó´¥·¢ CAvatar::PrepareActionLayer£¬
+        // µÈ¼ÛÓÚÓÎÏ·×ÔÉí"¶¯Ò»ÏÂ"Ê±Ëù×ßµÄºËĞÄÂß¼­£¬Ê¹ anime Ã±¸²¸ÇÁ¢¼´Ì×ÓÃ£¬ÎŞĞèÊÖ¶¯ÒÆ¶¯¡£
+        // ¶¯×÷ÂëÓÉ CAvatar µ±Ç°×ËÌ¬×Ô¶¯¼ÆËã£¨·ÇĞ´ËÀ£©£¬µ÷ÓÃÔ¼¶¨ __fastcall ÇÒ²ÎÊı°²È«¡£
+        // º¯Êı¿ªÍ·¼ì²é *(CAvatar+312)==0 ²ÅÖØ»æ£»ÁÙÊ±ÖÃ 0 ½èµÀÒ»´ÎºóÁ¢¼´»¹Ô­£¬²»Ó°ÏìÆäËüÂß¼­¡£
         int* pGate = reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(pAvatar) + 312);
         int nSavedGate = *pGate;
         *pGate = 0;
@@ -326,17 +326,17 @@ void RebuildLocalAvatar() {
 
 
 void __fastcall CAvatar__PrepareActionLayer_hook(CAvatar* pThis, void* _EDX, int a2, int i, int a4) {
-    // --- hair-swayï¼ˆåˆå¹¶è‡ª hairswayhost.cppï¼›æœ¬åœ°å€å·²è¢« itemeff å•ç‹¬ hookï¼Œæ•…ä¸é‡å¤æŒ‚ï¼‰---
+    // --- hair-sway£¨ºÏ²¢×Ô hairswayhost.cpp£»±¾µØÖ·ÒÑ±» itemeff µ¥¶À hook£¬¹Ê²»ÖØ¸´¹Ò£©---
     int hsHairId = 0;
     bool bHaveHair = false;
     __try { hsHairId = pThis->m_avatarLook.anHairEquip[0]; bHaveHair = true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { bHaveHair = false; }
     bool bSway = bHaveHair && HairSway_Applies(pThis, hsHairId);
     bool bLocal = (reinterpret_cast<uintptr_t>(pThis) == reinterpret_cast<uintptr_t>(GetLocalCAvatar()));
-// åŠ¨æ¼«çš®è‚¤è¦†ç›–åŠ è½½æ ‡å¿—ï¼šä»…åœ¨æœ¬æœºç©å®¶(CUserLocal)çš„ CAvatar åŠ è½½æœŸç½®ä½ã€‚
-    // é€‰äºº/é¢„è§ˆç•Œé¢ï¼šæœ¬æœºç©å®¶å°šæœªåˆ›å»º(GetLocalCAvatar ä¸º null)ï¼Œæ­¤æ—¶æ¯ä¸ªè§’è‰²éƒ½åº”æ˜¾ç¤º
-    // è‡ªå·±ä»æœåŠ¡ç«¯éšå¤–è§‚ä¸‹å‘çš„åŠ¨æ¼«å¸½æ§½(addCharEntry -> addCharLook(...,true) å·²å†™å…¥å„è‡ªå¸½æ§½)ï¼Œ
-    // ä¸èƒ½å¥—ç”¨å…¨å±€ g_nCurrentAnimeCapOverlayï¼Œå¦åˆ™ä¼šå¯¼è‡´"åŒä¸€è´¦å·ä¸‹å…¶ä»–è§’è‰²ä¹Ÿæ˜¾ç¤ºæœ¬æœºçš®è‚¤"ã€‚
+// ¶¯ÂşÆ¤·ô¸²¸Ç¼ÓÔØ±êÖ¾£º½öÔÚ±¾»úÍæ¼Ò(CUserLocal)µÄ CAvatar ¼ÓÔØÆÚÖÃÎ»¡£
+    // Ñ¡ÈË/Ô¤ÀÀ½çÃæ£º±¾»úÍæ¼ÒÉĞÎ´´´½¨(GetLocalCAvatar Îª null)£¬´ËÊ±Ã¿¸ö½ÇÉ«¶¼Ó¦ÏÔÊ¾
+    // ×Ô¼º´Ó·şÎñ¶ËËæÍâ¹ÛÏÂ·¢µÄ¶¯ÂşÃ±²Û(addCharEntry -> addCharLook(...,true) ÒÑĞ´Èë¸÷×ÔÃ±²Û)£¬
+    // ²»ÄÜÌ×ÓÃÈ«¾Ö g_nCurrentAnimeCapOverlay£¬·ñÔò»áµ¼ÖÂ"Í¬Ò»ÕËºÅÏÂÆäËû½ÇÉ«Ò²ÏÔÊ¾±¾»úÆ¤·ô"¡£
     bool bApplyAnime = bLocal && (g_nCurrentAnimeCapOverlay != 0);
 
     bool bTempSet = false;
@@ -344,9 +344,9 @@ void __fastcall CAvatar__PrepareActionLayer_hook(CAvatar* pThis, void* _EDX, int
     int nSavedHat = 0;
     if (bApplyAnime) {
         g_bAnimeOverlayActive = true;
-        // ä¸æˆ´å¸½å­æ—¶æ¸¸æˆä¸ä¼šåŠ è½½å¸½å›¾å±‚â†’GetCharacterImgEntry ä¸è¢«è°ƒç”¨â†’åŠ¨æ¼«çš®è‚¤ä¸æ˜¾ç¤ºã€‚
-        // è¿™é‡Œä¸´æ—¶æŠŠå¸½æ§½å†™æˆ anime å¸½ IDï¼ŒåŠ è½½å®Œè¿˜åŸï¼ˆåŒæ­¥æ“ä½œï¼Œä¸ç¢°ç½‘ç»œ/ä¸è§¦å‘åä½œå¼Šï¼‰ã€‚
-        // å¸½æ§½åç§» CAvatar+0x21ï¼ˆ= m_avatarLook(0x4) + kAL_Hat(0x1D)ï¼‰ã€‚
+        // ²»´÷Ã±×ÓÊ±ÓÎÏ·²»»á¼ÓÔØÃ±Í¼²ã¡úGetCharacterImgEntry ²»±»µ÷ÓÃ¡ú¶¯ÂşÆ¤·ô²»ÏÔÊ¾¡£
+        // ÕâÀïÁÙÊ±°ÑÃ±²ÛĞ´³É anime Ã± ID£¬¼ÓÔØÍê»¹Ô­£¨Í¬²½²Ù×÷£¬²»ÅöÍøÂç/²»´¥·¢·´×÷±×£©¡£
+        // Ã±²ÛÆ«ÒÆ CAvatar+0x21£¨= m_avatarLook(0x4) + kAL_Hat(0x1D)£©¡£
         pHat = reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(pThis) + 0x21);
         nSavedHat = *pHat;
         if (nSavedHat == 0) {
@@ -356,39 +356,39 @@ void __fastcall CAvatar__PrepareActionLayer_hook(CAvatar* pThis, void* _EDX, int
     }
 
     if (bLocal) g_bLocalAvatarLoading = true;
-    // â˜…â˜… [2026-09-24 æ”¶çª„ä¿æŠ¤å¥—] åŸæ¥è¿™é‡Œçš„ __try/__except æŠŠã€æ•´ä¸ªåŸç”Ÿ
-    //    CAvatar::PrepareActionLayerã€‘åŒ…ä½ï¼Œå¹¶å¯¹æ‰€æœ‰è§’è‰²åæ‰å¼‚å¸¸ â€”â€”
-    //    ç­‰äºæŠŠ"æ‰€æœ‰è§’è‰²åŠ¨ä½œå±‚å‡†å¤‡"çš„å¤±è´¥é™é»˜æ‰ï¼ˆåŠ¨ä½œå±‚åœåœ¨åŠæˆå“ã€æ—¥å¿—æ— ç—•ï¼‰ã€‚
-    //    ç°åœ¨åªä¿æŠ¤ã€æˆ‘ä»¬è‡ªå·±åŠ çš„ä¸¤æ®µã€‘ï¼šhair-sway çš„ BeginLayerï¼ˆè‡ªå¸¦å°ä¿æŠ¤ï¼‰ï¼Œ
-    //    åŸç”Ÿè°ƒç”¨ä¸€å¾‹å¤–éœ²ï¼ˆå®ƒè¯¥æŠ›å°±æŠ›ï¼‰ã€‚
-    //    "å¤ä½è‡ªå·±çš„æ ‡å¿—"è¿™ä¸ªåŸå§‹ç›®çš„æ”¹ç”¨ __finallyï¼šæ­£å¸¸è¿”å›å’Œå¼‚å¸¸é€€å‡ºéƒ½ä¼šå¤ä½ï¼Œ
-    //    ä½†ã€ä¸åã€‘å¼‚å¸¸ â€”â€” ä¸¤è€…å…¼å¾—ã€‚
+    // ¡ï¡ï [2026-09-24 ÊÕÕ­±£»¤Ì×] Ô­À´ÕâÀïµÄ __try/__except °Ñ¡¾Õû¸öÔ­Éú
+    //    CAvatar::PrepareActionLayer¡¿°ü×¡£¬²¢¶ÔËùÓĞ½ÇÉ«ÍÌµôÒì³£ ¡ª¡ª
+    //    µÈÓÚ°Ñ"ËùÓĞ½ÇÉ«¶¯×÷²ã×¼±¸"µÄÊ§°Ü¾²Ä¬µô£¨¶¯×÷²ãÍ£ÔÚ°ë³ÉÆ·¡¢ÈÕÖ¾ÎŞºÛ£©¡£
+    //    ÏÖÔÚÖ»±£»¤¡¾ÎÒÃÇ×Ô¼º¼ÓµÄÁ½¶Î¡¿£ºhair-sway µÄ BeginLayer£¨×Ô´øĞ¡±£»¤£©£¬
+    //    Ô­Éúµ÷ÓÃÒ»ÂÉÍâÂ¶£¨Ëü¸ÃÅ×¾ÍÅ×£©¡£
+    //    "¸´Î»×Ô¼ºµÄ±êÖ¾"Õâ¸öÔ­Ê¼Ä¿µÄ¸ÄÓÃ __finally£ºÕı³£·µ»ØºÍÒì³£ÍË³ö¶¼»á¸´Î»£¬
+    //    µ«¡¾²»ÍÌ¡¿Òì³£ ¡ª¡ª Á½Õß¼æµÃ¡£
     __try {
-        // hair-swayï¼šåœ¨åŸå§‹è°ƒç”¨å‰ç´§è´´æ‰§è¡Œ BeginLayerï¼ˆè¯»å–å½“å‰ WZ æ ‘ canvas å¼¯æ›²æˆ pose bankï¼‰
+        // hair-sway£ºÔÚÔ­Ê¼µ÷ÓÃÇ°½ôÌùÖ´ĞĞ BeginLayer£¨¶ÁÈ¡µ±Ç° WZ Ê÷ canvas ÍäÇú³É pose bank£©
         if (bSway) {
             __try { HairSway_BeginLayer(pThis, hsHairId); }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
-        CAvatar__PrepareActionLayer(pThis, a2, i, a4);   // åŸç”Ÿï¼šå¤–éœ²ï¼Œä¸åå¼‚å¸¸
+        CAvatar__PrepareActionLayer(pThis, a2, i, a4);   // Ô­Éú£ºÍâÂ¶£¬²»ÍÌÒì³£
     } __finally {
         g_bAnimeOverlayActive = false;
         if (bLocal) g_bLocalAvatarLoading = false;
-        if (bTempSet) *pHat = nSavedHat; //  è¿˜åŸçœŸå®å¸½æ§½
+        if (bTempSet) *pHat = nSavedHat; //  »¹Ô­ÕæÊµÃ±²Û
     }
     
     if (bLocal) {
-        // åŠ¨æ¼«çš®è‚¤è¦†ç›–ç”±æœåŠ¡ç«¯åœ¨ç™»å½•æ—¶ä¸»åŠ¨ä¸‹å‘ï¼ˆkResp_AnimeLoginï¼Œæ¥æºæ•°æ®åº“ char_appearanceï¼‰ï¼Œ
-        // ä¸å†ä¾èµ–æœ¬åœ°ç¼“å­˜æˆ–å®¢æˆ·ç«¯æ£€æµ‹"é‡æ–°ç™»å½•"ã€‚æ­¤å¤„ä»…åˆ·æ–°è£…å¤‡ç‰¹æ•ˆï¼ˆä¼¤å®³çš®è‚¤ç­‰ï¼‰ã€‚
+        // ¶¯ÂşÆ¤·ô¸²¸ÇÓÉ·şÎñ¶ËÔÚµÇÂ¼Ê±Ö÷¶¯ÏÂ·¢£¨kResp_AnimeLogin£¬À´Ô´Êı¾İ¿â char_appearance£©£¬
+        // ²»ÔÙÒÀÀµ±¾µØ»º´æ»ò¿Í»§¶Ë¼ì²â"ÖØĞÂµÇÂ¼"¡£´Ë´¦½öË¢ĞÂ×°±¸ÌØĞ§£¨ÉËº¦Æ¤·ôµÈ£©¡£
         void* pUserLocal = reinterpret_cast<char*>(pThis) - AVATAR_OFFSET;
         SafeUpdateItemEff(reinterpret_cast<CUser*>(pUserLocal));
     }
-    // hair-swayï¼šå‡½æ•°è¿”å›å‰ç»“æŸå¼¯æ›²å±‚ï¼ˆåŸ HSScope RAII ææ„é€»è¾‘ï¼Œä¸ºè§„é¿ C2712 æ”¹ä¸ºæ˜¾å¼è°ƒç”¨ï¼‰
+    // hair-sway£ºº¯Êı·µ»ØÇ°½áÊøÍäÇú²ã£¨Ô­ HSScope RAII Îö¹¹Âß¼­£¬Îª¹æ±Ü C2712 ¸ÄÎªÏÔÊ½µ÷ÓÃ£©
     if (bSway) HairSway_EndLayer();
 }
 
-// å•ä¸€æ‰‹æœ¯ç‚¹ï¼ˆäºŒï¼‰ï¼šGetCharacterImgEntry(this, pOut, a3) çš„ a3 å³è£…å¤‡ IDï¼Œ
-// å†…éƒ¨æŒ‰ id è§£æå¹¶åŠ è½½ Character/Cap/xxx.imgã€‚æœ¬æœºç©å®¶ + å¸½å­(100xxxx) + åŠ¨æ¼«çš®è‚¤æ¿€æ´»æ—¶ï¼Œ
-// æŠŠ a3 æ¢æˆåŠ¨æ¼«çš®è‚¤å¸½å­ IDï¼Œå®ç°"æœªç©¿æˆ´ä¹Ÿå¼ºåˆ¶æ˜¾ç¤ºè¯¥ img"ã€‚
+// µ¥Ò»ÊÖÊõµã£¨¶ş£©£ºGetCharacterImgEntry(this, pOut, a3) µÄ a3 ¼´×°±¸ ID£¬
+// ÄÚ²¿°´ id ½âÎö²¢¼ÓÔØ Character/Cap/xxx.img¡£±¾»úÍæ¼Ò + Ã±×Ó(100xxxx) + ¶¯ÂşÆ¤·ô¼¤»îÊ±£¬
+// °Ñ a3 »»³É¶¯ÂşÆ¤·ôÃ±×Ó ID£¬ÊµÏÖ"Î´´©´÷Ò²Ç¿ÖÆÏÔÊ¾¸Ã img"¡£
 void* __fastcall GetCharacterImgEntry_hook(void* pThis, void* _EDX, void* pOut, int a3) {
     if (g_bAnimeOverlayActive && a3 > 0 && (a3 / 10000) == 100 && g_nCurrentAnimeCapOverlay != 0) {
         a3 = g_nCurrentAnimeCapOverlay;
@@ -398,9 +398,9 @@ void* __fastcall GetCharacterImgEntry_hook(void* pThis, void* _EDX, void* pOut, 
 
 // ============================================================================
 void AttachItemEffectMod() {
-    ATTACH_HOOK(CUser_LoadLayer_orig, CUser_LoadLayer_hook);   // ç¦åŸç”Ÿè·Ÿéšå¤´é¡¶ä»»åŠ¡ç¯æ³¡ + è®°å½•ä»»åŠ¡æ€
-    ATTACH_HOOK(CUser_GetQuest_orig, CUser_GetQuest_hook);     // ä»»åŠ¡åˆ°è¾¾æç¤ºé—¸é—¨ï¼ˆé˜²åˆ·å±ï¼‰
-    // ä»»åŠ¡ä¸‰è¡¨çŠ¶æ€ â†’ å·¦ä¾§ä»»åŠ¡æŒ‰é’®ï¼ˆæ¯å¸§åˆ·æ–°ï¼›ç‰¹å¾ç å®šä½ï¼Œå¤±è´¥åˆ™åªç”¨ LoadLayer å…œåº•ä¿¡å·ï¼‰
+    ATTACH_HOOK(CUser_LoadLayer_orig, CUser_LoadLayer_hook);   // ½ûÔ­Éú¸úËæÍ·¶¥ÈÎÎñµÆÅİ + ¼ÇÂ¼ÈÎÎñÌ¬
+    ATTACH_HOOK(CUser_GetQuest_orig, CUser_GetQuest_hook);     // ÈÎÎñµ½´ïÌáÊ¾Õ¢ÃÅ£¨·ÀË¢ÆÁ£©
+    // ÈÎÎñÈı±í×´Ì¬ ¡ú ×ó²àÈÎÎñ°´Å¥£¨Ã¿Ö¡Ë¢ĞÂ£»ÌØÕ÷Âë¶¨Î»£¬Ê§°ÜÔòÖ»ÓÃ LoadLayer ¶µµ×ĞÅºÅ£©
     {
         static const char* kPattern =
             "8B C1 8B 0D ?? ?? ?? ?? 33 D2 3B CA 74 ?? 39 90 60 37 00 00";
@@ -413,18 +413,18 @@ void AttachItemEffectMod() {
         }
     }
     ATTACH_HOOK(CItemInfo__IterateItemInfo, CItemInfo__IterateItemInfo_hook);
-    // åŠ¨æ¼«çš®è‚¤ï¼šå•ä¸€æ‰‹æœ¯ç‚¹â€”â€”åŠ è½½æœŸæ›¿æ¢å¸½æ§½ imgï¼Œä¸å†å†™å› AvatarLook å¸½æ§½
+    // ¶¯ÂşÆ¤·ô£ºµ¥Ò»ÊÖÊõµã¡ª¡ª¼ÓÔØÆÚÌæ»»Ã±²Û img£¬²»ÔÙĞ´»Ø AvatarLook Ã±²Û
     ATTACH_HOOK(CAvatar__PrepareActionLayer, CAvatar__PrepareActionLayer_hook);
-    // [2026-09-27] ä¸‰ç‚¹æ§½ä½æ¢é’ˆå·²æ’¤ï¼ˆDecode/SetAvatarLook hook ä¸å®‰è£…ç‚¹å‡ç§»é™¤ï¼‰ã€‚
+    // [2026-09-27] Èıµã²ÛÎ»Ì½ÕëÒÑ³·£¨Decode/SetAvatarLook hook Óë°²×°µã¾ùÒÆ³ı£©¡£
     ATTACH_HOOK(CActionMan__GetCharacterImgEntry, GetCharacterImgEntry_hook);
 }
 
-// ===== 0x174 BEAUTY_RESULT æ”¶åŒ…ï¼ˆPacketDispatcher è·¯ç”±ï¼‰=====
-// ç¾å®¹é™¢ç‹¬ç«‹çª—å£å·²åºŸå¼ƒï¼ˆåŠŸèƒ½èåˆè¿›å•†åŸ cashshopï¼‰ï¼Œ0x174 æ§½ä½æ•°æ®ï¼ˆRESP_OPEN/RESP_DATAï¼‰
-// ä¸å†ä¸‹å‘ï¼›ä»…ä¿ç•™ RESP_ANIME_LOGINï¼šç™»å½•æ—¶æœåŠ¡ç«¯ä¸»åŠ¨ä¸‹å‘åŠ¨æ¼«çš®è‚¤è¦†ç›–ï¼ˆæ¥æº char_appearanceï¼‰ã€‚
+// ===== 0x174 BEAUTY_RESULT ÊÕ°ü£¨PacketDispatcher Â·ÓÉ£©=====
+// ÃÀÈİÔº¶ÀÁ¢´°¿ÚÒÑ·ÏÆú£¨¹¦ÄÜÈÚºÏ½øÉÌ³Ç cashshop£©£¬0x174 ²ÛÎ»Êı¾İ£¨RESP_OPEN/RESP_DATA£©
+// ²»ÔÙÏÂ·¢£»½ö±£Áô RESP_ANIME_LOGIN£ºµÇÂ¼Ê±·şÎñ¶ËÖ÷¶¯ÏÂ·¢¶¯ÂşÆ¤·ô¸²¸Ç£¨À´Ô´ char_appearance£©¡£
 namespace beauty {
-    // å®‰å…¨è¯»å–å™¨ï¼šæŒ‰ +0x0C çš„"å£°æ˜é•¿åº¦"åšè¾¹ç•Œæ£€æŸ¥ï¼Œä¸ç”¨ CInPacket::CanRead
-    // ï¼ˆå…¶ m_uDataLen åç§»åœ¨è¯¥ build ä¸Šä¸å¯é ï¼Œdamageskin.cpp/cashshopwnd.cpp åŒæ¬¾çº¦å®šï¼‰ã€‚
+    // °²È«¶ÁÈ¡Æ÷£º°´ +0x0C µÄ"ÉùÃ÷³¤¶È"×ö±ß½ç¼ì²é£¬²»ÓÃ CInPacket::CanRead
+    // £¨Æä m_uDataLen Æ«ÒÆÔÚ¸Ã build ÉÏ²»¿É¿¿£¬damageskin.cpp/cashshopwnd.cpp Í¬¿îÔ¼¶¨£©¡£
     struct Reader {
         CInPacket* p;
         explicit Reader(CInPacket* pPacket) : p(pPacket) {}
@@ -449,11 +449,11 @@ namespace beauty {
     void HandleResponse(CInPacket* pPacket) {
         if (!pPacket) return;
         size_t entryOff = pPacket->GetOffset();
-        pPacket->SetOffset(entryOff + 2);   // skip 2-byte opcode skip 2-byte opcodeï¼ˆä¸ PacketDispatcher çº¦å®šä¸€è‡´ï¼‰
+        pPacket->SetOffset(entryOff + 2);   // skip 2-byte opcode skip 2-byte opcode£¨Óë PacketDispatcher Ô¼¶¨Ò»ÖÂ£©
         Reader r(pPacket);
         if (r.CanRead(1)) {
             unsigned char respType = r.Decode1();
-            // ä»…ä¿ç•™ç™»å½•ä¸‹å‘åŠ¨æ¼«çš®è‚¤è¦†ç›–ï¼šç¾å®¹é™¢çª—å£å·²åºŸå¼ƒï¼ŒRESP_OPEN/RESP_DATA ä¸å†ä¸‹å‘ã€‚
+            // ½ö±£ÁôµÇÂ¼ÏÂ·¢¶¯ÂşÆ¤·ô¸²¸Ç£ºÃÀÈİÔº´°¿ÚÒÑ·ÏÆú£¬RESP_OPEN/RESP_DATA ²»ÔÙÏÂ·¢¡£
             if (respType == kResp_AnimeLogin && r.CanRead(4)) {
                 int overlay = r.Decode4();
                 ApplyAnimeToPlayerAvatar(overlay);

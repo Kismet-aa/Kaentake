@@ -517,7 +517,7 @@ void BattleStats_Update() {
 }
 
 bool BattleStats_HandleMouseMessage(UINT msg, WPARAM /*wParam*/, LPARAM lParam, LRESULT* /*plResult*/) {
-    if (!s_btnCreated) return false;
+    if (!s_btnCreated || !HudBar_InGame()) return false;   // 非游戏场景一律不响应
     const int screenX = static_cast<short>(lParam & 0xFFFF);
     const int screenY = static_cast<short>((lParam >> 16) & 0xFFFF);
 
@@ -565,4 +565,11 @@ void BattleStats_HandleInbound(CInPacket* p) {
     LOG_INFO("[BattleStats] snapshot active=%d t=%lld dmg=%lld kills=%d est=%d/%d",
              next.active ? 1 : 0, next.elapsed, next.damage, next.killed, next.estKills,
              next.estSeconds);
+}
+
+// 离开游戏场景：收起按钮交互态并从布局摘除（回游戏后 Update 会重新登记）
+void BattleStats_OnLeaveGame() {
+    s_btnHover = false;
+    s_btnDown = false;
+    hudbar::SetVisible(hudbar::kSlotBattleStats, false);
 }

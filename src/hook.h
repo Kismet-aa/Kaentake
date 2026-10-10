@@ -58,10 +58,11 @@ void AttachToolTipMod();
 void AttachIconIconMod();
 void AttachTempStatMod();
 void AttachQuestSubJobMod();
-void DbgBuff_PollSecondaryStat();   // [DbgBuff] buff 生效值探针(tempstat.cpp)，每帧调用、内部 1 秒节流
-void DbgBuff_DumpGiveBuff(CInPacket* pPacket);   // [DbgBuff] 只读解析 GIVE_BUFF(0x1F) 原始字段
 void DbgBuff_HandleThornsCrit(CInPacket* pPacket); // 荆棘(4341007) 暴击真值(0x371A)，我们自己消费
 void DbgBuff_HandleOwlSpiritDeath(CInPacket* pPacket); // 猫头鹰之灵(4331003) 伤害奖励(0x371B)，我们自己消费
+void FinalCut_HandleState(CInPacket* pPacket); // 终极斩(4341002) 限时伤害增益(0x371C)，我们自己消费
+int  GetFinalCutValue();                        // 当前生效的终极斩加成%(0 = 无)，供显示侧使用
+void FinalCut_NoteAttackSkill(int nSkillId);    // 记录本次攻击的技能(发包 0x2C 时)
 void AttachMapInfoToolTip();
 void AttachClientSocketProcessMod();
 void AttachQuickLoginMod();
@@ -112,6 +113,11 @@ void ToggleDailyCheckinWindow();
 // A summon that carries an AvatarLook is rendered as a clone of its caster instead of
 // Skill.wz frames; the Dark Blade puppet 4341006 is exactly such a summon.
 void AttachSummonedAvatarMod();    // open if closed, close if open (for button toggle)
+
+// [2026-09-28] 双刀投掷类技能：闪光弹 4321002 / 怪物炸弹 4341003（src/bombthrow.cpp）。
+// v83 客户端自带完整"弹体技能"通道（枪手投掷雷/夜行者毒雷），本模块把这两个 id 接进去：
+// 蓄力(keydown) -> 松手走原生扔弹体(0x95EFC5) -> 发 opcode 109(0x6D) + 本地创建 CGrenade。
+void AttachBombThrowMod();
 inline void AttachClientHooks() {
     AttachClientBypass();
     AttachClientInlink();
@@ -134,6 +140,7 @@ inline void AttachClientHooks() {
     AttachSixRingsMod();
     AttachDualBladeMod();       // 暗影双刀 创建入口解锁
     AttachSummonedAvatarMod();  // v95 avatar-type summons (puppet = clone of caster)
+    AttachBombThrowMod();       // 双刀投掷技能（闪光弹/怪物炸弹）接入原生弹体通道
     AttachSkillGateMod();    // 技能白名单统公共模块（src/skillgate/，不绑定职业）（动作表注入延迟到 CWvsApp::SetUp 之后，见 bypass.cpp）
     AttachSkillDispatchFix();   // 新技能施放路由公共补丁（在职业模块注册之后安装，日志可见注册数量）
     AttachActionTableExpand();  // 动作表扩容（代码空间补丁；表搬迁在 bypass.cpp 的 Init 之前）

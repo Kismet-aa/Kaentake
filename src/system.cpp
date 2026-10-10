@@ -411,9 +411,10 @@ LRESULT WndProc_hook(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         break;
     case WM_NCLBUTTONUP:
-        if (wParam == HTCLOSE) {
-            PostQuitMessage(0);
-        } else if (wParam == HTMINBUTTON && !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
+        // HTCLOSE 不在这里发 WM_QUIT: 退出流程抓到这里 PostQuitMessage 就是
+        // 主循环收到 WM_QUIT 才退的来源。关闭本来该由游戏自己的窗口过程
+        // (下面 CallWindowProcA 转交) 处理, 我们再发一次等于多杀一次进程。
+        if (wParam == HTMINBUTTON && !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
             ShowWindow(hWnd, SW_MINIMIZE);
         }
         if (bMoving) {

@@ -1889,6 +1889,15 @@ static void StaticiseGlow(const IWzGr2DLayerPtr& pLayer) {
 }
 
 bool Lamps_CaptureLayer(const IWzGr2DLayerPtr& pLayer) {
+    // [2026-10-05] 入口先判指针：空指针 / 已释放但内存未复用的图层一律不碰。
+    //   本文件其它写路径都有这道判断，唯独这里是"冻结/删帧"的入口，漏了之后
+    //   引擎每帧重建的特效图层会被当成捕获对象，进而抛 COM 异常。
+    {
+        IWzGr2DLayer* pRaw = pLayer.GetInterfacePtr();
+        if (!pRaw || !Weather_LayerIsWritable(pRaw)) {
+            return false;
+        }
+    }
     // Before the branches, not inside one. A stock lamp matches none of them: it is an
     // ordinary map object that weather.cpp goes on to capture for the tint, and it still
     // has to have its animator stopped.

@@ -92,7 +92,11 @@ public:
     MEMBER_HOOK(void, 0x0093C7C3, SetActivePortableChair, int nItemID)
 };
 
+extern "C" void SkillGate_Dash_Tick(void* pUser);   // skillgate_dashmap.cpp
+
+
 void CUser::Update_hook() {
+    SkillGate_Dash_Tick(this);   // dash 1->0: finish action + stopEffect
     CUser::Update(this);
     // ★ [2026-09-25] 症状"头在地上、身子前挥"的第一嫌疑就在这里：
     //   RelMove 是【相对移动】，每帧无条件调用就会一直累积 ? 身体/头一路滑到地上。
@@ -122,6 +126,8 @@ void CUser::Update_hook() {
     // ★ 武器攻击动作类型：双刀+katara → CUserLocal+0x4F8 = 10
     //   （引擎据此查"武器攻击动作表"，走我们扩容并填好的 type 10 行 = D 系列普攻动作）
     DB_ApplyWeaponAttackType(this);
+
+
 }
 
 void CUser::SetActivePortableChair_hook(int nItemID) {

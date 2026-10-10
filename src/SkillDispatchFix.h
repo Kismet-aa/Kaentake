@@ -42,6 +42,7 @@ bool RegisterSkillDispatch(int skillId, SkillDispatchType type);
 
 
 
+
 // 安装公共补丁（进程启动时调用一次，见 AttachClientHooks）。
 void AttachSkillDispatchFix();
 

@@ -39,6 +39,30 @@ static const SkillGateEntry kRushMoveTable[] = {
     {  1321003, 1, 0 },   // 黑骑士 突进（原生）
     {  4331005, 1, 0 },   // 暗影双刀 俯冲突击 FLYING_ASSAULTER
     {  4341004, 1, 0 },   // 暗影双刀 突袭 SUDDEN_RAID
+    // * [2026-10-07] 血雨腥风 4331000 / 双刀风暴 4311003 的"命中后前冲位移"。
+    //   依据 v95（IDA GMS_v95.0_U_DEVM，全符号）CUserLocal::TryDoingMeleeAttack：
+    //     0x924973  if ( nSkillID == 4331000 && nCount > 0 )   <- ★ 命中数>0 才继续
+    //                 BeRushValid(this); m_rush.nSkillID = nSkillID;
+    //                 AddRushElem(初速 = |等级数据 lt| / ((tTotalDelay-150)/30-1))
+    //     0x92445b  if ( nSkillID == 4311003 && nCount > 0 )   <- 同款
+    //                 (4311003 在反编译里显示为 &loc_41C7D6+5，值就是 4311003)
+    //                 BeRushValid + 按 1-10 / 11-20 选 ACTIONDATA 的"滚"加减速
+    //   本表这两项 = v83 的原生同款位移：命中后 HitMobInRect 判定 + sub_9535C1
+    //   速度曲线 + SetMovePathAttribute(9) + 1770ms 状态锁（就是原生 Hero Rush
+    //   走的那一段）。动作本体仍是各自的动作码（血雨腥风 166 / 双刀风暴 164+165），
+    //   位移由这里给 ---- "打远怪时人要冲过去" 就是这个。
+    //   注：4311003 曾在 2026-09-29 的 rushmove 崩溃修复里被一并删掉（那次真凶是
+    //   "先装 cave 后读立即数 → 野跳转目标"，与本表项无关），此处按 v95 证据补回。
+    //   若某一条表现不对，把它的 nParam0 改成 0 即可单独关掉（不动别的技能）。
+    {  4331000, 1, 0 },   // 暗影双刀 血雨腥风 BLOODY_STORM（命中前冲）
+    {  4311003, 1, 0 },   // 暗影双刀 双刀风暴 SLASH_STORM（命中前冲）
+    // * [2026-10-09] 终极斩 4341002 的"释放"位移。
+    //   它和平常的技能不同: 它的释放不是走 DoActiveSkill，而是插件在松手钩子里
+    //   补调 CUserLocal::TryDoingPreparedSkill(0x96CF1D) -> 本函数(0x950921)，
+    //   也就是说它同样会经过这一处比较链，所以在这里加表项就生效。
+    //   位移仍然受原生"命中数 > 0"约束（0x952E2C cmp/jle）: 打空不冲、打中才冲。
+    //   手感不对就把 nParam0 改 0 单独关掉这一条。
+    {  4341002, 1, 0 },   // 暗影双刀 终极斩 FINAL_CUT（释放命中前冲）
 };
 
 static const int kRushMoveCount =

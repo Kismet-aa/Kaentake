@@ -122,6 +122,7 @@ void AttachSkillGateMod() {
     AttachSkillGatePuppet();       // L3 处理器: 傀儡/召唤三处名单 (4341006)
     AttachSkillGatePuppetArt();    // L3 处理器: 傀儡动作帧重映射 (4341006 -> 3111002)
     AttachSkillGateRushMove();     // L4 攻击路径: 命中后前冲位移白名单
+    AttachSkillGateDashMap();
     AttachSkillGatePrepareGate();  // L3 处理器 : 蓄力(Prepare)入口放行白名单
     AttachSkillGateFreeProbe();    // 诊断: 野 free 探针 (只在指针可疑时写日志)
 }

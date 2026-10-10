@@ -1,4 +1,4 @@
-# Build injector
+﻿# Build injector
 add_library(injector SHARED
     injector.cpp
     system.cpp
@@ -40,6 +40,8 @@ add_library(injector SHARED
     skillgate/skillgate_summon.cpp
     skillgate/skillgate_rushmove.cpp
     skillgate/skillgate_preparegate.cpp
+skillgate/skillgate_dashmap.cpp
+skillgate/skillgate_cycloneafter.cpp
     skillgate/skillgate_puppet.cpp
     skillgate/skillgate_puppetart.cpp
     skillgate/skillgate_freeprobe.cpp
@@ -49,6 +51,8 @@ add_library(injector SHARED
     dualblade_tab.cpp
     quest_subjob.cpp
     SkillDispatchFix.cpp
+    # 双刀投掷类技能（闪光弹 4321002 / 怪物炸弹 4341003）：接入 v83 原生"弹体技能"通道
+    bombthrow.cpp
     actiontable_expand.cpp
     dbactiontrace.cpp
     chatemoticon.cpp

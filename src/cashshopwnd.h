@@ -39,6 +39,9 @@ void OpenToDamageSkin();
 // main-thread job, so the server's "open" arrives as a flag and is acted on here.
 void CashShopWnd_Tick();
 
+// 窗口是否开着（HUD 左侧按钮在商城界面时需要静默，见 hudbuttons/battlestats 的门禁）
+bool CashShopWnd_IsOpen();
+
 // From bypass.cpp CWvsApp::Run_hook's Win32-message branch: forwards WM_IME_CHAR /
 // WM_CHAR characters to the search box so CJK input works. The game's own
 // ISMsgProc pipeline (DInput -> ISMsgProc) carries no WM_CHAR at all, so without

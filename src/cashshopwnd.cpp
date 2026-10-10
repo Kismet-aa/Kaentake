@@ -4454,6 +4454,11 @@ void CashShopWnd_HandleSync(CInPacket* pPacket) {
 // =====================================================
 // SEARCH IME ENTRY  (bypass.cpp Run_hook Win32-message branch)
 // =====================================================
+bool CashShopWnd_IsOpen() {
+    using namespace CashShopWnd;          // CUICashShop 定义在该命名空间内
+    return CUICashShop::ms_pInstance != nullptr;
+}
+
 bool CashShopWnd_SearchActive() {
     using namespace CashShopWnd;
     return CUICashShop::ms_pInstance != nullptr && CUICashShop::ms_pInstance->m_bSearchActive;

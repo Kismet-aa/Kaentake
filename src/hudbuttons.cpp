@@ -18,6 +18,8 @@
 #include "cashshopwnd.h"
 #include "damageskin_share.h"
 
+extern void BattleStats_OnLeaveGame();   // battlestats.cpp（门禁离开时复位按钮态）
+
 
 #include <windows.h>
 #include <cmath>
@@ -1492,4 +1494,76 @@ bool QuestAlertButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
 void QuestAlertButton_SetVisible(bool v) {
     qa_visible = v;
     if (qa_layer) { try { qa_layer->visible = v ? 1 : 0; } catch (...) {} }
+}
+
+// ============================================================
+// HUD 门禁（跨场景）：登录界面 / 选人界面 / 原生现金商城 里左侧按钮不可见也不可点
+//
+// 实测判据（2026-09-28 日志）：上述场景里 CUIStatusBar / CUserLocal / get_field() 三项全为空，
+// 游戏内三项都有值 —— 所以"三项都非空"即"在游戏地图里"。
+// 离开游戏需连续 kLeaveConfirmFrames 帧确认：换图 / 进出商城的那一瞬间会有过渡帧（部分为空），
+// 不确认会让按钮闪一下。进入游戏不做确认（立即恢复）。
+// ============================================================
+static bool ProbeInGame() {
+    bool ok = false;
+    __try {
+        void* pStatusBar = *reinterpret_cast<void**>(0x00BEC208);          // CUIStatusBar 单例
+        void* pUserLocal = *reinterpret_cast<void**>(0x00BEBF98);          // CUserLocal 单例
+        void* pField = reinterpret_cast<void*(__cdecl*)()>(0x00437A0C)();  // get_field()
+        ok = (pStatusBar != nullptr) && (pUserLocal != nullptr) && (pField != nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    return ok;
+}
+
+static bool g_hudInGame = false;
+
+void HudBar_OnLeaveGame();   // 定义在本文件末尾
+
+bool HudBar_Tick() {
+    static int s_leaveFrames = 0;
+    const int kLeaveConfirmFrames = 15;   // 约 0.5 秒
+
+    if (ProbeInGame()) {
+        s_leaveFrames = 0;
+        g_hudInGame = true;
+    } else if (g_hudInGame && ++s_leaveFrames >= kLeaveConfirmFrames) {
+        s_leaveFrames = 0;
+        g_hudInGame = false;
+        HudBar_OnLeaveGame();
+    }
+    return g_hudInGame;
+}
+
+bool HudBar_InGame() {
+    return g_hudInGame;
+}
+
+// 离开游戏时复位：不做的话，商城按钮"悬停 1 秒弹浮窗"的计时会被带进下一次进游戏，
+// 任务灯泡的"新任务出现"放大动画也会在回游戏瞬间重播。
+void HudBar_OnLeaveGame() {
+    s_hover = false;
+    s_mouseDown = false;
+
+    cs_hover = false;
+    cs_mouseDown = false;
+    cs_hoverStart = 0;
+    cs_panelTarget = false;
+    cs_panelAnim = 0.0f;
+    cs_panelShownLog = false;
+
+    qa_hover = false;
+    qa_mouseDown = false;
+    qa_appearUntil = 0;
+
+    // 退出布局：回游戏后由各按钮 Update 重新登记尺寸并重排
+    hudbar::SetVisible(hudbar::kSlotSignin, false);
+    hudbar::SetVisible(hudbar::kSlotCashShop, false);
+    hudbar::SetVisible(hudbar::kSlotQuestAlert, false);
+    hudbar::SetVisible(hudbar::kSlotBattleStats, false);
+
+    BattleStats_OnLeaveGame();
+
+    LOG_INFO("[HUD] left game scene: left-side buttons masked");
 }

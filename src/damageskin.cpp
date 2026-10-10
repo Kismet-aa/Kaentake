@@ -1,24 +1,25 @@
 // ============================================================
-// damageskin.cpp ?? ????????Damage Skin????? + ????? + ????
+// damageskin.cpp —— 自定义伤害皮肤（Damage Skin）的读取 / 绘制 / 收发。
 //
-// ????? shanghai-Client-v83 ???????? mod????????????????????
-// IDA ????? exe???? shanghai ??????????????????????
+// 目标客户端 shanghai-Client-v83；这套 mod 只动与本文件相关的少数几处。
+// 用到的引擎地址都是用 IDA 对着 shanghai 的 exe 反查出来的，见下面的常量。
 //
-// ?????濮??????????????????????????????????????
-//   * ????????????? hook CClientSocket::ProcessPacket??????????
-//     PacketDispatcher.cpp ?? switch ?锜??????????????璺????????
-//   * ????????????????? CInPacket::Decode<T>() / COutPacket / ???
-//     CClientSocket::GetInstance()->SendPacket()?????????????
-//   * ???????????????? PatchJmp / Patch1 / PatchCall ??
-//   * ??????????璺???????????????????Gr2D ?????????????????????? 5910000??
-//   * ? damageskin.h / damageskinpicker.cpp ???????????????????
-//     file-scope??????????????
+// 本文件负责四块：
+//   * 收包：挂在 CClientSocket::ProcessPacket 之前先看 opcode，
+//     具体分发在 PacketDispatcher.cpp 的 switch 里，本文件只登记自己的 handler。
+//   * 发包：用引擎自己的 CInPacket::Decode<T>() / COutPacket / 发送接口。
+//     CClientSocket::GetInstance()->SendPacket() 是最常用的那一个。
+//   * 画面：一律用 PatchJmp / Patch1 / PatchCall 打补丁，不整体替换函数。
+//   * 资源：伤害数字的 canvas 取自 Gr2D（皮肤 UI 那组资源在 5910000 一带）。
+//   * 皮肤列表 UI 在 damageskin.h / damageskinpicker.cpp，本文件只提供数据接口。
+//     两边靠 file-scope 的静态函数互相调用。
 //
-// ??????? PacketDispatcher ??????handler ??????? offset ????? opcode
-// ????Peek2Public ?????????????? handler ?? SetOffset(GetOffset()+2)??
+// 收包分发在 PacketDispatcher：先读 opcode，再按 offset 找到本文件的 handler。
+// 读 opcode 用 Peek2Public；进 handler 后再 SetOffset(GetOffset()+2) 跳过它。
 // ============================================================
 
 #include "pch.h"
+#include "skillgate/skillgate.h"
 #include "hook.h"
 #include "debug.h"
 #include "wvs/packet.h"
@@ -45,28 +46,28 @@
 
 namespace {
 
-// ?????????CUIDamageSkinPicker ???????????line ~782????浣?????????????????
-// ????????????????????娓???????????????????????????????????????????????????????
+// 前置声明：CUIDamageSkinPicker 的实现写在文件后段（line ~782 起）。
+// CloseDamageSkinPickerInstance 关掉已打开的皮肤选择窗口（换图/换频道时用）。
 class CUIDamageSkinPicker;
-void CloseDamageSkinPickerInstance();   // ??璐???????????
-void RefreshDamageSkinPicker();         // ????鏂???????????????
+void CloseDamageSkinPickerInstance();   // 关闭已打开的皮肤选择窗口
+void RefreshDamageSkinPicker();         // 重画皮肤选择窗口
 
 
 // ---------------------------------------------------------------------------
-// v83 ????????? IDA ???妞?
+// 下面这些站点地址都是对着 v83 的 IDA 反汇编逐个核对过的。
 // ---------------------------------------------------------------------------
 
-// Effect_HP ??? splice?????????? lColorType==0 ???bCriticalAttack ?璋????/??????
+// Effect_HP 的两个 splice 点：普通（lColorType==0）与暴击（bCriticalAttack）。
 static constexpr uintptr_t kSplice_Normal_Site = 0x00437DA2;
 static constexpr uintptr_t kSplice_Crit_Site  = 0x00437D8C;
 static constexpr uintptr_t kSplice_MergeRet    = 0x00437DB6;
 
-// 0x00438166 ?? 6 ??? `jz 0x4382F6` ???????? Effect ????妞??鍐?
-// `jmp 0x4382F6 + nop`???? Effect_HP ?????????妞??? WZ ???? NoCri1/Effect????
+// 0x00438166 处 6 字节的 `jz 0x4382F6`，决定要不要走 Effect 那一支。
+// 改成 `jmp 0x4382F6 + nop`：整体跳过 Effect_HP，改用 WZ 里的 NoCri1/Effect。
 static constexpr uintptr_t kPatch_SkipEffect_Site = 0x00438166;
 static constexpr uintptr_t kPatch_SkipEffect_Tgt  = 0x004382F6;
 
-// ???????鐪????? imm8????????? / blit Y 閿?? / ???????????????????
+// canvas 高度补丁点：把 imm8 立即数改成 0x7F。
 static constexpr uintptr_t kPatch_CanvasH_Addr   = 0x0043805F;
 static constexpr uint8_t  kPatch_CanvasH_Val     = 0x7F;
 static constexpr uintptr_t kPatch_BlitAnchor_Addr = 0x00438355;
@@ -74,57 +75,57 @@ static constexpr uint8_t  kPatch_BlitAnchor_Val  = 0x64;
 static constexpr uintptr_t kPatch_ScreenOfs_Addr  = 0x004383F6;
 static constexpr uint8_t  kPatch_ScreenOfs_Val   = 0xA6;
 
-// Effect_Miss ???????? 6 ??? `mov eax,[esi+0x170]`???????????? NoRed0??
+// Effect_Miss 的 splice 点：6 字节 `mov eax,[esi+0x170]`，对应 NoRed0 那一支。
 static constexpr uintptr_t kSplice_Miss_Site = 0x00438A51;
 static constexpr uintptr_t kSplice_Miss_Ret  = 0x00438A57;
 
-// CAnimationDisplayer ?? sprite ?????????? this??
-static constexpr uintptr_t kOff_No0    = 0x170; // ???灏?
-static constexpr uintptr_t kOff_No1    = 0x174; // ?????
-static constexpr uintptr_t kOff_NoCri0 = 0x188; // ????灏?
-static constexpr uintptr_t kOff_NoCri1 = 0x18C; // ??????
+// CAnimationDisplayer 的 sprite 成员从 this 起算，下面两个是它的槽位偏移。
+static constexpr uintptr_t kOff_No0    = 0x170; // NoRed0 偏移
+static constexpr uintptr_t kOff_No1    = 0x174; // NoRed1 偏移
+static constexpr uintptr_t kOff_NoCri0 = 0x188; // NoCri0 偏移
+static constexpr uintptr_t kOff_NoCri1 = 0x18C; // NoCri1 偏移
 
-// _com_ptr_t::operator=(IUnknown*) ???? ???? AddRef + ??????? Release 鏈????????
+// _com_ptr_t::operator=(IUnknown*)：先 AddRef 新的，再 Release 旧的。
 static auto SmartPtrAssign =
     reinterpret_cast<void(__thiscall*)(void* /*pDest*/, IUnknown* /*pSrc*/)>(0x004027BE);
 
-// CMob::OnHit???????? char id ??????鍗?
+// CMob::OnHit 地址；char id 从 CUserLocal 单例里取。
 static constexpr uintptr_t kAddr_CMob_OnHit         = 0x00668B83;
 static constexpr uintptr_t kAddr_CUserLocal_Instance = 0x00BEBF98;
 static constexpr uintptr_t kOff_UserLocal_CharId    = 1130 * 4; // 0x11A8
 
-// ?????????????????????????璺???????????????????????璺????????
+// CWndMan::ProcessKey（窗口按键总入口）以及下面几个提示框/字体相关地址。
 static constexpr uintptr_t kAddr_CWndMan_ProcessKey = 0x009E40F1;
 
-// ???? CUIToolTip ??
+// CUIToolTip：构造 / 析构 / 设置文本 / 清空 四个入口。
 static auto pTT_Ctor      = reinterpret_cast<void*(__thiscall*)(void*)>(0x008E49B5);
 static auto pTT_Dtor      = reinterpret_cast<void(__thiscall*)(void*)>(0x008E6BA3);
 static auto pTT_SetString = reinterpret_cast<void(__thiscall*)(void*, int, int, const char*)>(0x008E6E7D);
 static auto pTT_Clear     = reinterpret_cast<void(__thiscall*)(void*)>(0x008E6E23);
 
-// ????????????
+// 通用提示框 CUtilDlg::Notice / YesNo。
 typedef int(__cdecl* t_CUtilDlg_Notice)(ZXString<char>, const wchar_t*, void*, int, int);
 static auto CUtilDlg_Notice = reinterpret_cast<t_CUtilDlg_Notice>(0x009929DD);
 typedef int(__cdecl* t_CUtilDlg_YesNo)(ZXString<char>, const wchar_t*, void*, int, int);
 static auto CUtilDlg_YesNo = reinterpret_cast<t_CUtilDlg_YesNo>(0x00992BFD);
 
-// ???? / ??鏁?
+// 字体相关：取基础字体、字号。
 static auto get_basic_font =
     reinterpret_cast<IWzFontPtr*(__cdecl*)(IWzFontPtr*, int)>(0x0098A707);
 static auto play_ui_sound =
     reinterpret_cast<void(__cdecl*)(const wchar_t*)>(0x00989588);
 
-// ESC ?????????鐟?? dailycheckin.cpp ????
+// ESC 键处理路径（与 dailycheckin.cpp 同一套）：CWvsContext 单例 + ProcessBasicUIKey。
 static constexpr uintptr_t kAddr_CWvsContext_Instance = 0x00BE7918;
 static constexpr uintptr_t kAddr_ProcessBasicUIKey   = 0x00A07431;
 static void* GetWvsContext() { return *reinterpret_cast<void**>(kAddr_CWvsContext_Instance); }
 
-// ZXString::Format??0x00437DFB ???? call ???
+// ZXString::Format 的实现（0x00437DFB 只是 call 转发，实现在 0x00445B4B）。
 typedef void(__cdecl* t_ZXStringFormat)(ZXString<char>*, const char*, int);
 static auto RealZXStringFormat = reinterpret_cast<t_ZXStringFormat>(0x00445B4B);
 
 // ---------------------------------------------------------------------------
-// ??????
+// 一张皮肤在 WZ 里对应的四张 canvas（普通/暴击 × 主/副）。
 // ---------------------------------------------------------------------------
 
 struct DamageSkinProp {
@@ -133,12 +134,12 @@ struct DamageSkinProp {
     IWzPropertyPtr pNoCri0;
     IWzPropertyPtr pNoCri1;
 
-    // ??? unit-damage ???鍗?NoCustom ???
+    // unit-damage 体系下的 NoCustom 画布（自定义单位伤害字）。
     IWzPropertyPtr pNoCustomRed0;
     IWzPropertyPtr pNoCustomCri0;
     bool bHasCustom = false;
 
-    // unit-damage ?????????????????? DLL ??????????
+    // unit-damage 的包装对象：这两个指针由 DLL 侧自己构造与释放。
     void* pWrapNormal = nullptr;
     void* pWrapCrit   = nullptr;
 };
@@ -147,24 +148,24 @@ std::map<int, DamageSkinProp> g_mDamageSkinProp;
 std::vector<int>               g_vSkinIds;
 int                            g_nDamageSkin = 0;
 
-// ???????????? 0x175/0x176 ????????/????? hook ?????
-static int  g_nSetFinalDamage   = 0;   // ??????????%?????????????????
-static int  g_nSetBonusSkin     = 0;   // ?????????????? id??0=鏈?????
-static int  g_nSetBonusPrevSkin = 0;   // ???????????????????????????
-// ??????????????setId -> ??????璺??????????????? 0x176 ??????璺???
-// ?? WZ ?? incSkillLevel ?????浣?????SetItemInfo.cpp ?????濠?????
+// 套装加成下发（0x175/0x176/0x179）：下面这些 handler 会用到的全局状态。
+static int  g_nSetFinalDamage   = 0;   // 最终伤害加成百分数（0x175 下发）
+static int  g_nSetBonusSkin     = 0;   // 套装附带的皮肤 id；0 = 没有
+static int  g_nSetBonusPrevSkin = 0;   // 进套装前的皮肤 id（退出时恢复用）
+// 套装技能加成文本：setId -> 文本；与 0x176 下发的开关配合。
+// WZ 里的 incSkillLevel 表（见 SetItemInfo.cpp）用来把加成翻成显示文本。
 static std::map<int, std::string> g_mSetSkillBonusText;
 static std::map<int, bool> g_mSetEnabled;   // setId -> enabled (from server 0x176)
 
-// ??????????????skillId -> ????????? 0x179 ?璺????????????? ?????(+x)??
-// ?????v83 ??? CUISkill::Draw ?? GetSkillLevel(??鏁? > sub_761690(????) ??? "(+x)"??
-// ?????????????(updateSkill) + ?????????????? hook ??????? GetSkillLevel????????????? (+x)??
+// 0x179 下发 skillId -> 加成的映射；显示时在技能名后补 "(+x)"。
+// v83 的 CUISkill::Draw 拿 GetSkillLevel 的返回值（经 sub_761690）拼 "(+x)"。
+// 所以这里 hook GetSkillLevel：把套装加成加上去，显示的 "(+x)" 才会对。
 static std::map<int, int> g_mSetSkillLevelBonus;
 
-// CSkillInfo::GetSkillLevel (0x7616F6)????鏁?????? = ???? + ???(?????)???? cap ?? maxLevel??
+// CSkillInfo::GetSkillLevel (0x7616F6)：返回 等级 + 加成，最后按 maxLevel 夹一下。
 typedef int (__thiscall* fnGetSkillLevel)(void* pThis, const void* a2, int skillId, const void** a4);
 static fnGetSkillLevel g_pOrigGetSkillLevel = (fnGetSkillLevel)0x7616F6;
-// sub_4FB30C (0x4FB30C)??SKILLENTRY::GetMaxLevel??????鐪?????????????? cap????
+// sub_4FB30C (0x4FB30C) = SKILLENTRY::GetMaxLevel，用来做上面那个 cap。
 typedef int (__thiscall* fnGetSkillMax)(const void* pSkill);
 static fnGetSkillMax g_pGetSkillMax = (fnGetSkillMax)0x4FB30C;
 
@@ -184,7 +185,7 @@ static int __fastcall GetSkillLevel_hook(void* pThis, void* /*edx*/, const void*
 
 void SetActiveDamageSkin(int nID) { g_nDamageSkin = nID; }
 
-// ??????
+// 皮肤目录项（从 WZ 读出来后存进这个结构）。
 struct DamageSkinCatalogEntry {
     int       nID;
     long long llPrice;
@@ -205,12 +206,12 @@ void SetSkinForChar(int nCharId, int nSkinId) {
         g_mCharIdToSkin[nCharId] = nSkinId;
 }
 
-// ?????????OnPacket_* ??????????RefreshDamageSkinPicker ?? picker ?鍗?
+// 下面两个前置声明：刷新皮肤选择窗口 + unit-damage 的挂接。
 static void RefreshDamageSkinPicker();
 static void AttachUnitDamageRendering();
 
 // ---------------------------------------------------------------------------
-// WZ ????
+// WZ 载入状态与载入函数。
 // ---------------------------------------------------------------------------
 
 static bool g_bLoaded = false;
@@ -271,7 +272,7 @@ static void LoadDamageSkin() {
         if (SUCCEEDED(pProp->get_item(const_cast<wchar_t*>(L"NoCri1"), &vNoCri1)))
             prop.pNoCri1 = IWzPropertyPtr(vNoCri1.GetUnknown(false, false));
 
-        // ??? unit-damage ???鍗????? NoCustom/customType == L"glUnit"??
+        // 读 unit-damage 相关属性：NoCustom / customType == L"glUnit" 那一支。
         Ztl_variant_t vCustom;
         if (SUCCEEDED(pProp->get_item(const_cast<wchar_t*>(L"NoCustom"), &vCustom))) {
             IWzPropertyPtr pCustom(vCustom.GetUnknown(false, false));
@@ -303,7 +304,7 @@ static void LoadDamageSkin() {
 }
 
 // ---------------------------------------------------------------------------
-// ??? splice helper
+// splice 用的 sprite 对（大小两张 canvas）。
 // ---------------------------------------------------------------------------
 
 struct SpritePair {
@@ -347,7 +348,7 @@ static inline SpritePair PickCrit(void* pDisp) {
     };
 }
 
-// ??????helper ??? unit wrapper ???浣??Format hook ??????????
+// unit wrapper 与 Format hook 之间的活动标志。
 static volatile LONG g_bSpliceWrapperActive = 0;
 
 static IWzProperty* __stdcall Normal_helper(void* pDisp, void* pVar18) {
@@ -442,11 +443,11 @@ static void __declspec(naked) Miss_splice_hook() {
 }
 
 // ---------------------------------------------------------------------------
-// ??????
+// 跳过 Effect 块的补丁入口。
 // ---------------------------------------------------------------------------
 
 static void PatchSkipEffectBlock() {
-    // 6 ??? jz rel32 -> jmp rel32 + nop??PatchJmp 鍐?5 ?????? 6 ???? nop??
+    // 6 字节的 jz rel32 换成 jmp rel32 + nop：PatchJmp 吃 5 字节，余下补 nop。
     PatchJmp(kPatch_SkipEffect_Site, kPatch_SkipEffect_Tgt);
     Patch1(kPatch_SkipEffect_Site + 5, 0x90);
 }
@@ -458,7 +459,7 @@ static void PatchDamageCanvas() {
 }
 
 // ---------------------------------------------------------------------------
-// ???绾????????? ???????? COutPacket / CClientSocket
+// 发包辅助：构造 COutPacket 并交给 CClientSocket 发送。
 // ---------------------------------------------------------------------------
 
 static void Send_DamageSkinApply(int nSkinId) {
@@ -473,7 +474,7 @@ static void Send_DamageSkinPurchase(int nSkinId) {
     CClientSocket::GetInstance()->SendPacket(p);
 }
 
-// ??? handlers??????? offset ???? opcode ?????????? 2 ????
+// 各个 handler 入口：先按 offset 跳过 2 字节 opcode。
 static void OnPacket_Catalog(CInPacket* p) {
     p->SetOffset(p->GetOffset() + 2);
     uint16_t n = p->Decode<unsigned short>();
@@ -509,18 +510,18 @@ static void OnPacket_Result(CInPacket* p) {
     uint8_t op = p->Decode<unsigned char>();
     uint8_t ok = p->Decode<unsigned char>();
     int sid    = (int)p->Decode<unsigned int>();
-    (void)p->Decode<unsigned int>(); // mesos ??鍗?????????
+    (void)p->Decode<unsigned int>(); // mesos 字段（本 mod 不用）
     if (!ok)
         return;
 
     if (op == 1 /*apply*/) {
         g_nDamageSkin = sid;
         try {
-            ZXString<char> zmsg("伤害皮肤已应用");//鎼存梻鏁ら幋鎰?濮涢崥搴ｆ畱閹绘劗銇?
+            ZXString<char> zmsg("伤害皮肤已应用");  // 应用成功后的提示
             CUtilDlg_Notice(zmsg, nullptr, nullptr, 0, 0);
         } catch (...) {
         }
-        // ??璐???????????????????
+        // 关闭旧的皮肤选择窗口（先关再按 op 处理）。
         CloseDamageSkinPickerInstance();
     } else if (op == 2 /*purchase*/) {
         bool found = false;
@@ -542,11 +543,11 @@ static void OnPacket_Broadcast(CInPacket* p) {
 }
 
 // ---------------------------------------------------------------------------
-// ??????????0x175 ???????%+?????0x176 ???????
+// 0x175 = 最终伤害 % 加成，0x176 = 套装技能加成。
 // ---------------------------------------------------------------------------
 
-// ????short???? + ??????????????????? writeString / ????? EncodeStr ??????
-// ????????????????????? GBK???????????? DrawTextA ?????
+// 收字符串：先读 short 长度再读内容（与发送侧 writeString / EncodeStr 对应）。
+// 字符串按 GBK 处理（画文本走 DrawTextA，不能用宽字符）。
 static std::string DecodePacketStr(CInPacket* p) {
     uint16_t n = p->Decode<unsigned short>();
     if (n == 0) return std::string();
@@ -564,28 +565,28 @@ static std::string DecodePacketStr(CInPacket* p) {
     return s;
 }
 
-// 0x175?????????%?????????????????????+ ????????????????
-// skinId!=0 ?????????????skinId==0 ????????????????????????
+// 0x175：最终伤害 % 加成下发（并带皮肤 id）。
+// skinId!=0 时换成套装皮肤；skinId==0 时恢复原皮肤。
 static void OnPacket_SetFinalDamageBonus(CInPacket* p) {
     p->SetOffset(p->GetOffset() + 2);
     g_nSetFinalDamage = (int)p->Decode<unsigned short>();   // +x%
-    int skinId = (int)p->Decode<unsigned int>();           // ?????? id??0=??????
+    int skinId = (int)p->Decode<unsigned int>();           // 皮肤 id；0 = 恢复默认
     if (skinId != 0) {
         if (g_nSetBonusSkin == 0)
-            g_nSetBonusPrevSkin = g_nDamageSkin;            // ?????????????
+            g_nSetBonusPrevSkin = g_nDamageSkin;            // 先记下当前皮肤，稍后恢复
         g_nSetBonusSkin = skinId;
-        g_nDamageSkin   = skinId;                            // ??????????
+        g_nDamageSkin   = skinId;                            // 换上套装皮肤
         PickerLog("[SetItem] finalDmg=%d skin=%d", g_nSetFinalDamage, skinId);
     } else if (g_nSetBonusSkin != 0) {
         g_nSetBonusSkin = 0;
-        g_nDamageSkin   = g_nSetBonusPrevSkin;              // ???????????
+        g_nDamageSkin   = g_nSetBonusPrevSkin;              // 退出套装：恢复原皮肤
         PickerLog("[SetItem] finalDmg reset, skin restored=%d", g_nSetBonusPrevSkin);
     }
 }
 
-    // 0x176?????????????????????? setId ?璺????????????????
-    // ???? g_mSetSkillBonusText??setId -> ???????
-    // ????? SetItemInfo.cpp ?? setpanel::Draw ?? incSkillLevel ?????濠?????
+    // 0x176：套装技能加成下发，按 setId 处理。
+    // 文本存进 g_mSetSkillBonusText（setId -> 文本）。
+    // 是否显示由 SetItemInfo.cpp 的 setpanel::Draw 决定（含 incSkillLevel）。
 static void OnPacket_SetItemSkillBonus(CInPacket* p) {
     p->SetOffset(p->GetOffset() + 2);
     unsigned char mode = p->Decode<unsigned char>();
@@ -621,7 +622,7 @@ static void OnPacket_SetItemSkillBonus(CInPacket* p) {
     SetItem_RedrawActivePanel();
 }
 
-// 0x179????????????????????????璺? Map<skillId, ?????>??????????鐪??????? (+x)??
+// 0x179：skillId -> 加成 的映射，显示时在技能名后补 "(+x)"。
 static void OnPacket_SetSkillBonus(CInPacket* p) {
     p->SetOffset(p->GetOffset() + 2);   // skip opcode
     uint16_t nSkills = p->Decode<unsigned short>();
@@ -636,7 +637,7 @@ static void OnPacket_SetSkillBonus(CInPacket* p) {
 }
 
 // ---------------------------------------------------------------------------
-// CMob::OnHit ???? ?? g_nDamageSkin ????????????????
+// CMob::OnHit：命中时按 g_nDamageSkin 刷新伤害皮肤。
 // ---------------------------------------------------------------------------
 
 typedef void(__thiscall* t_CMob_OnHit)(
@@ -667,11 +668,11 @@ static void __fastcall CMob_OnHit_hook(
     if (localId)
         g_nLocalCharId = localId;
 
-    // 閺堫剙婀撮悳鈺侇啀閼奉亜绻侀惃鍕?婵?鐎圭?圭窗閻╁瓨甯存担璺ㄦ??g_nDamageSkin閿涘苯鐣犻弰顖涙拱閸︽壆鏁撻弫鍫㈡瘖閼?
-    // 閿涘牏鏁辨惔鏃傛暏缂佹挻鐏?x172/閼冲苯瀵?x171/婵傛?勵??x175 缂佸瓨濮㈤敍澶涚礉娑撳秷顩﹂弻?g_mCharIdToSkin 鐞涖劊鈧?
-    // 閸氾箑鍨?鎼存梻鏁ら弬鎵?姣婇懖銈呮倵閿涘矁銆冮柌灞肩矝閺勵垱妫?閻?顔垮亞閿涘奔绗呭▎鈩冩暰閸戣?崇窗閹??g_nDamageSkin 鐟曞棛娲婇崶鐐存＋閻?顔垮亞閿??
-    // 韫囧懘銆忛柌宥団敍鐟佸懎顦?鐟欙箑褰傞獮鎸庢尡閹靛秶鏁撻弫鍫?绱欓崡鏂モ偓婊冪安閻?銊ユ倵闂団偓闁插秶鈹涚敮钘夌摍閹靛秶鏁撻弫鍫氣偓婵堟畱BUG閿涘?堚??
-    // 鏉╂粎鈻奸弨璇插毊閼板拑绱版担璺ㄦ暏閺堝秴濮熼崳銊ョ畭閹绢叀绻冮弶銉ф畱閻?顔垮亞閿涘潛_mCharIdToSkin閿涘?堚??
+    // 本地玩家自己的伤害数字直接使用 g_nDamageSkin（本地即时生效的皮肤值），
+    // 不去查 g_mCharIdToSkin（x172/x171/x175 那几个字段只有在应用皮肤时才维护），
+    // 否则刚应用新皮肤时表里还是旧值，下一次自己攻击又会被 g_nDamageSkin 覆盖回去，
+    // 且必须重新穿戴/触发一次广播才生效 —— 就是"应用后要重新穿帽子才生效"那个 BUG。
+    // 远程攻击者：使用服务器广播过来的皮肤（查 g_mCharIdToSkin）。
     if ((int)attackerCid != g_nLocalCharId) {
         g_nDamageSkin = GetSkinForChar((int)attackerCid);
     }
@@ -682,7 +683,7 @@ static void __fastcall CMob_OnHit_hook(
 }
 
 // ---------------------------------------------------------------------------
-// unit-damage ?????NoCustom??
+// unit-damage 的 NoCustom 包装。
 // ---------------------------------------------------------------------------
 
 class CUnitPropertyWrapper : public IWzProperty {
@@ -845,7 +846,7 @@ static void AttachUnitDamageRendering() {
 }
 
 // ===========================================================================
-// ????? UI??CUIDamageSkinPicker??
+// 皮肤选择窗口 UI：CUIDamageSkinPicker。
 // ===========================================================================
 
 static constexpr int kWndW = 430;
@@ -855,15 +856,15 @@ static constexpr int kGridW      = 40;
 static constexpr int kGridH      = 44;
 static constexpr int kGridPerPage = 9;
 
-// ?????????????????????姊??????????????????????灏??鏂??????
+// 默认皮肤 id，以及两套九宫格坐标（我的 / 商城的）。
 static constexpr int kDefaultDamageSkinId = 208;
 
-static constexpr int kMyGrid[9][2] = {   // ????鏍?????????????
+static constexpr int kMyGrid[9][2] = {   // 我的皮肤九宫格坐标
     {232, 150}, {299, 150}, {367, 150},
     {232, 199}, {300, 199}, {367, 199},
     {232, 248}, {299, 248}, {367, 248},
 };
-static constexpr int kShopGrid[9][2] = { // ???????????????
+static constexpr int kShopGrid[9][2] = { // 商城皮肤九宫格坐标
     { 23, 150}, { 91, 150}, {157, 150},
     { 23, 199}, { 91, 199}, {157, 199},
     { 23, 248}, { 91, 248}, {157, 248},
@@ -979,8 +980,8 @@ private:
     int m_nLastHoverSide = -1;
     int m_nLastHoverCell = -1;
     int m_nMouseX = 0, m_nMouseY = 0;
-    int m_nDownSide = -1, m_nDownIdx = -1;   // ??????????????????(?????????????/????)
-    DWORD m_dwLastRClickTick = 0;            // ?????????????????(GetTickCount)
+    int m_nDownSide = -1, m_nDownIdx = -1;   // 按下的那一侧/哪一格（拖动判定用）
+    DWORD m_dwLastRClickTick = 0;            // 上次右键的时刻（GetTickCount）
 
     RECT m_rcClose, m_rcApply, m_rcPurchase, m_rcMyGo, m_rcShopGo;
     RECT m_rcMyPrev, m_rcMyNext, m_rcShopPrev, m_rcShopNext;
@@ -1065,10 +1066,10 @@ void CUIDamageSkinPicker::ComputeHitRects() {
     m_rcPrevBgArrow = { 169, 37, 169 + 13, 37 + 15 };
     m_rcNextBgArrow = { 251, 37, 251 + 13, 37 + 15 };
     m_rcCheck       = { 45, 41, 45 + 14, 41 + 14 };
-    m_rcMyCustomCheck   = { 404, 311, 416, 323 };   // ?????(??)
-    m_rcShopCustomCheck = { 192, 311, 204, 323 };   // ???(??)
-    m_rcMyList    = { 225, 150, 408, 290 };         // ?????(??)
-    m_rcShopList  = { 17, 150, 210, 290 };          // ???(??)
+    m_rcMyCustomCheck   = { 404, 311, 416, 323 };   // 我的"自定义"复选框
+    m_rcShopCustomCheck = { 192, 311, 204, 323 };   // 商城的"自定义"复选框
+    m_rcMyList    = { 225, 150, 408, 290 };         // 我的列表区域
+    m_rcShopList  = { 17, 150, 210, 290 };          // 商城列表区域
     m_rcMyPrev    = { 297, 311, 297 + 13, 311 + 15 };
     m_rcMyNext    = { 356, 311, 356 + 13, 311 + 15 };
     m_rcMyGo      = { 219, 330, 219 + 31, 330 + 17 };
@@ -1112,7 +1113,7 @@ CUIDamageSkinPicker::CUIDamageSkinPicker()
             if (m_vMyList[i] == g_nDamageSkin) { m_nMySel = (int)i; break; }
     }
     if (m_nMySel < 0 && !m_vMyList.empty())
-        m_nMySel = 0;   // ?????姊????(?????????,?????),??? APPLY ????????
+        m_nMySel = 0;   // 默认选中我的第 0 格（要 APPLY 之后才生效）
 }
 
 int CUIDamageSkinPicker::ConfirmBuy(int id) {
@@ -1164,7 +1165,7 @@ void CUIDamageSkinPicker::RefreshLists() {
         return it != g_mDamageSkinProp.end() && it->second.bHasCustom;
     };
 
-    // 閸樼喎顫愰惃顔垮亞閸ュ搫鐣鹃弰鍓с仛閸︺劉鈧?婊勫灉閻ㄥ嫧鈧?婵嗗灙鐞?閸欒渹缍呴敍鍫濆嚒閹枫儲婀侀敍灞肩矌娴ｆ粌鐫嶇粈?闁?澶嬪?ㄩ敍?
+    // 原始皮肤固定显示在"我的"列表的对应号位（已拥有，仅作展示用）。
     int defId = kDefaultDamageSkinId;
     std::set<int> seen;
 
@@ -1183,7 +1184,7 @@ void CUIDamageSkinPicker::RefreshLists() {
 
     m_vShopList.clear();
     seen.clear();
-    // 閸樼喎顫愰惃顔垮亞閸氬本鐗遍崶鍝勭暰閸︺劌鏅㈡惔妤?鍨?鐞??閸欒渹缍呴敍娑樺嚒閹枫儲婀侀弫鍛?绗佹稉顏呭瘻闁筋喗妫ら弫鍫?绱濋惄顔肩秿闁插苯鎮?id 閼奉亜濮╃捄瀹犵箖闁?鍨?鍘ら柌宥咁槻
+    // 原始皮肤同样固定在商店对应号位；已拥有的多出三个按钮无效，目录里的 id 自动跳过避免重复。
     if (defId != 0 && g_mDamageSkinProp.find(defId) != g_mDamageSkinProp.end()) {
         // default skin removed from shop list; keep it in seen so the fallback list skips it
         seen.insert(defId);
@@ -1553,14 +1554,14 @@ int CUIDamageSkinPicker::OnMouseMove(int rx, int ry) {
     m_nMyHoverCell = myCell;
     m_nShopHoverCell = shopCell;
 
-    // ??????????????????鏁????????????????????鍗?
+    // 命中测试：先算鼠标落在哪一侧、哪一格。
     int hovSide = -1, hovCell = -1;
     if (myCell >= 0)        { hovSide = 0; hovCell = myCell; }
     else if (shopCell >= 0) { hovSide = 1; hovCell = shopCell; }
     if (hovSide != m_nLastHoverSide || hovCell != m_nLastHoverCell) {
         bool bPlay = (hovSide != -1);
         if (bPlay) {
-            // ????????浣???????(???)?????????/?????浣??????
+            // 滚轮翻页：按当前悬停的那一侧列表滚动。
             int total  = (hovSide == 0) ? (int)m_vMyList.size()   : (int)m_vShopList.size();
             int scroll = (hovSide == 0) ? m_nMyScroll             : m_nShopScroll;
             int idx = scroll + hovCell;
@@ -1608,8 +1609,8 @@ int CUIDamageSkinPicker::OnMouseMove(int rx, int ry) {
 void CUIDamageSkinPicker::OnMouseButton(unsigned int msg, unsigned int /*wParam*/, int rx, int ry) {
     POINT pt{ rx, ry };
 
-    // ??????????????????鏈????????????????鑳???????
-    // ??? 250ms?????????????????DOWN+UP?????????鍗?????????瀹???????????
+    // 右键：单击切皮肤，双击另作处理（下面是 250ms 判定）。
+    // 250ms 内 DOWN+UP 视为单击，超过则视为按住/拖动。
     if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) {
         DWORD now = GetTickCount();
         if (now - m_dwLastRClickTick > 250) {
@@ -1623,7 +1624,7 @@ void CUIDamageSkinPicker::OnMouseButton(unsigned int msg, unsigned int /*wParam*
                     int tid = m_vShopList[idx];
                     bool owned = false;
                     for (int o : g_vOwnedSkins) if (o == tid) { owned = true; break; }
-                    // 閸熷棗绨甸崠鐚寸窗瀹稿弶瀚㈤張澶屾畱閻?顔垮亞閸欐娊鏁?閺冪姵鏅ラ敍鍫滅矌闁?澶夎??妫板嫯顫嶉敍澶涚礉娑撳秷鍠樻稊棰佺瘍娑撳秷顥婃径?
+                    // 商店区：已拥有的皮肤其右侧无效（仅作预览），不购买也不重复添加。
                     if (!owned) {
                         ConfirmBuy(tid);
                     }
@@ -1707,7 +1708,7 @@ void CUIDamageSkinPicker::OnMouseButton(unsigned int msg, unsigned int /*wParam*
         if (cell >= 0) {
             int idx = m_nShopScroll + cell;
             if (idx >= 0 && idx < (int)m_vShopList.size()) {
-                // ???????????鑳????????????????????????
+                // 商城侧点选：记下选中项并切到商城预览。
                 m_nShopSel = idx; m_nPreviewSide = 1;
                 m_nDownSide = 1; m_nDownIdx = idx;
                 play_ui_sound(L"BtMouseClick");
@@ -1738,7 +1739,7 @@ void CUIDamageSkinPicker::OnMouseButton(unsigned int msg, unsigned int /*wParam*
                 targetId = m_vShopList[m_nShopSel];
                 for (int o : g_vOwnedSkins) if (o == targetId) { bOwned = true; break; }
                 if (bOwned) {
-                    // 閸熷棗绨甸崠鍝勫嚒閹枫儲婀?-> 娑撳?夐嚋閹稿?愭尦閸у洦妫ら弫鍫?绱濇稉宥呬粵娴犺?崇秿閹垮秳缍?
+                    // 商店区已拥有 -> 两个按钮均无效，不做任何操作。
                     InvalidateRect(nullptr);
                     return;
                 }
@@ -1773,14 +1774,14 @@ void CUIDamageSkinPicker::OnMouseButton(unsigned int msg, unsigned int /*wParam*
                 int tid = m_vShopList[m_nShopSel];
                 bool owned = false;
                 for (int o : g_vOwnedSkins) if (o == tid) { owned = true; break; }
-                // 閸熷棗绨甸崠鍝勫嚒閹枫儲婀?-> 鐠愵厺鎷遍幐澶愭尦閺冪姵鏅?
+                // 商店区已拥有 -> 购买按钮无效。
                 if (!owned) ConfirmBuy(tid);
             }
             InvalidateRect(nullptr);
             return;
         }
 
-        // ??????????????????????????????? WM_LBUTTONDOWN ???鍗?????
+        // 左键：真正的按下/释放处理在下面的 WM_LBUTTONDOWN 分支。
         if (pressed == 0 && m_nDownSide >= 0) {
             m_nDownSide = -1; m_nDownIdx = -1;
         }
@@ -1804,13 +1805,13 @@ void CUIDamageSkinPicker::OnMouseButton(unsigned int msg, unsigned int /*wParam*
             if (next < (int)m_vShopList.size()) m_nShopScroll = next;
             InvalidateRect(nullptr); return;
         }
-        // ???????????璋????????????????????????鏂?
+        // 背景箭头：点一下换一张预览背景。
         if (pressed == 10 && PtInRect(&m_rcPrevBgArrow, pt)) {
-            m_nPreviewBg = (m_nPreviewBg + 2) % 3;   // ?????????
+            m_nPreviewBg = (m_nPreviewBg + 2) % 3;   // 背景往上换一张
             InvalidateRect(nullptr); return;
         }
         if (pressed == 11 && PtInRect(&m_rcNextBgArrow, pt)) {
-            m_nPreviewBg = (m_nPreviewBg + 1) % 3;   // ?????????
+            m_nPreviewBg = (m_nPreviewBg + 1) % 3;   // 背景往下换一张
             InvalidateRect(nullptr); return;
         }
         auto jump = [this](std::wstring& buf, int& scroll, int total) {
@@ -1833,8 +1834,8 @@ void CUIDamageSkinPicker::OnMouseButton(unsigned int msg, unsigned int /*wParam*
     }
 }
 
-// ???? tooltip??CUIToolTip?????? ???? ????????????姒???瀵???
-// ?????濞?????????????????????????? beautyshop.cpp ??????
+// 皮肤列表刷新：窗口内的工具提示等都要跟着重画。
+// 刷新时机与 beautyshop.cpp 保持一致。
 
 void RefreshDamageSkinPicker() {
     if (CUIDamageSkinPicker::ms_pInstance)
@@ -1851,8 +1852,8 @@ void CloseDamageSkinPickerInstance() {
 
 int CUIDamageSkinPicker::OnMouseWheel(int rx, int ry, int nWheel) {
     POINT pt{ rx, ry };
-    // ???????? nWheel>0 ??????????????<0 ??????????????
-    // ???????? = ????(scroll ????)??????? = ????(scroll ??灏???
+    // 滚轮方向：nWheel>0 往下翻，<0 往上翻。
+    // 每次翻页的步长 = 一格（scroll 以格为单位），到边界就夹住。
     int step = (nWheel > 0) ? kGridPerPage : -kGridPerPage;
     auto page = [&](int& scroll, int total) -> bool {
         if (total <= kGridPerPage) { scroll = 0; return false; }
@@ -1862,16 +1863,16 @@ int CUIDamageSkinPicker::OnMouseWheel(int rx, int ry, int nWheel) {
         if (next > maxScroll) next = maxScroll;
         if (next == scroll) return false;
         scroll = next;
-        InvalidateRect(nullptr);          // ??????濡????????????璺????????????濞?????????
+        InvalidateRect(nullptr);          // 重画整个窗口
         return true;
     };
     if (PtInRect(&m_rcMyList, pt))   { page(m_nMyScroll,   (int)m_vMyList.size());   return 1; }
     if (PtInRect(&m_rcShopList, pt)) { page(m_nShopScroll, (int)m_vShopList.size()); return 1; }
-    return 1;   // ???????????????????????? UI / ????
+    return 1;   // 吃掉这个按键（UI 已处理）
 }
 
 int CUIDamageSkinPicker::OnSetFocus(int /*bFocus*/) {
-    return 1;   // ???????? ESC ??璺??? OnKey
+    return 1;   // 交给 ESC 处理链（OnKey）
 }
 
 void CUIDamageSkinPicker::OnKey(unsigned int wParam, unsigned int lParam) {
@@ -1915,8 +1916,8 @@ bool CUIDamageSkinPicker::HandleKey(int vk) {
 }
 
 // ---------------------------------------------------------------------------
-// ????????????????????璺???????????????????????璺????????
-// ?????????????? 5910000 ????璋?
+// CWndMan::ProcessKey 的转发。
+// 按键转发的初始化（指针在下面赋值）。
 // ---------------------------------------------------------------------------
 
 static auto CWndMan__ProcessKey =
@@ -1939,13 +1940,13 @@ static void AttachDamageSkinPickerMod() {
 } // namespace
 
 // ===========================================================================
-// ???????hook.h ??????PacketDispatcher.cpp ?????
+// 收包入口（登记在 hook.h / PacketDispatcher.cpp 那边）。
 // ===========================================================================
 
-// ????????????0x170..0x173 ?? PacketDispatcher 璺???????
+// 本文件处理 0x170..0x173 这几个 opcode。
 void DamageSkin_HandleInbound(CInPacket* p) {
     if (!p) return;
-    // offset ????? opcode ????Peek2Public ??????????? handler ????????? opcode ?????
+    // 先 Peek2Public 读 opcode，再按 offset 跳过分发给各自的 handler。
     unsigned short op = p->Peek2Public();
     switch (op) {
         case 0x170: OnPacket_Catalog(p);   break;
@@ -1956,7 +1957,7 @@ void DamageSkin_HandleInbound(CInPacket* p) {
     }
 }
 
-// ????????????0x175/0x176??handler ??????????????????????????????????璋?
+// 0x175/0x176 的请求发送：handler 侧只负责回包，这里负责请求。
 void RequestSetItemBonus(int setId) {
     if (setId <= 0) return;
     CClientSocket* pSock = CClientSocket::GetInstance();
@@ -2018,7 +2019,7 @@ void AttachDamageSkinMod() {
     AttachUnitDamageRendering();           // Format hook + unit wrappers
 
     ATTACH_HOOK(CMob_OnHit_orig, CMob_OnHit_hook);
-    ATTACH_HOOK(g_pOrigGetSkillLevel, GetSkillLevel_hook);   // ?????????????????? ?????(+x)
+    ATTACH_HOOK(g_pOrigGetSkillLevel, GetSkillLevel_hook);   // 给 GetSkillLevel 加套装加成，技能名后的 "(+x)" 才会对
 }
 
 // ===========================================================================

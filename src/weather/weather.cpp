@@ -14,6 +14,9 @@
 #include <vector>
 #include <cstdio>
 
+// [2026-10-05] 本地玩家是否正在冲刺（bombthrow.cpp 提供）
+extern "C" bool BombThrow_LocalDashing();
+
 // Server-authoritative day/night, on every map that has a sky.
 //
 // WHAT CHANGED FROM THE PACKAGE THIS WAS PORTED FROM, and why:
@@ -1239,7 +1242,14 @@ IWzGr2DLayerPtr* __fastcall IWzGr2D__CreateLayer_hook(
             // same RestoreObj that builds the map's ordinary objects, so g_bCapture is
             // armed at the same time; asking lamps first is what keeps a glow out of
             // the tinted scenery list, where the night tint would darken the light.
-            if (Lamps_CaptureLayer(*pResult)) {
+            // [2026-10-05] 冲刺(状态)技能的特效图层由引擎每帧重建，不属于灯光/天气
+            //   的捕获对象：一旦被冻结/删帧，离场重建场景时那条路会抛 COM 异常，
+            //   客户端随即退场。冲刺期间一律不捕获，原样交给原生。
+            if (BombThrow_LocalDashing()) {
+                if (g_bCaptureNpc) {
+                    g_vNpc.push_back(pResult->GetInterfacePtr());
+                }
+            } else if (Lamps_CaptureLayer(*pResult)) {
                 // consumed
             } else if (g_bCaptureNpc) {
                 g_vNpc.push_back(pResult->GetInterfacePtr());

@@ -10,3 +10,4 @@ class CInPacket;   // Ç°ÖÃÉùÃ÷£ºwvs/packet.h ÀïÊÇ class CInPacket£¨Í·ÎÄ¼şÖ»ĞèÖ¸Õ
 void BattleStats_Update();
 bool BattleStats_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* plResult);
 void BattleStats_HandleInbound(CInPacket* p);
+void BattleStats_OnLeaveGame();   // Àë¿ªÓÎÏ·³¡¾°£ºÊÕÆğ°´Å¥Ì¬£¨ÓÉ hudbuttons µÄÃÅ½ûµ÷ÓÃ£©

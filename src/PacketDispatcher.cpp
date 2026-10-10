@@ -1,6 +1,10 @@
+extern "C" void ActionTableExpand_OnAttackSent(unsigned char numAttacked, int skillId);
+
 #include "pch.h"
+#include <intrin.h>
 #include "hook.h"
 #include "wvs/packet.h"
+#include "wvs/clientsocket.h"   // CClientSocket::GetInstance()->SendPacket £¨×Ô¶¨ÒåÀ­¹Ö°ü£©
 #include "uiDamageRank.h"
 #include "cashshopwnd.h"
 #include "weather/weather.h"   // Weather_HandleWorldState (LP 0x373D)
@@ -15,6 +19,7 @@ static constexpr unsigned short kBeautyShopOpcode = 0x174;    // BEAUTY_ACTION /
 // (CP 0x115) reached the server and it replied, but the client never decoded the response.
 namespace players { void HandleResponse(CInPacket* p); }
 static constexpr unsigned short kWorldMapPlayersReply = 0x178; // LP_WORLD_MAP_PLAYERS
+// [2026-10-09] ËÉÊÖÊ±¿Ì(ms)£¬ÓÉ bombthrow.cpp ¶¨Òå
 static constexpr unsigned short kDptTrackerOpcode = 0x3714;    // DAMAGE_RANK_TRACKER
 static constexpr unsigned short kChatEmoticonOpcode = 0x3733;  // CHAT_EMOTICON (S -> C)
 static constexpr unsigned short kBattlestatsOpcode = 0x3719;   // BATTLE_STATS (S -> C)
@@ -70,10 +75,10 @@ static void __fastcall CClientSocketProcessPacket_hook(
     const size_t entryOff = iPacket->GetOffset();
     const unsigned short nType = iPacket->Peek2Public();
 
-    // [2026-09-27 è¯Šæ–­] "æœåŠ¡ç«¯çŠ¶æ€ä¸‹å‘"(0x3718) / "æŸ¥çœ‹è£…å¤‡å“åº”"(0x3716) åˆ°è¾¾æ¢é’ˆï¼š
-    //   1) è¯¥ opcode åœ¨"å½“å‰ offset"ï¼ˆå¯èƒ½è¢«é“¾ä¸Šå…¶å®ƒ detour æ¨è¿›è¿‡ï¼‰ï¼›
-    //   2) åŒæ—¶å¯¹æ¯”"åŒ…å¼€å¤´ offset=0 å¤„"çš„ opcode â€”â€” è‹¥å½“å‰ offset è¢«æ¨è¿›ï¼Œ
-    //      è·¯ç”±ä¼šè¯»åˆ°åƒåœ¾è€Œæ¼æ‰æœ¬åŒ…ï¼ˆç™»å½•é˜¶æ®µçŠ¶æ€ä¸‹å‘ä¸¢å¤±çš„ç–‘å› ï¼‰ã€‚
+    // [2026-09-27 Õï¶Ï] "·şÎñ¶Ë×´Ì¬ÏÂ·¢"(0x3718) / "²é¿´×°±¸ÏìÓ¦"(0x3716) µ½´ïÌ½Õë£º
+    //   1) ¸Ã opcode ÔÚ"µ±Ç° offset"£¨¿ÉÄÜ±»Á´ÉÏÆäËü detour ÍÆ½ø¹ı£©£»
+    //   2) Í¬Ê±¶Ô±È"°ü¿ªÍ· offset=0 ´¦"µÄ opcode ¡ª¡ª Èôµ±Ç° offset ±»ÍÆ½ø£¬
+    //      Â·ÓÉ»á¶Áµ½À¬»ø¶øÂ©µô±¾°ü£¨µÇÂ¼½×¶Î×´Ì¬ÏÂ·¢¶ªÊ§µÄÒÉÒò£©¡£
     unsigned short nTypeAtZero = nType;
     if (entryOff != 0) {
         iPacket->SetOffset(0);
@@ -82,6 +87,25 @@ static void __fastcall CClientSocketProcessPacket_hook(
     }
     if (nType == 0x3716 || nType == 0x3718 || nTypeAtZero == 0x3716 || nTypeAtZero == 0x3718) {
         LOG_INFO("[EquipView] pkt-in op=0x%04X atZero=0x%04X entryOff=%u", nType, nTypeAtZero, (unsigned)entryOff);
+    }
+
+    // [2026-10-01 v19] ÈëÕ¾ opcode È«Á¿Ì½Õë£¨Ö»¶Á£¬ÉÏÏŞ 120 Ìõ£©¡£
+    //   Ä¿µÄ£º¶ÏÏßÇ°×îºó¼¸Ìõ opcode = ·şÎñ¶ËÔÚÎÒÃÇ·Å¼¼ÄÜºóµ½µ×·¢ÁËÊ²Ã´¡£
+    //   Î»ÖÃ¾ÍÔÚÕâÀï ¡ª¡ª ¸Ã¹³×ÓÒÑ¾­ÔÚÁ´ÉÏ£¬²»ĞèÒªÔÙ¼ÓÒ»²ã detour¡£
+    {
+        static int s_nRecv = 0;
+        if (s_nRecv < 120) {
+            ++s_nRecv;
+            unsigned int nLen = 0;
+            __try {
+                unsigned char* base = reinterpret_cast<unsigned char*>(iPacket);
+                nLen = *reinterpret_cast<unsigned short*>(base + 0xC);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                nLen = 0xFFFFFFFFu;
+            }
+            LOG_INFO("[Recv] #%d op=0x%04X atZero=0x%04X off=%u len=%u",
+                     s_nRecv, nType, nTypeAtZero, (unsigned)entryOff, nLen);
+        }
     }
 
     if (nType == kWorldMapPlayersReply)
@@ -106,62 +130,61 @@ static void __fastcall CClientSocketProcessPacket_hook(
         return; // ours - consume
     }
     if (nType == 0x3716) {
-        UserInfoEx_HandleInbound(iPacket);   // å…¶ä»–ç©å®¶è£…å¤‡çœŸå®å±æ€§ (USERINFOEX_RESULT)
+        UserInfoEx_HandleInbound(iPacket);   // ÆäËûÍæ¼Ò×°±¸ÕæÊµÊôĞÔ (USERINFOEX_RESULT)
         return; // ours - consume
     }
-    if (nType == 0x3718) {   // [2026-09-27] 0x3716 ç”±ä¸Šæ–¹ UserInfoEx_HandleInbound æ¶ˆè´¹ï¼Œæ­¤åˆ†æ”¯åªå¤„ç†çŠ¶æ€ä¸‹å‘
+    if (nType == 0x3718) {   // [2026-09-27] 0x3716 ÓÉÉÏ·½ UserInfoEx_HandleInbound Ïû·Ñ£¬´Ë·ÖÖ§Ö»´¦Àí×´Ì¬ÏÂ·¢
         iPacket->SetOffset(entryOff + 2);    // skip 2-byte opcode
-        // [2026-09-27 è¯Šæ–­] æ‰“å°åŸå§‹ payload å­—èŠ‚ + è§£æç»“æœï¼ˆä¸€æ¬¡çœ‹ç©¿"è§£æä¸º0"ç–‘äº‘ï¼‰
+        // [2026-09-27 Õï¶Ï] ´òÓ¡Ô­Ê¼ payload ×Ö½Ú + ½âÎö½á¹û£¨Ò»´Î¿´´©"½âÎöÎª0"ÒÉÔÆ£©
         const unsigned char uRaw = iPacket->Decode<unsigned char>();
         LOG_INFO("[EquipView] 0x3718 raw=%02X entryOff=%u -> state=%d",
                  (unsigned)uRaw, (unsigned)entryOff, (int)(uRaw != 0));
-        SetAllowViewEquip(uRaw != 0); // æœåŠ¡ç«¯ä¸‹å‘"æ˜¯å¦å…è®¸ä»–äººæŸ¥çœ‹è£…å¤‡å±æ€§"
+        SetAllowViewEquip(uRaw != 0); // ·şÎñ¶ËÏÂ·¢"ÊÇ·ñÔÊĞíËûÈË²é¿´×°±¸ÊôĞÔ"
         return; // ours - consume
     }
     if (nType == kCashShopSyncOpcode) {
         iPacket->SetOffset(entryOff + 2);    // skip 2-byte opcode
-        CashShopWnd_HandleSync(iPacket);     // çª—å£åŒ–å•†åŸ (CASHSHOP_WINDOW_SYNC)
+        CashShopWnd_HandleSync(iPacket);     // ´°¿Ú»¯ÉÌ³Ç (CASHSHOP_WINDOW_SYNC)
         return; // ours - consume
     }
     if (nType == 0x373D) {
-        Weather_HandleWorldState(iPacket);   // å¤©æ°”/æ˜¼å¤œä¸–ç•ŒçŠ¶æ€ (handler å†…éƒ¨è·³ opcode)
+        Weather_HandleWorldState(iPacket);   // ÌìÆø/ÖçÒ¹ÊÀ½ç×´Ì¬ (handler ÄÚ²¿Ìø opcode)
         return; // ours - consume
     }
     if (nType == 0x373F) {
-        Lamp_HandlePreviewPacket(iPacket);    // !lamp é¢„è§ˆ/è½ç‚¹
+        Lamp_HandlePreviewPacket(iPacket);    // !lamp Ô¤ÀÀ/Âäµã
         return; // ours - consume
     }
     if (nType == kChatEmoticonOpcode) {
-        ChatEmoticon_HandleInbound(iPacket);  // èŠå¤©è¡¨æƒ…åŒ… (CHAT_EMOTICON)
+        ChatEmoticon_HandleInbound(iPacket);  // ÁÄÌì±íÇé°ü (CHAT_EMOTICON)
         return; // ours - consume
     }
     if (nType == kBattlestatsOpcode) {
-        BattleStats_HandleInbound(iPacket);   // æˆ˜æ–—ç»Ÿè®¡ mini é¢æ¿å¿«ç…§ (handler å†…éƒ¨è·³ opcode)
+        BattleStats_HandleInbound(iPacket);   // Õ½¶·Í³¼Æ mini Ãæ°å¿ìÕÕ (handler ÄÚ²¿Ìø opcode)
         return; // ours - consume
     }
 
-    if (nType == 0x371A) {   // THORNS_CRIT: è†æ£˜(4341007) çš„æš´å‡»çœŸå€¼, æ˜¯æˆ‘ä»¬è‡ªå·±çš„åŒ… => æ¶ˆè´¹æ‰
+    if (nType == 0x371A) {   // THORNS_CRIT: ¾£¼¬(4341007) µÄ±©»÷ÕæÖµ, ÊÇÎÒÃÇ×Ô¼ºµÄ°ü => Ïû·Ñµô
         DbgBuff_HandleThornsCrit(iPacket);
         return;
     }
 
-    if (nType == 0x371B) {   // OWL_SPIRIT_DEATH: çŒ«å¤´é¹°ä¹‹çµ(4331003) çš„ä¼¤å®³å¥–åŠ±çŠ¶æ€ => æ¶ˆè´¹æ‰
+    if (nType == 0x371B) {   // OWL_SPIRIT_DEATH: Ã¨Í·Ó¥Ö®Áé(4331003) µÄÉËº¦½±Àø×´Ì¬ => Ïû·Ñµô
         DbgBuff_HandleOwlSpiritDeath(iPacket);
         return;
     }
 
-    if (nType == 0x20) {   // â˜… GIVE_BUFF = 0x20 (SendOpcode.java:59; 0x1F æ˜¯ STAT_CHANGED)
-        // [DbgBuff] GIVE_BUFF: åªè¯»è§£æå¹¶æ‰“å°(ä½å·/æŠ€èƒ½/å€¼/æ—¶é•¿), **ä¸æ¶ˆè´¹**ã€ä¸æ”¹æ¸¸æ ‡,
-        // ä¹‹åç»§ç»­äº¤ç»™å®¢æˆ·ç«¯åŸç”Ÿå¤„ç† â€”â€” ç”¨æ¥å›ç­”"æœåŠ¡ç«¯åˆ°åº•å‘äº†ä»€ä¹ˆ"ã€‚
-        // (2026-09-22 ä¿®æ­£: åŸåˆ¤ 0x1F => åˆ†æ”¯æ°¸ä¸å‘½ä¸­, æ‰€ä»¥ä¸€ç›´æ²¡æœ‰ä»»ä½•æ—¥å¿—ã€‚)
-        DbgBuff_DumpGiveBuff(iPacket);
+    if (nType == 0x371C) {   // FINAL_CUT_STATE: ÖÕ¼«Õ¶(4341002) µÄÏŞÊ±ÉËº¦ÔöÒæ => Ïû·Ñµô
+        FinalCut_HandleState(iPacket);
+        return;
     }
+
 
         ScanLoginPacketForKatara(iPacket, nType);
     oriCClientSocketProcessPacket(pThis, iPacket); // ours -> consume
 }
 
-// å¤©æ°”/æ˜¼å¤œ + é£ + ç¯ æ¨¡å—æ³¨å†Œï¼ˆAttachWeatherMod å†…éƒ¨å·²è°ƒ Lamps_Attachï¼‰ã€‚
+// ÌìÆø/ÖçÒ¹ + ·ç + µÆ Ä£¿é×¢²á£¨AttachWeatherMod ÄÚ²¿ÒÑµ÷ Lamps_Attach£©¡£
 extern void AttachWeatherMod();
 extern void AttachWeatherWindMod();
 void AttachWeatherSystemsMod() {
@@ -170,14 +193,89 @@ void AttachWeatherSystemsMod() {
 }
 
 // ============================================================================
-// [2026-09-27 ç›´æŠ“] å‘åŒ…æ¢é’ˆ â€”â€” ä¸ä»»ä½•æ¸¸æˆé’©å­è·¯çº¿æ— å…³ï¼Œç›´æ¥ç›¯æ­»"æ‰€æœ‰å‘åŒ…"ã€‚
-//   ç›®çš„ï¼šå›ç­”"ç‚¹äº†è£…å¤‡æŸ¥çœ‹ååˆ°åº•æ˜¯è°åœ¨æ— é™å‘"ã€‚
-//   åŸç†ï¼šhook CClientSocket::SendPacket(0x0049637B)ï¼Œè®°å½• opcode + è°ƒç”¨è€…è¿”å›åœ°å€ã€‚
-//   èŠ‚æµï¼šåŒä¸€ opcode 2 ç§’çª—å£å†…æœ€å¤š 4 æ¡æ—¥å¿—ï¼ˆæ—¢ä¸æ·¹æ²¡æ—¥å¿—ï¼Œåˆèƒ½çœ‹å‡º"åˆ·å±"èŠ‚å¾‹ï¼‰ã€‚
-//   ç”¨æ³•ï¼šç”¨æˆ·ç‚¹å‡»å¤é€‰æ¡† â†’ æ—¥å¿—å‡ºç° [SendProbe] è¡Œ â†’ ret åœ°å€å³"å‘åŒ…æºå¤´å‡½æ•°"ã€‚
+// [2026-09-27 Ö±×¥] ·¢°üÌ½Õë ¡ª¡ª ÓëÈÎºÎÓÎÏ·¹³×ÓÂ·ÏßÎŞ¹Ø£¬Ö±½Ó¶¢ËÀ"ËùÓĞ·¢°ü"¡£
+//   Ä¿µÄ£º»Ø´ğ"µãÁË×°±¸²é¿´ºóµ½µ×ÊÇË­ÔÚÎŞÏŞ·¢"¡£
+//   Ô­Àí£ºhook CClientSocket::SendPacket(0x0049637B)£¬¼ÇÂ¼ opcode + µ÷ÓÃÕß·µ»ØµØÖ·¡£
+//   ½ÚÁ÷£ºÍ¬Ò» opcode 2 Ãë´°¿ÚÄÚ×î¶à 4 ÌõÈÕÖ¾£¨¼È²»ÑÍÃ»ÈÕÖ¾£¬ÓÖÄÜ¿´³ö"Ë¢ÆÁ"½ÚÂÉ£©¡£
 // ============================================================================
 static auto oriCClientSocketSendPacket =
     reinterpret_cast<void(__thiscall*)(void*, const COutPacket&)>(0x0049637B);
+
+// ============================================================================
+//  [2026-09-29] µØÓüËøÁ´ 4341005 µÄ"À­¹Ö°ü"£¨×Ô¶¨Òå CP 0x3715£©¡£
+//
+//  ÎªÊ²Ã´×Ô¼º·¢°ü£¨¶ø²»ÊÇÈÃ·şÎñ¶Ë´Ó¹¥»÷°üÀï²Â£©¡ª¡ª ÒÀ v95 Ô­°æÂß¼­£º
+//    v95 `CUserLocal::TryDoingMonsterMagnet` (0x940570£¬ÓÉ
+//    `CUserLocal::DoActiveSkill_HookAndHit` 0x9412A9 µ÷ÓÃ)£º
+//        nRange = µÈ¼¶Êı¾İ->nRange;
+//        FindHitMobInTrapezoid_Plural(... nMaxCount:15, bSortByDistance:1);
+//        for each mob: anMobMove[i] = (is4341005) + 3;      // 4341005 => 4 => ¿É±»À­
+//                      CMob::AddDamageInfo(...);
+//        ... GetBallUOL + RegisterHookingChainAnimation£¨Á´×Ó¹³¹Ö£©+ TryRegisterSerialAttack
+//        COutPacket oPacket(103);                            // ¡ï ¿Í»§¶Ë×Ô¼º·¢µÄ magnet °ü
+//          Encode4(time); Encode4(skillID); Encode1(SLV); Encode4(count);
+//          for each mob: Encode4(mobID); Encode1(anMobMove==3||4);   // À­²»À­ÓÉ¿Í»§¶Ë¶¨
+//          Encode1(moveAction & 1);
+//  ¼´£º"ÄÄ¼¸Ö»¹ÖÒª±»À­"ÊÇ¡¾¿Í»§¶ËËã¡¢¿Í»§¶Ë·¢¡¿µÄ£¬·şÎñ¶ËÖ»°´±êÖ¾Ö´ĞĞ¡£
+//  v83 Ã»ÓĞ 103 ºÅ°üÒ²Ã»ÓĞ MonsterMagnet£¬ËùÒÔÕâÀï×Ô¶¨ÒåÒ»¸ö C->S °ü£¬
+//  °üÌå×Ö¶ÎË³ĞòÓë v95 ÍêÈ«Ò»ÖÂ£¬Ö»°Ñ opcode »»³ÉË«Ïò¶¼¿ÕÏĞµÄ 0x3715£º
+//      RecvOpcode ÒÑÕ¼: 0x3713/0x3716/0x3717/0x3730/0x3732
+//      SendOpcode ÒÑÕ¼: 0x3714/0x3716/0x3718/0x3719/0x371A/0x371B/0x3731/0x3733
+//  ÉËº¦²»ÔÚÕâÀï×ß ¡ª¡ª ½üÕ½¹¥»÷°ü(0x29/0x2C)ÒÑ¾­°ÑÉËº¦ËãÍêÁË£¬±¾°üÖ»±í´ï"À­Ë­"¡£
+// ============================================================================
+static constexpr unsigned short kMonsterMagnetOpcode = 0x3715;   // CP: µØÓüËøÁ´À­¹Ö
+static constexpr size_t kMagnetMobListOffset        = 25;        // Ê×Ö»¹Ö oid ÔÚ¹¥»÷°üÀïµÄÆ«ÒÆ
+                                                                 // 19 Ö»µ½ stance ÎªÖ¹£»·ÇÔ¶³ÌÎäÆ÷·ÖÖ§
+                                                                 // »¹Òª¶à¶Á 1+1+4 ×Ö½Ú²ÅÓĞ¹ÖÁĞ±í
+                                                                 // £¨·şÎñ¶Ë readByte/speed/skip(4)£©
+static constexpr int    kMagnetMaxMobs              = 15;        // v95 ÉÏÏŞÒ²ÊÇ 15
+
+static auto MagnetGetUpdateTime = reinterpret_cast<int(__cdecl*)()>(0x00987257);
+
+static void MonsterMagnet_SendIfNeeded(const COutPacket& pkt, int nSkillId,
+                                       unsigned char nNumAttacked, unsigned char nNumDamage) {
+    if (nSkillId != 4341005 || nNumAttacked == 0) {
+        return;                        // Ö»´¦ÀíµØÓüËøÁ´£¬ÇÒ±ØĞëÃüÖĞÁË¹Ö
+    }
+    // v83 ½üÕ½¹¥»÷°üÖğ¹Ö²¼¾Ö£¨Óë·şÎñ¶Ë AbstractDealDamageHandler.parseDamage ¶ÔÆë£©£º
+    //   [op u16][? u8][numAttackedAndDamage u8][skillId i32][skip8][display/dir/stance u8*3]
+    //   È»ºóÃ¿Ö»¹Ö = oid(4) + skip(14) + ÉËº¦(4 * numDamage) + skip(4)
+    const size_t stride = 4 + 14 + 4u * static_cast<size_t>(nNumDamage) + 4;
+    int nCount = (nNumAttacked > kMagnetMaxMobs) ? kMagnetMaxMobs : nNumAttacked;
+    unsigned int aMob[16] = { 0 };
+    int nGot = 0;
+    for (int i = 0; i < nCount; ++i) {
+        const size_t off = kMagnetMobListOffset + stride * static_cast<size_t>(i);
+        if (off + 4 > pkt.GetLength()) {
+            break;                     // °ü±ÈÔ¤ÆÚ¶Ì£ºÖ»·¢ÒÑ¾­¶Áµ½µÄ
+        }
+        aMob[nGot++] = static_cast<unsigned int>(pkt.GetIntAt(off));
+    }
+    if (nGot <= 0) {
+        return;
+    }
+
+    COutPacket out(kMonsterMagnetOpcode);
+    out.Encode4(static_cast<unsigned int>(MagnetGetUpdateTime ? MagnetGetUpdateTime() : 0));
+    out.Encode4(static_cast<unsigned int>(nSkillId));
+    // ¼¼ÄÜµÈ¼¶£ºv83 Ã»ÓĞ CUserLocal::GetSkillLevel£¬µÈ¼¶ÓÉ·şÎñ¶Ë×Ô¼º²é£¨Ëü±¾À´¾ÍÒªĞ£Ñé£©£¬
+    // ×Ö¶Î±£ÁôÊÇÎªÁËÓë v95 °üÌåÖğ×Ö½ÚÍ¬ĞÎ¡£
+    out.Encode1(0);
+    out.Encode4(static_cast<unsigned int>(nGot));
+    for (int i = 0; i < nGot; ++i) {
+        out.Encode4(aMob[i]);          // ¹Ö oid
+        out.Encode1(1);                // 1 = ¿ÉÍÏ×§£¨v95 Àï anMobMove==3||4 ²Å·¢ 1£©
+    }
+    out.Encode1(0);                    // v95 Ä©Î²µÄ moveAction & 1
+    CClientSocket::GetInstance()->SendPacket(out);
+
+    static int s_nLog = 0;
+    if (s_nLog < 20) {
+        ++s_nLog;
+        LOG_INFO("[Magnet] CP 0x%04X skill=%d mobs=%d first=%u",
+                 kMonsterMagnetOpcode, nSkillId, nGot, aMob[0]);
+    }
+}
 
 static void __fastcall CClientSocketSendPacket_hook(
     void* pThis, void* /*edx*/, const COutPacket& oPacket)
@@ -186,20 +284,33 @@ static void __fastcall CClientSocketSendPacket_hook(
     __try { op = oPacket.GetOpcode(); }
     __except (EXCEPTION_EXECUTE_HANDLER) { op = 0xFFFE; }
 
+
     static DWORD          s_dwWinStart = 0;
     static unsigned short s_opLast     = 0xFFFF;
     static int            s_nInWin     = 0;
 
-    const DWORD dwNow = GetTickCount();
-    if (dwNow - s_dwWinStart > 2000 || op != s_opLast) {
-        s_dwWinStart = dwNow;
-        s_opLast     = op;
-        s_nInWin     = 1;
-        LOG_INFO("[SendProbe] op=%04X win=start ret=%p", op, _ReturnAddress());
-    } else if (s_nInWin < 4) {
-        ++s_nInWin;
-        LOG_INFO("[SendProbe] op=%04X win=#%d ret=%p", op, s_nInWin, _ReturnAddress());
+    // [2026-09-29] ¹¥»÷°ü£º°Ñ¡¸ÃüÖĞÊı / ¼¼ÄÜid¡¹×ª¸ø¶¯×÷±í£¬ÓÃÀ´²¹²¥µÚ¶ş¶Î¶¯×÷
+    //   £¨ÑªÓêĞÈ·çÃüÖĞ -> ·­¹ö slashStorm2£»chainAttack ÃüÖĞ -> chainPull£©£¬
+    //   ²¢¸øµØÓüËøÁ´ 4341005 ·¢"À­¹Ö°ü"£¨¼ûÎÄ¼şÉÏ·½ kMonsterMagnetOpcode µÄ³¤×¢ÊÍ£©¡£
+    //
+    //  ¡ï ×Ö½ÚÆ«ÒÆĞŞÕı [2026-09-29]£ºv83 ½üÕ½¹¥»÷°ü(0x29/0x2C) ÕæÊµ²¼¾Ö£¨ÒÔ·şÎñ¶Ë
+    //    AbstractDealDamageHandler.parseDamage Îª×¼£¬·şÎñ¶Ë½âÎöµÄ¾ÍÊÇ¿Í»§¶Ë·¢µÄ£©£º
+    //        [op u16][? u8][numAttackedAndDamage u8][skillId i32]...
+    //        numAttackedAndDamage = (numAttacked << 4) | numDamage
+    //    ¾É´úÂë¶Á GetByteAt(2) µ±ÃüÖĞÊı ¡ª¡ª ÄÇÊÇ"±»·şÎñ¶ËÌø¹ıµÄÄÇ¸ö×Ö½Ú"£¬
+    //    ºãÎª 0£¬ÓÚÊÇ numAttacked==0£¬µÚ¶ş¶Î¶¯×÷¡¾´ÓÀ´Ã»±»ÅÅ¹ı¡¿¡£
+    //    ÕâÕıÊÇ"ÑªÓêĞÈ·ç/µØÓüËøÁ´ÃüÖĞºóÃ»ÓĞµÚ¶ş¶Î"µÄÖ±½ÓÔ­Òò¡£
+    // ¡ï Ö»ÈÏ 0x2C = CLOSE_RANGE_ATTACK¡£0x29 ÊÇ MOVE_PLAYER£¨ÒÆ¶¯Íæ¼Ò£©£¬
+    //   µ±³É¹¥»÷½âÎö»áÈÃÃ¿´ÎÒÆ¶¯¶¼ÄÃÀ¬»øÊı¾İ×ßÒ»±é"ÃüÖĞ²¹²¥¶¯×÷"£¬±ØĞëÅÅ³ı¡£
+    if (op == 0x002C) {
+        const unsigned char nPacked      = oPacket.GetByteAt(3);
+        const unsigned char nNumAttacked = static_cast<unsigned char>((nPacked >> 4) & 0x0F);
+        const unsigned char nNumDamage   = static_cast<unsigned char>(nPacked & 0x0F);
+        const int           nSkillId     = oPacket.GetIntAt(4);
+        ActionTableExpand_OnAttackSent(nNumAttacked, nSkillId);
+        MonsterMagnet_SendIfNeeded(oPacket, nSkillId, nNumAttacked, nNumDamage);
     }
+
 
     oriCClientSocketSendPacket(pThis, oPacket);
 }
@@ -207,5 +318,5 @@ static void __fastcall CClientSocketSendPacket_hook(
 void AttachClientSocketProcessMod()
 {
     ATTACH_HOOK(oriCClientSocketProcessPacket, CClientSocketProcessPacket_hook);
-    ATTACH_HOOK(oriCClientSocketSendPacket, CClientSocketSendPacket_hook);   // [2026-09-27] å‘åŒ…æ¢é’ˆ
+    ATTACH_HOOK(oriCClientSocketSendPacket, CClientSocketSendPacket_hook);   // 0x2C ¹¥»÷°ü -> µÚ¶ş¶Î¶¯×÷ / À­¹Ö
 }

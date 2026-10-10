@@ -15,8 +15,8 @@
 //             eipbytes = 8B 43 FC 85 C0 ...      (mov eax,[ebx-4])
 //             ebx = 0x04F779C8   ecx = 0x00BF0B00
 //   �?IDB 反查:
-//     · 崩溃函数 = ZAllocEx<ZAllocAnonSelector>::Free(void*)  @0x4031ED (eip=+0x11)
-//       -> 它在读块�?[p-4] �?AV: 说明 p 根本不是这个分配器给的块
+//     �� �������� = ZAllocEx<ZAllocAnonSelector>::Free(void*)  @0x4031ED (eip=+0x11)
+//       -> ���ڶ���ͷ [p-4] ʱ AV: ˵�� p ��������������������Ŀ�
 //     · 调用�?0x9F2522 = 客户端自己的 operator delete thunk:
 //          0x9F2514  push dword ptr [esp+4]
 //          0x9F2518  mov  ecx, offset ZAllocEx<ZAllocAnonSelector>::_s_alloc
@@ -40,16 +40,16 @@ typedef void (__thiscall* ClientDeleteFn)(void* pThis, void* p);
 static ClientDeleteFn s_fnClientDelete = 0;
 
 static bool LooksLikeZAllocBlock(void* p) {
-    if (!p) return true;                                  // delete nullptr 合法
+    if (!p) return true;                                  // delete nullptr �Ϸ�
     const uintptr_t u = (uintptr_t)p;
-    if (u < 0x00100000u || u >= 0x80000000u) return false; // 显然不是用户区指�?
+if (u < 0x00100000u || u >= 0x80000000u) return false;  // ��Ȼ�����û���ָ��
     if ((u & 3u) != 0) return false;                       // ZAlloc �?4 字节对齐
     unsigned char* q = (unsigned char*)p - 4;
     MEMORY_BASIC_INFORMATION mbi;
     if (VirtualQuery(q, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
     if (mbi.State != MEM_COMMIT) return false;
     if ((mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) return false;
-    const unsigned int nSize = *(const unsigned int*)q;    // ZAlloc 块头 = size
+    const unsigned int nSize = *(const unsigned int*)q;    // ZAlloc ��ͷ = size
     return nSize != 0 && nSize <= (64u * 1024u * 1024u);
 }
 
@@ -94,9 +94,9 @@ static void __fastcall ClientDelete_Hook(void* pThis, void* /*edx*/, void* p) {
 void AttachSkillGateFreeProbe() {
     if (!kEnableFreeProbe) return;
 
-    // 特征�? 前一�?thunk �?retn 4 (C2 04 00) + operator delete thunk
+    // ������: ǰһ�� thunk �� retn 4 (C2 04 00) + operator delete thunk
     //   0x9F2503: FF 74 24 04 B9 00 0B BF 00 E8 54 0B A1 FF C2 04 00   (= operator new, Alloc@0x403065)
-    //   0x9F2514: FF 74 24 04 B9 00 0B BF 00 E8 CB 0C A1 FF C2 04 00   (= operator delete, Free@0x4031ED)  <- 要这�?
+    //   0x9F2514: FF 74 24 04 B9 00 0B BF 00 E8 CB 0C A1 FF C2 04 00   (= operator delete, Free@0x4031ED)  <- Ҫ���
     //   两个形状完全相同, 只有 call 目标不同; �?前面紧跟上一�?thunk �?C2 04 00"唯一锁定 delete 那个�?
     //   注意: 匹配点从 C2 04 00 起算, 所�?thunk 起点�?p+3, 各偏移都 +3�?
     static const SkillGateByteCheck kChecks[] = {
@@ -104,7 +104,7 @@ void AttachSkillGateFreeProbe() {
         { 3, 0xFF }, { 4, 0x74 }, { 5, 0x24 }, { 6, 0x04 }, { 7, 0xB9 },
         { 12, 0xE8 }, { 17, 0xC2 }, { 18, 0x04 }, { 19, 0x00 },
     };
-    // B9 的立即数直接写成字面�?&_s_alloc = 0x00BF0B00): 上一版把它当通配,
+    // B9 ��������ֱ��д������ֵ(&_s_alloc = 0x00BF0B00): ��һ�������ͨ��,
     // 结果命中到另一�?delete thunk(0x79704D, +10 = 0x03)�?skip。字面值化�?
     // 只会命中 ZAlloc 这一�? 且天然排除其他分配器�?
     unsigned char* p = (unsigned char*)SkillGate_Find("freeprobe.delete",
@@ -113,7 +113,7 @@ void AttachSkillGateFreeProbe() {
     if (!p) return;
     p += 3;   // the anchor is the previous thunk's retn 4; p now = delete thunk entry
 
-    // B9 的立即数必须就是 ZAlloc 单例(&_s_alloc = ZALLOCEX 绑定�?0x00BF0B00),
+    // B9 ��������������� ZAlloc ����(&_s_alloc = ZALLOCEX �󶨵� 0x00BF0B00),
     // 否则说明撞到别的 delete/别的分配�?-> 放弃安装(绝不误挂)�?
     const unsigned int uAlloc = *(const unsigned int*)(p + 5);
     if (uAlloc != 0x00BF0B00u) {

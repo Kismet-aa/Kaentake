@@ -134,5 +134,12 @@ void AttachSkillGatePrepareGate();
 //   C 形态/动作层名单 (sub_7A64EB)            ← 均补入 4341006
 void AttachSkillGatePuppet();
 
+// L3 处理器: -> 映射(两张表) -> skillgate_dashmap.cpp
+//   A 职业 -> 冲刺技能号（钩 CUser::GetDashingSkill）
+//   B 引擎问原生冲刺号没学时, 按 A 再查一次（由 GetSkillLevel 钩子调用）
+void AttachSkillGateDashMap();
+int  SkillGate_DashMap_Level(void* pInfo, void* pCharData, int nSkillId,
+                               void** ppEntry, int nRealLevel);
+
 // ---- 统一安装入口 (hook.h 的 AttachClientHooks 里调用) ----------------
 void AttachSkillGateMod();

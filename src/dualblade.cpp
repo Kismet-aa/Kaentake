@@ -401,9 +401,6 @@ void DB_ApplyWeaponAttackType(void* pUser) {
              nCur, kDualBladeAttackType);
 }
 
-
-
-
 // Set when the user picks the dual-blade entry; cleared at create-packet send time.
 
 // The UI always runs with race=0 (adventurer) so its canvas is valid; only the
@@ -422,15 +419,11 @@ static bool g_bWantDualBlade = false;
 
 static bool g_bLastWasDualBlade = false;
 
-
-
 // ZAllocEx<ZAllocAnonSelector>::Alloc selector instance; read from the B8 immediate at
 
 // the ZAlloc call site at attach time (never hard-code, build-independent).
 
 static unsigned int g_nZAllocPool = 0;
-
-
 
 // ============================================================
 
@@ -484,10 +477,6 @@ static unsigned int g_nZAllocPool = 0;
 
 // ============================================================
 
-
-
-
-
 void AttachDualBladeRaceEntry();   // fwd decl (defined below)
 
 void AttachDualBladeButton();      // fwd decl (defined below)
@@ -507,11 +496,7 @@ void AttachDualBladeTabFix();      // fwd decl (defined below)
 void AttachDualBladeWeaponFix();   // fwd decl (defined below; PATCH A/B weapon fix)
 void AttachDualBladeAttackRectFix();  // PATCH R: 攻击范围RECT解密安全闸(防ZException闪退)
 
-
-
 void AttachRaceBtnShrink();       // fwd decl (defined below)
-
-
 
 // ============================================================
 
@@ -553,10 +538,9 @@ void RegisterDualBladeSkillDispatch() {
 
     // 3转
 
-    RegisterSkillDispatch(4321000, kDispBuffSelf);  // 旋风 TORNADO_SPIN（自身 buff，95 另带客户端计时器）
-
-    RegisterSkillDispatch(4321001, kDispMelee);     // 旋风攻击 TORNADO_SPIN_ATTACK
-
+    // 龙卷风本体：客户端把它当自身增益放（和海盗疾驰同一条路）
+    RegisterSkillDispatch(4321000, kDispBuffSelf);
+    RegisterSkillDispatch(4321001, kDispMelee);
     RegisterSkillDispatch(4321002, kDispMelee);     // 闪光弹 FLASHBANG
 
     RegisterSkillDispatch(4321003, kDispJump);      // ★二段跳 FLASH_JUMP_DB（BoundJump；此前误注册 Summon 导致无效）
@@ -670,9 +654,6 @@ void AttachDualBladeRowDelay() {
     LOG_INFO("[DualBlade] row-delay cave @0x%08X (second row +240ms)",
              (unsigned)(uintptr_t)p);
 }
-
-
-
 
 void AttachDualBladeTwoHitDamage();   // RESTORED [2026-09-05]: v292 1->2 two-hit (defined below)
 
@@ -812,11 +793,7 @@ void AttachDualBladeMod() {
 
 }
 
-
-
 // ============================================================
-
-
 
 // ============================================================
 
@@ -840,8 +817,6 @@ void AttachDualBladeMod() {
 
 // ============================================================
 
-
-
 static const char* kRaceClickPattern =
 
     "8B 44 24 04 2D E8 03 00 00 56 8B F1 74 ?? 48 74 ?? 48 74 ?? 48 75 ?? 8B 4E 6C"; // sub_61747F
@@ -850,8 +825,6 @@ static const char* kRaceSetPattern =
 
     "B8 A4 A8 A9 00 E8 ?? ?? ?? ?? 81 EC 28 01 00 00 53 8B D9 8B 43 70";              // sub_616283
 
-
-
 typedef void (__thiscall* RaceClickFn)(void* thisptr, int a2);
 
 typedef void (__thiscall* RaceSetFn)(void* thisptr, int race);
@@ -859,8 +832,6 @@ typedef void (__thiscall* RaceSetFn)(void* thisptr, int race);
 static RaceClickFn g_origRaceClick = nullptr;
 
 static RaceSetFn g_pRaceSet = nullptr;
-
-
 
 void __fastcall RaceClickHook(void* thisptr, void* /*edx*/, int a2) {
 
@@ -944,8 +915,6 @@ void __fastcall RaceClickHook(void* thisptr, void* /*edx*/, int a2) {
 
 }
 
-
-
 void AttachDualBladeRaceEntry() {
 
     g_pRaceSet = (RaceSetFn)GetAddressByPatternQuiet(NULL, kRaceSetPattern);
@@ -968,8 +937,6 @@ void AttachDualBladeRaceEntry() {
 
 }
 
-
-
 // ============================================================
 
 // Dual Blade - create a 4th "dual blade" button on the race-select screen.
@@ -989,8 +956,6 @@ void AttachDualBladeRaceEntry() {
 //   for this build; the function pointers themselves are located by signature.
 
 // ============================================================
-
-
 
 // sub_6157C9 = race-select window (vtable 0xAF736C) OnCreate. Creates the 3 race
 
@@ -1030,10 +995,6 @@ static const char* kZXStrAssignPattern =
 
     "8B 44 24 04 56 8B F1 3B F0 75 04 8B C6 EB 77 8B 00 85 C0 57 74 05 8D 78";
 
-
-
-
-
 typedef void* (__thiscall* ZAllocFn)(void* pool, unsigned int size);
 
 typedef void (__thiscall* CCtrlCtorFn)(void* self);
@@ -1042,15 +1003,11 @@ typedef void* (__thiscall* ZXStrAssignFn)(void* self, const void* other); // ZXS
 
 typedef int (__thiscall* CreateCtrlFn)(void* btn, void* parent, int id, int x, int y, int flag, const void* init);
 
-
-
 static ZAllocFn g_pZAllocFn = nullptr;
 
 static CCtrlCtorFn g_pCCtrlCtorFn = nullptr;
 
 static ZXStrAssignFn g_pZXStrAssign = nullptr;
-
-
 
 // The three race buttons are stored at race-select window slots (OnCreate sub_6157C9):
 
@@ -1094,8 +1051,6 @@ struct DualBladeBtnInit {
 
 #pragma pack(pop)
 
-
-
 // ============================================================
 
 // FINAL FIX (CodeCave clone of the Aran button-creation segment):
@@ -1124,8 +1079,6 @@ struct DualBladeBtnInit {
 
 // ============================================================
 
-
-
 // Aran-button segment signature (unique): push 1FFh; push 3EAh; push ebx;
 
 // call [eax+20h]; lea eax,[ebp+var_28]; push eax; mov ecx,ebx  @0x615A57
@@ -1141,8 +1094,6 @@ static int g_bRaceStageLive = 0;
 static DWORD kDualBladeCloneBack = 0;   // 0x615A6B (cave + 6)
 
 static void* g_pRaceSelectWnd = nullptr; // 创建界面窗口实例(clone-aran cave 里 ebx=this)
-
-
 
 __declspec(naked) void DualBlade_CloneAran_cave() {
 
@@ -1268,8 +1219,6 @@ clone_done:
 
 }
 
-
-
 void AttachDualBladeClone() {
 
     unsigned char* p = (unsigned char*)GetAddressByPatternQuiet(NULL, kAranCreatePattern);
@@ -1296,8 +1245,6 @@ void AttachDualBladeClone() {
 
 }
 
-
-
 // ============================================================
 
 // A-plan: highlight. sub_616283 draws the "selected" indicator to the race button
@@ -1319,8 +1266,6 @@ static const char* kHighlightPattern =
     "6A 4F 68 25 01 00 00 51 8D 45 AC";
 
 static DWORD kHighlightBack = 0;    // 0x6165AE
-
-
 
 __declspec(naked) void DualBlade_Highlight_cave() {
 
@@ -1367,8 +1312,6 @@ __declspec(naked) void DualBlade_Highlight_cave() {
     }
 
 }
-
-
 
 // ============================================================
 
@@ -1448,8 +1391,6 @@ static const char* kHighlightR2OnPattern =
 
 static DWORD kHighlightOnBack = 0;    // 0x616D95
 
-
-
 __declspec(naked) void DualBlade_HighlightOn_cave() {
 
     __asm {
@@ -1488,8 +1429,6 @@ __declspec(naked) void DualBlade_HighlightOn_cave() {
 
 }
 
-
-
 // ============================================================
 
 // Dual Blade - reference the user's own highlight WZ (dualde/On|OffAnimation).
@@ -1526,8 +1465,6 @@ typedef void* (__cdecl* AnimCreateFn)(void* a1, wchar_t* path, int a3, int a4, i
 
 static AnimCreateFn g_pAnimCreate = nullptr;
 
-
-
 static void* __cdecl AnimCreate_Hook(void* a1, wchar_t* path, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10) {
 
     wchar_t localPath[192];
@@ -1559,7 +1496,6 @@ static void* __cdecl AnimCreate_Hook(void* a1, wchar_t* path, int a3, int a4, in
             pUse = path;
         }
     }
-
 
     if (g_nDBTwoHit && path) {
 
@@ -1650,8 +1586,6 @@ static void* __cdecl AnimCreate_Hook(void* a1, wchar_t* path, int a3, int a4, in
 
 }
 
-
-
 void AttachDualBladeHighlight() {
     // Coordinate patches of the native highlight are gone: the native highlight
     // objects are neutralised in AnimCreate_Hook (On -> 1x1 Off frame) and the
@@ -1715,8 +1649,6 @@ void AttachDualBladeButton() {
 
 }
 
-
-
 // ============================================================
 
 // Dual Blade - rewrite the wire race to 8 only at create-packet send time.
@@ -1741,23 +1673,17 @@ void AttachDualBladeButton() {
 
 // ============================================================
 
-
-
 static const char* kSendPatchPattern =
 
     "FF B6 14 02 00 00";   // push dword ptr [esi+214h]  (Encode4(*(this+0x532)) argument)
 
 static DWORD kDualBladeSendPatchBack = 0;
 
-
-
 static void DualBlade_SendPatch_Trace(int wireRace) {
 
     LOG_INFO("[DualBlade] send-patch: wire race=%d", wireRace);
 
 }
-
-
 
 __declspec(naked) void DualBlade_SendPatch_cave() {
 
@@ -1805,8 +1731,6 @@ __declspec(naked) void DualBlade_SendPatch_cave() {
 
 }
 
-
-
 void AttachDualBladeSendPatch() {
 
     void* pSite = GetAddressByPatternQuiet(NULL, kSendPatchPattern);
@@ -1826,8 +1750,6 @@ void AttachDualBladeSendPatch() {
     LOG_INFO("[DualBlade] send-patch cave @0x%08X", (uintptr_t)pSite);
 
 }
-
-
 
 // ============================================================
 
@@ -1875,8 +1797,6 @@ static const char* g_szDualJobNames[] = {
 
 static DWORD g_dwGetJobNameBack = 0;
 
-
-
 __declspec(naked) void GetJobName_DualBlade_cave() {
 
     __asm {
@@ -1907,8 +1827,6 @@ __declspec(naked) void GetJobName_DualBlade_cave() {
 
 }
 
-
-
 void AttachDualBladeJobName() {
 
     // get_job_name entry (EH prolog): B8 imm32 / E8 rel32 / 83 EC 14 / 56 57 / 83 CF FF
@@ -1936,8 +1854,6 @@ void AttachDualBladeJobName() {
              (uintptr_t)p, g_dwGetJobNameBack);
 
 }
-
-
 
 // ============================================================
 
@@ -1970,8 +1886,6 @@ void AttachDualBladeJobName() {
 static DWORD g_dwCUIStatTextBranch = 0;   // p + 0x11
 
 static DWORD g_dwCUIStatElseBranch = 0;   // jne target
-
-
 
 __declspec(naked) void CUIStat_JobBranch_cave() {
 
@@ -2015,8 +1929,6 @@ __declspec(naked) void CUIStat_JobBranch_cave() {
 
 }
 
-
-
 void AttachCUIStatJobText() {
 
     // cdq / mov ecx,3E8h / idiv ecx / cmp eax,2 / jne rel32  (CUIStat::Draw)
@@ -2046,8 +1958,6 @@ void AttachCUIStatJobText() {
              (uintptr_t)p, g_dwCUIStatTextBranch, g_dwCUIStatElseBranch);
 
 }
-
-
 
 // ============================================================
 
@@ -2105,8 +2015,6 @@ void AttachCUIStatJobText() {
 
 // ============================================================
 
-
-
 // --- PATCH A: get_weapon_type (0x460AA0) -------------------------------------
 
 // v83: rejects 34; we let katara(134 -> type 34) through.
@@ -2114,8 +2022,6 @@ void AttachCUIStatJobText() {
 typedef int(__cdecl* fnGetWeaponType)(int itemID);
 
 static fnGetWeaponType g_origGetWeaponType = nullptr;
-
-
 
 static int __cdecl GetWeaponType_DualFix(int itemID) {
 
@@ -2144,15 +2050,11 @@ static int __cdecl GetWeaponType_DualFix(int itemID) {
 
 }
 
-
-
 // --- PATCH B: SKILLENTRY::IsCorrectWeaponType (0x766157) ---------------------
 
 typedef int(__thiscall* fnIsCorrectWeaponType)(void* pThis, int nWT);
 
 static fnIsCorrectWeaponType g_origIsCorrectWeaponType = nullptr;
-
-
 
 static int __fastcall IsCorrectWeaponType_DualFix(void* pThis, void* /*edx*/, int nWT) {
 
@@ -2185,17 +2087,6 @@ static int __fastcall IsCorrectWeaponType_DualFix(void* pThis, void* /*edx*/, in
     return g_origIsCorrectWeaponType(pThis, nWT);
 
 }
-
-
-
-
-
-
-
-
-
-
-
 
 // [2026-08-30 -> 2026-09-02] GetWeaponAfterImage@0x40AC78 Detours 钩子(原 CodeCave 设计已废弃).
 
@@ -2412,6 +2303,7 @@ static void* __fastcall GetWeaponAfterImage_DualFix(void* pThis, void* /*edx*/, 
             }
         }
         g_nLastAfterimageArrCount = nArr;
+
     }
     return p;
 }
@@ -2452,63 +2344,26 @@ static __forceinline bool SecTripleValid(const unsigned int* p3) {
 //   此处原有 DecryptRect_SafeGate：非法三字 -> 默认 ±40 范围。
 //   它会【实质改变所有实体（本地/远程/怪物/龙/召唤兽/宠物）的攻击与技能判定范围】，
 //   属掩盖数据问题。已整块删除，恢复原生行为（原生该抛就抛）。
-//   扩展动作码(162+) 的真实 rect 走 GetMeleeAttackRange_CodeMap 映射到原生兄弟码 ——
-//   那是"取到正确数据"，不是兜底；真正数据非法的情况后续做专项处理。
+//   扩展动作码(162+) 的判定框处理见下方 [2026-10-08 实测结论]（已整块撤除）。
 //   SecTripleValid 保留在此，供专项处理时复用（未使用的 inline 不产生告警）。
 // ============================================================================
 
 // ============================================================================
-// [2026-09-24 修复] 扩展动作码(162+) 的攻击范围 rect
-// ----------------------------------------------------------------------------
-// CActionMan::GetMeleeAttackRange(0x414440) 用
-//     *(pAfterImage + 16) + 48 * nAction
-// 索引"每动作的 rect 三字表"。该表只有 162 项：nAction >= 162 时读到表外/未初始化，
-// 三字校验必然失败 -> DecryptRect_SafeGate 只能回退 ±40（日志里那 5 条
-// "attack-rect: bad TSecType triple"）。
-// 修法：在这层把扩展码映射成它【第一段引用】的那个原生动作码再往下传，
-//   用原生动作的真实 rect（与残影/帧同理：扩展动作本来就是原生帧的重排）。
-//   映射不到（没有引用）时原样传下去，仍由 SafeGate 兜底，不会崩。
+// [2026-10-08 实测结论] 这里原先做过两件事（扩展码映射到原生兄弟码 / 判定框表扩容 +
+//   按动作码写回框），现全部撤除，恢复原生行为。依据（v83 IDB + 运行日志）：
+//   * CActionMan::GetMeleeAttackRange 只被【普攻】(site=0x9513EB, code=179/181) 和
+//     技能 4211004 的特例分支(0x9511a8 jz 0x9511cd) 调用；
+//   * 血雨腥风(4331000)/双刀风暴(4311003) 的命中判定框不走这张表: 它由
+//     CUserLocal::TryDoingMeleeAttack 用 SKILLENTRY::GetLevelData 的等级数据现场拼出
+//     (0x95157b 解 +0x19C 三字组 -> 局部 RECT -> 0x9515bd OffsetRect ->
+//      0x9516af FindHitMobInRect -> 0x9516b7 var_14=命中数 -> 0x952e2c 命中数>0 才位移),
+//     所以改这一层对技能零影响;
+//   * 撤除是行为中性的: 日志显示扩展码在这里原生给出的框与插件写回的框完全一致
+//     ([MeleeRange] code=179 native-rect=(-100,-70,0,0))。
+//   要调技能的判定范围 -> 改 WZ: Skill/<id>.img/skill/<skillid>/level/<n>/lt|rb。
 // ============================================================================
-extern int ActionTable_FindNativeSource(int nCode);
-extern const wchar_t* ActionTable_StockName(int nCode);
-
-typedef int* (__thiscall* fnGetMeleeAttackRange)(void* pThis, int sAfterimageUOL,
-                                                 int nAction, int* rc);
-static fnGetMeleeAttackRange g_origGetMeleeAttackRange = nullptr;
-
-static int* __fastcall GetMeleeAttackRange_CodeMap(void* pThis, void* /*edx*/,
-                                                   int sAfterimageUOL, int nAction,
-                                                   int* rc) {
-    int nUse = nAction;
-    if (nAction >= 162) {                       // 162 = kStockCount（扩展动作码起点）
-        const int nSrc = ActionTable_FindNativeSource(nAction);
-        if (nSrc > 0) {
-            nUse = nSrc;
-            static int s_nMapLogged = 0;
-            if (s_nMapLogged < 24) {
-                ++s_nMapLogged;
-                const wchar_t* pSrcName = ActionTable_StockName(nSrc);
-                LOG_INFO("[DualBlade] attack-rect code map: %d -> native %d(\"%ls\")",
-                         nAction, nSrc, pSrcName ? pSrcName : L"?");
-            }
-        }
-    }
-    return g_origGetMeleeAttackRange(pThis, sAfterimageUOL, nUse, rc);
-}
 
 void AttachDualBladeAttackRectFix() {
-    // CActionMan::GetMeleeAttackRange @0x414440
-    //   B8 3C 78 A7 00 E8 4E C7 64 00 53 56 57 8B D9 8B 7D 0C
-    static const char* kGetMeleeRangePattern =
-        "B8 3C 78 A7 00 E8 4E C7 64 00 53 56 57 8B D9 8B 7D 0C";
-    void* pGMR = GetAddressByPatternQuiet(NULL, kGetMeleeRangePattern);
-    if (!pGMR) {
-        LOG_WARN("[DualBlade] GetMeleeAttackRange pattern not found, rect code map skipped");
-    } else {
-        g_origGetMeleeAttackRange = (fnGetMeleeAttackRange)pGMR;
-        AttachHook((void**)&g_origGetMeleeAttackRange, CastHook(&GetMeleeAttackRange_CodeMap));
-        LOG_INFO("[DualBlade] melee-range code map @0x%08X", (unsigned)(size_t)pGMR);
-    }
 
     // sub_4144D4: push esi / mov esi,[esp+C] / push edi / push [esi+8] / push esi / call fuse
     static const char* kDecryptRectPattern =
@@ -2539,10 +2394,6 @@ void AttachDualBladeAttackRectFix() {
         }
     }
 }
-
-
-
-
 
 // [2026-08-30] sub_764AFE@0x764AFE 技能等级查询兜底(CodeCave).
 
@@ -2645,10 +2496,6 @@ __declspec(naked) static void SkillLevelGuard_cave() {
 
 }
 
-
-
-
-
 // ============================================================
 
 // PATCH I: CUser::RegisterAfterimage (0x92FB41) 残影数组越界兜底.
@@ -2737,8 +2584,6 @@ static const wchar_t* DualBlade_GetKataraAfterImage() {
     return s_szName[0] ? s_szName : nullptr;
 
 }
-
-
 
 static int __fastcall RegisterAfterimage_DualFix(void* pThis, void* /*edx*/, int a2, int a3, int a4, void* a5, int a6, int a7) {
 
@@ -2855,9 +2700,6 @@ static int __fastcall RegisterAfterimage_DualFix(void* pThis, void* /*edx*/, int
 
 }
 
-
-
-
 static DWORD FindBytesVa(DWORD startVa, DWORD endVa, const unsigned char* pat, size_t len) {
 
     for (DWORD va = startVa; va + len <= endVa; va++) {
@@ -2869,14 +2711,6 @@ static DWORD FindBytesVa(DWORD startVa, DWORD endVa, const unsigned char* pat, s
     return 0;
 
 }
-
-
-
-
-
-
-
-
 
 void AttachDualBladeWeaponFix() {
 
@@ -2898,8 +2732,6 @@ void AttachDualBladeWeaponFix() {
 
     }
 
-
-
     // --- PATCH B: IsCorrectWeaponType (0x766157) ---
 
     static const char* kICWTPattern =
@@ -2918,10 +2750,6 @@ void AttachDualBladeWeaponFix() {
 
     }
 
-
-
-
-
     // --- PATCH C/D (is_correct_bodypart / get_bodypart_from_item) ---
 
     // NOTE: these two functions are ALREADY hooked by sixrings.cpp (AttachSixRingsMod)
@@ -2929,17 +2757,6 @@ void AttachDualBladeWeaponFix() {
     // for the ring slots. Dual-blade katara(134) handling is added inside sixrings.cpp
 
     // hooks instead of re-detouring here, to avoid a second detour on the same address.
-
-
-
-
-
-
-
-
-
-
-
 
     // ★★ [2026-09-24 已撤回] 曾把 sub_764795 里 wt=33 那格 push 4200000 改成 push 4300000
     //   （双刀精通）。撤回原因（用户口径）：
@@ -2972,8 +2789,6 @@ void AttachDualBladeWeaponFix() {
 
     }
 
-
-
     // --- PATCH I: RegisterAfterimage 残影索引兜底 (0x92FB41) ---
 
     static const char* kRegisterAfterimagePattern =
@@ -2994,16 +2809,7 @@ void AttachDualBladeWeaponFix() {
 
     }
 
-
-
-
     }
-
-
-
-
-
-
 
 // ============================================================
 
@@ -3027,13 +2833,9 @@ void AttachDualBladeWeaponFix() {
 
 // ============================================================
 
-
-
 static const char* kRaceBtnDrawPattern =
 
     "B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 EC 1C 53 56 57 33 DB 53 8D 45 F0 8B F1 50 E8";
-
-
 
 // ============================================================
 
@@ -3071,8 +2873,6 @@ static int RaceSlotCenterX(int i) {
     if (i >= kRaceCount) i = kRaceCount - 1;
     return kRaceRowLeft + (kRaceRowRight - kRaceRowLeft) * (2 * i + 1) / (2 * kRaceCount);
 }
-
-
 
 // 双刀创建按钮（id 1004）独立 art（方案 A）：默认按钮克隆自战神（aran/BtAran），
 
@@ -3138,8 +2938,6 @@ static const DWORD g_kRaceBtnFreshMs = 5000;
 static DWORD g_lastRaceBtnTick = 0;
 static void* g_raceBtnVtbl[kRaceCount] = { nullptr, nullptr, nullptr, nullptr };
 
-
-
 // 从双刀独立 art 根节点按当前状态/帧号加载 canvas；失败返回空。
 
 // Load one canvas of a race slot. Returns empty on any failure.
@@ -3190,15 +2988,11 @@ typedef void (__thiscall* CCtrlGetCanvasFn)(void* self, IWzCanvas** ret, int a2)
 
 typedef void (__thiscall* GetBtnFrameFn)(void* self, IWzCanvas** ret);
 
-
-
 static RaceBtnDrawFn g_origRaceBtnDraw = nullptr;
 
 static CCtrlGetCanvasFn g_pBtnGetCanvas = nullptr;
 
 static GetBtnFrameFn g_pBtnGetFrame = nullptr;
-
-
 
 // ---------------------------------------------------------------- row painting
 // Cached canvases: the row is repainted every frame, so never hit the WZ twice.
@@ -3343,7 +3137,6 @@ void DualBlade_RaceStageSet(bool bLoginFamily) {
     }
 }
 
-
 typedef int (__cdecl* RedrawInvalidatedWindowsFn)();
 static RedrawInvalidatedWindowsFn g_origRedrawInvalidatedWindows = nullptr;
 
@@ -3475,7 +3268,6 @@ int __fastcall RaceBtnDrawHook(void* self, void* /*edx*/, int x, int y, int a4) 
     return 0;
 }
 
-
 void AttachRaceBtnShrink() {
 
     unsigned char* p = (unsigned char*)GetAddressByPatternQuiet(NULL, kRaceBtnDrawPattern);
@@ -3512,10 +3304,7 @@ void AttachRaceBtnShrink() {
 
     // [2026-09-27] 窗口析构 hook 方案已废弃并删除（v[0] 实测非析构函数）。生命周期由 RaceStageSet 承担。
 
-
 }
-
-
 
 // ============================================================
 
@@ -3534,8 +3323,6 @@ static unsigned int DualBlade_Ror32(unsigned int v, int n) {
     return (v >> n) | (v << (32 - n));
 
 }
-
-
 
 int DualBlade_GetCurrentJob(void) {
 
@@ -3567,23 +3354,17 @@ int DualBlade_GetCurrentJob(void) {
 
 }
 
-
-
 bool DualBlade_IsDualBladeJob(void) {
 
     return DualBlade_IsDualBladeJob(DualBlade_GetCurrentJob());
 
 }
 
-
-
 bool DualBlade_IsDualBladeJob(int job) {
 
     return job >= 430 && job <= 434;
 
 }
-
-
 
 bool DualBlade_IsDualBladeSkill(int skillId) {
 
@@ -3592,8 +3373,6 @@ bool DualBlade_IsDualBladeSkill(int skillId) {
     return c >= 430 && c <= 434;
 
 }
-
-
 
 // TSecType<long>::GetData @0x42873D  (encrypted stat/id -> plain)
 
@@ -3618,8 +3397,6 @@ bool DualBlade_IsDualBladeSkill(int skillId) {
 typedef int(__thiscall* fnTSecGetData)(void* pSec, int a2);
 
 static fnTSecGetData g_fnTSecGetData = nullptr;
-
-
 
 // 按寄存器约定调用: ecx = pSec, ebx = a2(0), 不 push 任何栈参数.
 
@@ -3646,8 +3423,6 @@ static int CallTSecGetData(void* pSec) {
     return out;
 
 }
-
-
 
 // [2026-09-01] 取消 static: dualblade_action.cpp 的副手动作探针需要读盾牌槽(10)的 itemid.
 
@@ -3684,8 +3459,6 @@ int DualBlade_GetShieldItemId(void) {
     return CallTSecGetData(reinterpret_cast<char*>(pObj) + 0x0C);
 
 }
-
-
 
 // [2026-09-20] 主手武器 itemid：CharacterData 装备槽 11（与上面盾牌槽(10)同构）。
 // ★ 注意：CUserLocal+0x4EC 不是主手 id（实测读到 1332080，而 DBTDM 显示主手 1332007）。
@@ -3757,8 +3530,6 @@ bool DualBlade_HasKatara(void) {
     return DualBlade_GetShieldItemId() / 10000 == 134;
 
 }
-
-
 
 // [2026-08-30] GetWeaponAfterImage 兜底判定: 双刀职业 + 装备 katara.
 
@@ -3868,10 +3639,6 @@ extern "C" int IsRealDualBladeArmed(void) {
     return bOk ? 1 : 0;
 }
 
-
-
-
-
 // ============================================================
 
 // 双刀普攻两段攻击（复刻 95 单包 attackCount=2 机制）
@@ -3888,15 +3655,12 @@ extern "C" int IsRealDualBladeArmed(void) {
 
 // ============================================================
 
-
-
 // Disambiguate overloads: __asm cannot resolve DualBlade_IsDualBladeJob(void)/(int) by bare name,
 // so take function pointers (explicit static_cast picks the (void) overload) and call indirectly.
 static bool (* const k_fnIsDualBladeJob)(void) =
     static_cast<bool (*)(void)>(&DualBlade_IsDualBladeJob);
 static bool (* const k_fnHasKatara)(void) =
     static_cast<bool (*)(void)>(&DualBlade_HasKatara);
-
 
 // ---- [2026-09-05] RESTORED two-hit implementation -------------------------
 // This is the mechanism that originally produced two damage segments: it patches the
@@ -4674,7 +4438,6 @@ void AttachDualBladeAfterimageLayerGuard() {
     }
 }
 
-
 // ============================================================
 // PATCH SP: 镜像分身(4331002) 影子层分流 ---- 双刀直接摘出隐士影子层
 //
@@ -5102,7 +4865,6 @@ static void DualBlade_FreeMirrorLayers()
 //
 //  返回 **已持有引用的** 裸层指针(调用方负责 Release), 失败返回 nullptr。
 // ============================================================
-// ============================================================
 //  ★★★★★ [2026-09-21] 斜坡修正 ---- **95 完全没有处理这件事**, 这里补上。
 //
 //   影子只是把本体的画布水平平移 ±DX。可地面在斜坡上是有高低的:
@@ -5496,7 +5258,6 @@ void DB_UpdateMirrorLayers(void* pUser)
     }
 }
 
-
 typedef int (__thiscall *fnShadowPartnerPAL)(void* self);
 
 static fnShadowPartnerPAL g_origShadowPAL = 0;
@@ -5640,7 +5401,6 @@ void AttachDualBladeShadowPartnerGuard()
     LOG_INFO("[DualBlade] PATCH SP shadow-partner layer guard @0x%08X",
              (DWORD)(DWORD_PTR)g_origShadowPAL);
 }
-
 
 // ============================================================
 // [2026-09-22 删除] PATCH SPX: 影子帧资源改用 4331002。

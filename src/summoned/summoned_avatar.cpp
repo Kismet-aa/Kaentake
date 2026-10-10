@@ -168,10 +168,10 @@ static int SummonedAvatar_Reserve(void* pSummoned) {
 // Drops the two summon-VFX layers.  Each holds the single reference the load
 // factory handed back (see SummonedAvatar_LoadOneEffect), so Release is enough.
 //
-// [2026-09-24 å´©æºƒä¿®å¤] å®æµ‹ VEH è®°å½•è¿‡ä¸€æ¬¡ eip=0 çš„ ACCESS_VIOLATIONï¼Œæ ˆå…¨è½åœ¨æœ¬æ¨¡å—
-//   å¹¶ç”± 0x95AEB5ï¼ˆSkillGate puppet.chase caveï¼‰è°ƒè¿›æ¥ â€”â€” å³"è°ƒç”¨äº†ç©ºçš„å‡½æ•°æŒ‡é’ˆ"ã€‚
-//   å¯¹ IUnknown è€Œè¨€é‚£å°±æ˜¯ vtable æ§½ä¸º null / å¯¹è±¡å·²é‡Šæ”¾åŠåˆå§‹åŒ–ã€‚Release å‰åšå¯è¯»æ€§
-//   ä¸æ§½æ ¡éªŒï¼ŒæŠŠ"å´©æºƒ"é™çº§ä¸º"è®°å½•å¹¶è·³è¿‡"ï¼ˆæ­£å¸¸å¯¹è±¡ç…§æ—§ Releaseï¼Œè¡Œä¸ºä¸å˜ï¼‰ã€‚
+// [2026-09-24 ±ÀÀ£ĞŞ¸´] Êµ²â VEH ¼ÇÂ¼¹ıÒ»´Î eip=0 µÄ ACCESS_VIOLATION£¬Õ»È«ÂäÔÚ±¾Ä£¿é
+//   ²¢ÓÉ 0x95AEB5£¨SkillGate puppet.chase cave£©µ÷½øÀ´ ¡ª¡ª ¼´"µ÷ÓÃÁË¿ÕµÄº¯ÊıÖ¸Õë"¡£
+//   ¶Ô IUnknown ¶øÑÔÄÇ¾ÍÊÇ vtable ²ÛÎª null / ¶ÔÏóÒÑÊÍ·Å°ë³õÊ¼»¯¡£Release Ç°×ö¿É¶ÁĞÔ
+//   Óë²ÛĞ£Ñé£¬°Ñ"±ÀÀ£"½µ¼¶Îª"¼ÇÂ¼²¢Ìø¹ı"£¨Õı³£¶ÔÏóÕÕ¾É Release£¬ĞĞÎª²»±ä£©¡£
 static void SummonedAvatar_SafeRelease(void* pObj) {
     if (!pObj) return;
     if (IsBadReadPtr(pObj, 4)) return;
@@ -181,7 +181,7 @@ static void SummonedAvatar_SafeRelease(void* pObj) {
                  static_cast<void*>(pVtbl), pObj, 1);
         return;
     }
-    if (!pVtbl[2]) {                       // IUnknown::Release = æ§½ 2
+    if (!pVtbl[2]) {                       // IUnknown::Release = ²Û 2
         LOG_WARN("[SummonedAvatar] Release slot is null (obj %p), skipped %d", pObj, 1);
         return;
     }
@@ -513,8 +513,8 @@ static void SummonedAvatar_UpdateEffectCxx(SummonedAvatarSlot& slot, void* pSumm
         }
 
         // Replace, then drop the finished one-shot layer.
-        // [2026-09-24 å´©æºƒä¿®å¤] è¿™é‡ŒåŸæ¥æ˜¯è£¸çš„ ->Release()ï¼šè‹¥ pCur æŒ‡å‘å·²é‡Šæ”¾/åŠåˆå§‹åŒ–
-        //   å¯¹è±¡ï¼ˆvtable æ§½ä¸º nullï¼‰å°±æ˜¯ call 0 â€”â€” ä¸ VEH è®°å½•åˆ°çš„ eip=0 å´©æºƒå»åˆã€‚
+        // [2026-09-24 ±ÀÀ£ĞŞ¸´] ÕâÀïÔ­À´ÊÇÂãµÄ ->Release()£ºÈô pCur Ö¸ÏòÒÑÊÍ·Å/°ë³õÊ¼»¯
+        //   ¶ÔÏó£¨vtable ²ÛÎª null£©¾ÍÊÇ call 0 ¡ª¡ª Óë VEH ¼ÇÂ¼µ½µÄ eip=0 ±ÀÀ£ÎÇºÏ¡£
         SummonedAvatar_SafeRelease(pCur);
         pCur = pNew;
 
@@ -687,7 +687,7 @@ static int __fastcall Hook_CSummonedInitPacket(void* pThis, void* edx,
     int nBodyStart = 0;
     if (pPacket) nBodyStart = PktCursor(pPacket);
 
-    // [2026-09-24 å´©æºƒä¿®å¤] åŸå‡½æ•°æŒ‡é’ˆæœªè§£ææˆåŠŸæ—¶ä¸å¾—è£¸è°ƒï¼ˆcall 0 -> eip=0 çš„ AVï¼‰ã€‚
+    // [2026-09-24 ±ÀÀ£ĞŞ¸´] Ô­º¯ÊıÖ¸ÕëÎ´½âÎö³É¹¦Ê±²»µÃÂãµ÷£¨call 0 -> eip=0 µÄ AV£©¡£
     if (!s_origInitPacket) {
         LOG_WARN("[SummonedAvatar] init hook: original pointer is null, skipped %d", 1);
         return 0;
@@ -769,8 +769,8 @@ static void __fastcall Hook_CSummonedProcessAction(void* pThis, void* edx, int t
 //   the clone cannot be left standing on the map.
 static void* __fastcall Hook_CSummonedDtor(void* pThis, void* edx, unsigned int nFlags) {
     SummonedAvatar_Release(pThis);
-    // [2026-09-24 å´©æºƒä¿®å¤] åŸæ¥è¿™é‡Œæ— æ¡ä»¶è°ƒç”¨ s_origScalarDtorï¼šè‹¥è¯¥æŒ‡é’ˆå°šæœªè§£ææˆåŠŸ
-    //   ï¼ˆç‰¹å¾ç æœªå‘½ä¸­ï¼‰å°±æ˜¯ call 0ï¼ˆeip=0 çš„ ACCESS_VIOLATIONï¼Œå®æµ‹å´©è¿‡ï¼‰ã€‚åŠ æ ¡éªŒã€‚
+    // [2026-09-24 ±ÀÀ£ĞŞ¸´] Ô­À´ÕâÀïÎŞÌõ¼şµ÷ÓÃ s_origScalarDtor£ºÈô¸ÃÖ¸ÕëÉĞÎ´½âÎö³É¹¦
+    //   £¨ÌØÕ÷ÂëÎ´ÃüÖĞ£©¾ÍÊÇ call 0£¨eip=0 µÄ ACCESS_VIOLATION£¬Êµ²â±À¹ı£©¡£¼ÓĞ£Ñé¡£
     if (!s_origScalarDtor) {
         LOG_WARN("[SummonedAvatar] dtor hook: original pointer is null, skipped %d", 1);
         return nullptr;

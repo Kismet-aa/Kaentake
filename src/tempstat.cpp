@@ -470,6 +470,71 @@ static int      g_nThornsCritSkill   = 0;
 static int      g_nThornsCritPacked  = 0;
 static unsigned g_dwThornsCritExpire = 0;      // GetTickCount() 到期时刻(0 = 无)
 
+// ------------------------------------------------------------------------------------------------
+// 终极斩(4341002) 限时伤害增益 —— 服务端自定义包 SendOpcode.FINAL_CUT_STATE(0x371C):
+//     int skillId | short 加成% | int 时长ms        (加成 = 0 表示失效)
+//
+//   v95 语义(095/kinoko-main AttackHandler.handleFinalCut):
+//     finalCut = y * keyDown / getMaxGaugeTime(4341002 = 600ms)      // 蓄力越久越高
+//     时长 = 技能数据 time 字段(秒, lv1 20 → lv30 44); 只作用于技能数据的 psdSkill 列表:
+//     4311002 致命一击 / 4311003 双刀风暴 / 4321001 旋风攻击 / 4331000 血雨腥风 / 4331004 / 4331005。
+//
+//   服务端是权威结算方(applyAttack 里按这个百分比放大这些技能的伤害);
+//   这条包给客户端的显示侧用。本客户端(v83 系)没有 FinalCut 这个 stat, 所以
+//   "把加成叠加进本地伤害数字"要等注入口对好再启用; 现在先解析 + 记录, 便于验证服务端行为。
+// ------------------------------------------------------------------------------------------------
+static int      g_nFinalCutSkill   = 0;
+static int      g_nFinalCutValue   = 0;      // 加成%(如 200 = +200%)
+static unsigned g_dwFinalCutExpire = 0;      // GetTickCount() 到期时刻(0 = 无)
+
+void FinalCut_HandleState(CInPacket* pPacket) {
+    if (!pPacket) {
+        return;
+    }
+    const size_t off = pPacket->GetOffset();
+    pPacket->SetOffset(off + 2);                                   // 跳过 2 字节 opcode
+    const int   nSkill = pPacket->Decode<int>();
+    const short nValue = pPacket->Decode<short>();
+    const int   nDur   = pPacket->Decode<int>();
+    pPacket->SetOffset(off);
+
+    g_nFinalCutSkill   = nSkill;
+    g_nFinalCutValue   = static_cast<int>(static_cast<unsigned short>(nValue));
+    g_dwFinalCutExpire = (nDur > 0) ? (GetTickCount() + static_cast<unsigned>(nDur)) : 0;
+    LOG_INFO("[FinalCut] state <- server: skill=%d value=+%d%% duration=%dms",
+             nSkill, g_nFinalCutValue, nDur);
+}
+
+/** 当前生效的终极斩伤害加成%(已过期/未激活返回 0)。显示侧以后用它叠加伤害数字。 */
+int GetFinalCutValue() {
+    if (g_nFinalCutValue <= 0) {
+        return 0;
+    }
+    if (g_dwFinalCutExpire != 0 && static_cast<int>(GetTickCount() - g_dwFinalCutExpire) >= 0) {
+        g_nFinalCutValue = 0;
+        g_dwFinalCutExpire = 0;
+        return 0;
+    }
+    return g_nFinalCutValue;
+}
+
+// ------------------------------------------------------------------------------------------------
+// 记录"本次攻击用的是哪个技能" —— 由 SkillDispatchFix.cpp 的 SkillDispatchLookup() 在原生派发
+// 之前调用(位于伤害计算上游)。终极斩 4341002 的加成要在**伤害计算**里生效(官方语义), 计算时
+// 需要知道当前技能是否属于技能数据的 psdSkill 列表:
+//   4311002 致命一击 / 4311003 双刀风暴 / 4321001 旋风攻击 / 4331000 血雨腥风 / 4331004 / 4331005
+//   ★ 计算侧的注入口需要 083 IDB 定位(CalcDamage::PDamage, 见 GetCritData 的调用点 0x78E112),
+//     在它落地之前这里只做记录, 不做任何数值修改。
+// ------------------------------------------------------------------------------------------------
+static int   g_nFinalCutLastSkill = 0;
+static DWORD g_dwFinalCutLastTick = 0;
+
+void FinalCut_NoteAttackSkill(int nSkillId) {
+    g_nFinalCutLastSkill = nSkillId;
+    g_dwFinalCutLastTick = GetTickCount();
+}
+
+
 void DbgBuff_HandleThornsCrit(CInPacket* pPacket) {
     if (!pPacket) {
         return;
@@ -720,133 +785,3 @@ static int DbgBuff_ReadSlotValueBySkill(int nSkillId) {
     return 0;
 }
 
-// ================================================================================================
-// [DbgBuff] GIVE_BUFF 原始字节解读（**只读，不改游标**）
-// ------------------------------------------------------------------------------------------------
-//   挂在 PacketDispatcher 的 GIVE_BUFF(0x20) 分支上：把服务端下发的 buff 包按协议逐字段解开并打印：
-//     [2] opcode | [8] 第一段掩码 | [8] 第二段掩码 |
-//     每个置位各一条记录 { short value, int skillId, int duration(ms) }
-//   一条日志回答"服务端到底发了什么"：
-//     · 荆棘 4341007：发的位号对不对（应为 SHARP_EYES=69）、暴击值是多少、时长多少；
-//     · 双刀加速 4301002：是否真的发了 BOOSTER(107) 且值非 0（值为 0 = 数据里没 booster，攻速不会变）；
-//     · 其它 buff 的图标时长。
-//   解析在**保存的游标上做**，结束后恢复 => 完全不影响客户端处理这个包。
-// ================================================================================================
-void DbgBuff_DumpGiveBuff(CInPacket* pPacket) {
-    if (!kEnableDbgBuffProbe || !pPacket) {
-        return;
-    }
-    const size_t off = pPacket->GetOffset();
-    // ★ 进入就无条件打一行(放在 __try 之外): 解析阶段万一抛异常会被 __except 静默吞掉,
-    //   这一行仍能证明"包确实到了这里", 不会再出现"整段没日志、无从判断"的情况。
-    int  nRecords = 0;
-    bool bOk = true;
-    __try {
-        pPacket->SetOffset(off + 2);                       // 跳过 2 字节 opcode
-        const long long m0 = pPacket->Decode<long long>();  // 第一段掩码(bit0..63)
-        const long long m1 = pPacket->Decode<long long>();  // 第二段掩码(bit64..127)
-        for (int bit = 0; bit < 128; ++bit) {
-            const bool bSet = (bit < 64) ? (((m0 >> bit) & 1LL) != 0)
-                                         : (((m1 >> (bit - 64)) & 1LL) != 0);
-            if (!bSet) {
-                continue;
-            }
-            const short nValue = pPacket->Decode<short>();
-            const int   nSkill = pPacket->Decode<int>();
-            const int   nDur   = pPacket->Decode<int>();
-            ++nRecords;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        bOk = false;                                       // 解析中途抛异常(游标/越界) =>
-    }
-    //   上面必有 "parsed N record(s), ok=1"; ok=0 则说明结构假设不对(例如掩码宽度/记录长度),
-    //   可直接据此调整, 不必再靠猜。
-    pPacket->SetOffset(off);                               // ★ 恢复游标, 交给客户端正常处理
-}
-
-void DbgBuff_PollSecondaryStat() {
-    if (!kEnableDbgBuffProbe) {
-        return;
-    }
-    static unsigned s_dwLastPoll = 0;
-    const unsigned dwNow = GetTickCount();
-    if (s_dwLastPoll != 0 && static_cast<int>(dwNow - s_dwLastPoll) < 1000) {
-        return;
-    }
-    s_dwLastPoll = dwNow;
-
-    // ★ 步长必须 12(0x0C): SecondaryStat 每个 stat = {值(4B)@+0, ??(4B)@+4, 校验密钥(4B)@+8},
-    //   证据: SecondaryStat::GetSpeed(0x8C457C) 读的是 fuse(this+0x15C, *(this+0x164)) ——
-    //   0x164 - 0x15C = 8, 而相邻两个 stat 的间隔 = 0x0C(解码函数里每块的 lea [esi+X] 逐个 +0xC)。
-    static int  s_aPrev[512] = {};
-    static bool s_bInit = false;
-    static int  s_nLines = 0;
-    constexpr int kSlots = 512;
-
-    __try {
-        void* pLocal = *reinterpret_cast<void**>(kDbgLocalUserAddr);
-        if (!pLocal) {
-            return;
-        }
-        void** vtbl = *reinterpret_cast<void***>(pLocal);
-        typedef void* (__fastcall* fnGetSecondaryStat)(void*, void*);
-        void* pSS = reinterpret_cast<fnGetSecondaryStat>(vtbl[2])(pLocal, nullptr);
-        if (!pSS) {
-            return;
-        }
-        typedef int (__cdecl*    fnFuseLong) (const void*, unsigned);
-        typedef int (__thiscall* fnGetSpeed) (void*, int);
-        const fnFuseLong  Fuse     = reinterpret_cast<fnFuseLong>(kDbgFuseLongAddr);
-        const fnGetSpeed  GetSpeed = reinterpret_cast<fnGetSpeed>(kDbgGetSpeedAddr);
-        const char* p = reinterpret_cast<const char*>(pSS);
-
-        if (!s_bInit) {
-            s_bInit = true;
-            for (int i = 0, off = 0x0C; i < kSlots; ++i, off += 0x0C) {
-                s_aPrev[i] = Fuse(p + off, *reinterpret_cast<const unsigned*>(p + off + 8));
-            }
-            return;
-        }
-
-        const int nSpeed = GetSpeed(pSS, 0);
-
-        // ---- 命名对照: 客户端自己的"移动速度最终值" + 它读的那两个原始 stat 槽 ----
-        //      SecondaryStat::GetSpeed() 内部 = fuse(0x15C) + fuse(0x150)(见 0x8C457C 反汇编),
-        //      两个槽都打出来, 便于确认"读 CTS 这条路"本身是准的。
-        {
-            static int s_nLastSpeed = -123456, s_nLast150 = -123456, s_nLast15C = -123456;
-            const int n150 = Fuse(p + 0x150, *reinterpret_cast<const unsigned*>(p + 0x158));
-            const int n15C = Fuse(p + 0x15C, *reinterpret_cast<const unsigned*>(p + 0x164));
-            if (nSpeed != s_nLastSpeed || n150 != s_nLast150 || n15C != s_nLast15C) {
-                s_nLastSpeed = nSpeed;
-                s_nLast150 = n150;
-                s_nLast15C = n15C;
-            }
-        }
-
-        for (int i = 0, off = 0x0C; i < kSlots; ++i, off += 0x0C) {
-            const int v = Fuse(p + off, *reinterpret_cast<const unsigned*>(p + off + 8));
-            if (v != s_aPrev[i]) {
-                if (s_nLines < 600) {          // 防刷屏: 总共最多 600 行
-                    ++s_nLines;
-                    // 槽名(实测确认的两个) + 该槽的"所属技能"(值槽的 +0x0C 处就是 skillId, 实测:
-                    // 暗影轻功 +40 时 off=0x15C 的 sid=4311001)。
-                    const char* sName = "";
-                    switch (off) {
-                        case 0x15C: sName = "SPEED"; break;   // GetSpeed() 直接读它 => 移动速度
-                        case 0x18C: sName = "JUMP";  break;   // 实测 暗影轻功 +30
-                        default: break;
-                    }
-                    // ★ 下一个 12 字节槽(+0x0C)存的是这个 stat 的**技能 id**, 和值一样是加密的
-                    //   (实测 轻功: off=0x15C 的值=40, 紧邻的 0x168 槽 fuse 后 = 4311001)。
-                    //   这里 fused 与 raw 都打出来: 万一布局不是"值@X / 技能id@X+0xC",
-                    //   一眼就能看出哪一个才是真正的技能号, 不必再猜。
-                    const int nSidFused = Fuse(p + off + 0xC, *reinterpret_cast<const unsigned*>(p + off + 0xC + 8));
-                    const int nSidRaw   = *reinterpret_cast<const int*>(p + off + 0xC);
-                }
-                s_aPrev[i] = v;
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-}

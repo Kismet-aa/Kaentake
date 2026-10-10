@@ -30,6 +30,14 @@ void SetVisible(Slot slot, bool visible);
 bool GetCenter(Slot slot, int& outX, int& outY);
 } // namespace hudbar
 
+// ---- HUD 门禁：只有"游戏内"才显示/响应左侧按钮 ----
+// 判据（实测）：登录界面 / 选人界面 / 原生现金商城 里三项全为空，游戏内三项都有值。
+//   CUIStatusBar 单例(0x00BEC208) && CUserLocal 单例(0x00BEBF98) && get_field()(0x00437A0C)
+// 由 bypass.cpp 每帧调 HudBar_Tick() 更新（离开游戏需连续若干帧确认，避免换图瞬间误判）。
+bool HudBar_Tick();          // 每帧调一次；返回"当前是否在游戏内"
+bool HudBar_InGame();        // 读最近一次 Tick 的结果（鼠标转发 / F12 用）
+void HudBar_OnLeaveGame();   // 离开游戏场景时复位各按钮交互状态（Tick 内部调用）
+
 bool CheckinButton_HandleMouseMessage(UINT msg, WPARAM wParam, LPARAM lParam,
                                       LRESULT* plResult);
 void CheckinButton_SetVisible(bool v);  // 服务端下架/未开放时隐藏左侧按钮

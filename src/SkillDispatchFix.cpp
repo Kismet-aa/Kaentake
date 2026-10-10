@@ -2,10 +2,12 @@
 #include "hook.h"
 #include "SkillDispatchFix.h"
 
-// ×¢£ºÒÔÏÂ static ±äÁ¿/º¯Êı¾ù·ÅÔÚÎÄ¼ş¼¶£¨²»ÓÃÄäÃû namespace£©£¬
-// Óë dualblade.cpp ÏÖÓĞ naked asm ÒıÓÃÈ«¾Ö·ûºÅµÄ·½Ê½±£³ÖÒ»ÖÂ¡£
+// [2026-10-09] æ¾æ‰‹æ—¶åˆ»(ms)ï¼Œç”± bombthrow.cpp å®šä¹‰ï¼Œç”¨äºæ¯«ç§’çº§æ—¶åºæ¢é’ˆ
 
-// ---- ×¢²á±í£¨×¢²á½×¶ÎĞ´Èë£¬DoActiveSkill ÔËĞĞÆÚÖ»¶Á£© ----
+// æ³¨ï¼šä»¥ä¸‹ static å˜é‡/å‡½æ•°å‡æ”¾åœ¨æ–‡ä»¶çº§ï¼ˆä¸ç”¨åŒ¿å namespaceï¼‰ï¼Œ
+// ä¸ dualblade.cpp ç°æœ‰ naked asm å¼•ç”¨å…¨å±€ç¬¦å·çš„æ–¹å¼ä¿æŒä¸€è‡´ã€‚
+
+// ---- æ³¨å†Œè¡¨ï¼ˆæ³¨å†Œé˜¶æ®µå†™å…¥ï¼ŒDoActiveSkill è¿è¡ŒæœŸåªè¯»ï¼‰ ----
 struct DispatchEntry {
     int skillId;
     SkillDispatchType type;
@@ -14,7 +16,7 @@ static const int kMaxDispatch = 128;
 static DispatchEntry g_entries[kMaxDispatch];
 static int g_nCount = 0;
 
-// ---- Ê©·ÅÂ·¾¶Ä¿±ê£¨AttachSkillDispatchFix Ê±ÓÉÃªµã + Æ«ÒÆËã³ö£© ----
+// ---- æ–½æ”¾è·¯å¾„ç›®æ ‡ï¼ˆAttachSkillDispatchFix æ—¶ç”±é”šç‚¹ + åç§»ç®—å‡ºï¼‰ ----
 static void* g_pTargetMelee     = nullptr;
 static void* g_pTargetMagic     = nullptr;
 static void* g_pTargetShoot     = nullptr;
@@ -24,16 +26,21 @@ static void* g_pTargetSummon    = nullptr;
 static void* g_pTargetJump      = nullptr;
 static void* g_pTargetPrepare   = nullptr;   // DoActiveSkill_Prepare @0x969229
 
-// ---- Ô­·ÖÖ§ÓïÒå£¨Î´×¢²á¼¼ÄÜ±ØĞë¾«È·»Ö¸´£© ----
-static unsigned int g_dwClassThreshold = 0;   // mov eax, imm32 µÄ·ÖÀàãĞÖµ£¨v83 Îª 0x4DFCDD£©
-static void* g_pJgTarget    = nullptr;         // jg Ä¿±ê loc_9682A1
-static void* g_pJzTarget    = nullptr;         // jz Ä¿±ê loc_968A26
+
+// ---- åŸåˆ†æ”¯è¯­ä¹‰ï¼ˆæœªæ³¨å†ŒæŠ€èƒ½å¿…é¡»ç²¾ç¡®æ¢å¤ï¼‰ ----
+static unsigned int g_dwClassThreshold = 0;   // mov eax, imm32 çš„åˆ†ç±»é˜ˆå€¼ï¼ˆv83 ä¸º 0x4DFCDDï¼‰
+static void* g_pJgTarget    = nullptr;         // jg ç›®æ ‡ loc_9682A1
+static void* g_pJzTarget    = nullptr;         // jz ç›®æ ‡ loc_968A26
 static void* g_pFallThrough = nullptr;         // 0x967936 (mov eax, 231C4Dh)
 
-// ²éÑ¯×¢²á±í£¬·µ»Ø¶ÔÓ¦ÖØ¶¨ÏòÊ©·ÅÂ·¾¶µØÖ·£¬Î´×¢²á·µ»Ø 0¡£
-// ±» naked ·ÖÀàÆ÷Ö±½Ó call£¨cdecl£©£¬callee-save ¼Ä´æÆ÷×Ô¶¯±£»¤¡£
-// noinline£º±ÜÃâ±àÒëÆ÷ÄÚÁªµ¼ÖÂ naked asm ÒıÓÃÊ§Ğ§¡£
+// æŸ¥è¯¢æ³¨å†Œè¡¨ï¼Œè¿”å›å¯¹åº”é‡å®šå‘æ–½æ”¾è·¯å¾„åœ°å€ï¼Œæœªæ³¨å†Œè¿”å› 0ã€‚
+// è¢« naked åˆ†ç±»å™¨ç›´æ¥ callï¼ˆcdeclï¼‰ï¼Œcallee-save å¯„å­˜å™¨è‡ªåŠ¨ä¿æŠ¤ã€‚
+// noinlineï¼šé¿å…ç¼–è¯‘å™¨å†…è”å¯¼è‡´ naked asm å¼•ç”¨å¤±æ•ˆã€‚
 __declspec(noinline) void* __cdecl SkillDispatchLookup(int skillId) {
+    // [2026-10-10] è¿™é‡Œå°±æ˜¯"æœ¬æ¬¡æ”»å‡»ç”¨çš„æ˜¯å“ªä¸ªæŠ€èƒ½"æœ€å‡†çš„è®°å½•ç‚¹ï¼šcave åœ¨åŸç”Ÿæ´¾å‘ä¹‹å‰è°ƒç”¨æœ¬å‡½æ•°ï¼Œ
+    //   ä½äºä¼¤å®³è®¡ç®—çš„ä¸Šæ¸¸ã€‚ç»ˆææ–© 4341002 çš„åŠ æˆè¦åœ¨ä¼¤å®³è®¡ç®—é‡Œç”Ÿæ•ˆ(å®˜æ–¹è¯­ä¹‰)ï¼Œè®¡ç®—æ—¶æ‰éœ€è¦
+    //   çŸ¥é“å½“å‰æŠ€èƒ½æ˜¯å¦å±äº psdSkill åˆ—è¡¨(4311002/4311003/4321001/4331000/4331004/4331005)ã€‚
+    FinalCut_NoteAttackSkill(skillId);
     for (int i = 0; i < g_nCount; i++) {
         if (g_entries[i].skillId == skillId) {
             switch (g_entries[i].type) {
@@ -52,19 +59,21 @@ __declspec(noinline) void* __cdecl SkillDispatchLookup(int skillId) {
     return nullptr;
 }
 
-// naked ·ÖÀàÆ÷£ºÓÉ 0x96792A µÄ CodeCave ÌøÈë¡£
-// ½øÈëÊ±¼Ä´æÆ÷ = DoActiveSkill µ½´ï¸ÃµãÊ±µÄ×´Ì¬£ºesi = skillId,
-// ebx = CUserLocal*, ebp = Õ»Ö¡¡£·ÖÀà³É¹¦ºóÖ±½Ó jmp µ½Ê©·ÅÂ·¾¶
-// £¨Â·¾¶ÄÚ²¿ÈÔÒÀÀµ ebx/ebp/esi£©£¬Î´×¢²á¼¼ÄÜ»Ö¸´Ô­ jg/jz/fall-through ÓïÒå¡£
+// naked åˆ†ç±»å™¨ï¼šç”± 0x96792A çš„ CodeCave è·³å…¥ã€‚
+// è¿›å…¥æ—¶å¯„å­˜å™¨ = DoActiveSkill åˆ°è¾¾è¯¥ç‚¹æ—¶çš„çŠ¶æ€ï¼šesi = skillId,
+// ebx = CUserLocal*, ebp = æ ˆå¸§ã€‚åˆ†ç±»æˆåŠŸåç›´æ¥ jmp åˆ°æ–½æ”¾è·¯å¾„
+// ï¼ˆè·¯å¾„å†…éƒ¨ä»ä¾èµ– ebx/ebp/esiï¼‰ï¼Œæœªæ³¨å†ŒæŠ€èƒ½æ¢å¤åŸ jg/jz/fall-through è¯­ä¹‰ã€‚
+extern "C" void BombThrow_OnCast(void* pUser, int nSkillId);   // [2026-10-09] instant throw for flash bang
+
 __declspec(naked) void SkillDispatchCave() {
-    // Õ»ºËËã£ºpush esi(-4) + call(º¯Êı×ÔÆ½ºâ,0) + add esp,4(+4) => Ìø×ªÊ± esp ÓëÔ­´úÂëÒ»ÖÂ¡£
+    // æ ˆæ ¸ç®—ï¼špush esi(-4) + call(å‡½æ•°è‡ªå¹³è¡¡,0) + add esp,4(+4) => è·³è½¬æ—¶ esp ä¸åŸä»£ç ä¸€è‡´ã€‚
     __asm {
-        push esi                    // cdecl ²ÎÊı skillId
+        push esi                    // cdecl å‚æ•° skillId
         call SkillDispatchLookup
         add esp, 4
         test eax, eax
         jnz do_dispatch
-        // Î´×¢²á -> »Ö¸´ 0x96792A Ô­Ê¼·ÖÖ§£¨jg loc_9682A1 / jz loc_968A26£©
+        // æœªæ³¨å†Œ -> æ¢å¤ 0x96792A åŸå§‹åˆ†æ”¯ï¼ˆjg loc_9682A1 / jz loc_968A26ï¼‰
         mov eax, dword ptr [g_dwClassThreshold]
         cmp esi, eax
         jg  jg_out
@@ -75,10 +84,16 @@ __declspec(naked) void SkillDispatchCave() {
     jz_out:
         jmp dword ptr [g_pJzTarget]
     do_dispatch:
-        // ·½°¸B£ºË«µ¶ melee ²»ÔÙÖ±µ÷ sub_96B3FB£¨¶¯×÷±í×¢Èë±»Ìø¹ıÊ±¸Ã±íÎ´¾ÍĞ÷£¬Ê©·Å¼´±À£©£¬
-        // È«²¿×ßÔ­ÉúÊ©·ÅÂ·¾¶ jmp eax£¨melee -> loc_9690AE DoActiveSkill_MeleeAttack
-        // -> TryDoingMeleeAttack£¬PATCH B ÒÑ·ÅĞĞ 43xxxx ÎäÆ÷Ğ£Ñé£¬ÎŞĞèÈÆ¿ª£©¡£
-        // ebp/esp/¼Ä´æÆ÷±£³Ö DoActiveSkill Ô­Ñù£¬Ô­ÉúÂ·¾¶ÄÚ²¿×ÔĞĞÏû·Ñ¡£
+        // æ–¹æ¡ˆBï¼šåŒåˆ€ melee ä¸å†ç›´è°ƒ sub_96B3FBï¼ˆåŠ¨ä½œè¡¨æ³¨å…¥è¢«è·³è¿‡æ—¶è¯¥è¡¨æœªå°±ç»ªï¼Œæ–½æ”¾å³å´©ï¼‰ï¼Œ
+        // å…¨éƒ¨èµ°åŸç”Ÿæ–½æ”¾è·¯å¾„ jmp eaxï¼ˆmelee -> loc_9690AE DoActiveSkill_MeleeAttack
+        // -> TryDoingMeleeAttackï¼ŒPATCH B å·²æ”¾è¡Œ 43xxxx æ­¦å™¨æ ¡éªŒï¼Œæ— éœ€ç»•å¼€ï¼‰ã€‚
+        // ebp/esp/å¯„å­˜å™¨ä¿æŒ DoActiveSkill åŸæ ·ï¼ŒåŸç”Ÿè·¯å¾„å†…éƒ¨è‡ªè¡Œæ¶ˆè´¹ã€‚
+        pushad                          // keep esi=skillId / ebx=CUserLocal* intact
+        push esi
+        push ebx
+        call BombThrow_OnCast          // cdecl(pUser, skillId)
+        add esp, 8
+        popad
         jmp eax
     }
 }
@@ -104,9 +119,9 @@ bool RegisterSkillDispatch(int skillId, SkillDispatchType type) {
 }
 
 void AttachSkillDispatchFix() {
-    // ÃªµãÌØÕ÷Âë£ºDoActiveSkill ÄÚ 0x967923 ´¦µÄ·ÖÀàÅĞ¶¨¿é
+    // é”šç‚¹ç‰¹å¾ç ï¼šDoActiveSkill å†… 0x967923 å¤„çš„åˆ†ç±»åˆ¤å®šå—
     //   mov eax, 4DFCDDh (B8 DD FC 4D 00) / cmp esi, eax (3B F0) / jg +0x971 (0F 8F 71 09 00 00)
-    //   ÒÑÓÃ IDA Öğ×Ö½ÚºË¶Ô£¨0x967923 Æğ 14 ×Ö½Ú£©
+    //   å·²ç”¨ IDA é€å­—èŠ‚æ ¸å¯¹ï¼ˆ0x967923 èµ· 14 å­—èŠ‚ï¼‰
     static const char* kAnchorPattern =
         "B8 DD FC 4D 00 3B F0 0F 8F 71 09 00 00";
     unsigned char* p = (unsigned char*)GetAddressByPatternQuiet(NULL, kAnchorPattern);
@@ -114,18 +129,18 @@ void AttachSkillDispatchFix() {
         LOG_WARN("[SkillDispatch] DoActiveSkill anchor pattern not found, fix disabled");
         return;
     }
-    unsigned char* pPatch = p + 7;              // jg Ö¸Áî = 0x96792A
+    unsigned char* pPatch = p + 7;              // jg æŒ‡ä»¤ = 0x96792A
 
-    // Ğ£Ñé patch µãÈ·Îª jg£¨0F 8F rel32£©
+    // æ ¡éªŒ patch ç‚¹ç¡®ä¸º jgï¼ˆ0F 8F rel32ï¼‰
     if (pPatch[0] != 0x0F || pPatch[1] != 0x8F) {
         LOG_WARN("[SkillDispatch] anchor byte mismatch (got %02X %02X), fix disabled",
                  pPatch[0], pPatch[1]);
         return;
     }
 
-    // Ô­ jg Ä¿±ê = pPatch + 6 + rel32£¨Ğ¡¶Ë£©
+    // åŸ jg ç›®æ ‡ = pPatch + 6 + rel32ï¼ˆå°ç«¯ï¼‰
     g_pJgTarget = pPatch + 6 + *(unsigned int*)(pPatch + 2);
-    // pPatch+6 ´¦Îª jz£¨0F 84 rel32£©»òÖ±½Ó fall-through
+    // pPatch+6 å¤„ä¸º jzï¼ˆ0F 84 rel32ï¼‰æˆ–ç›´æ¥ fall-through
     if (pPatch[6] == 0x0F && pPatch[7] == 0x84) {
         g_pJzTarget = pPatch + 12 + *(unsigned int*)(pPatch + 8);
     } else {
@@ -133,14 +148,14 @@ void AttachSkillDispatchFix() {
     }
     g_pFallThrough = pPatch + 12;               // 0x967936
 
-    // ·ÖÀàãĞÖµÁ¢¼´Êı£ºmov eax, imm32 ÔÚ pPatch-7£¬Á¢¼´ÊıÔÚ pPatch-6
+    // åˆ†ç±»é˜ˆå€¼ç«‹å³æ•°ï¼šmov eax, imm32 åœ¨ pPatch-7ï¼Œç«‹å³æ•°åœ¨ pPatch-6
     if (pPatch[-7] == 0xB8) {
         g_dwClassThreshold = *(unsigned int*)(pPatch - 6);
     } else {
         g_dwClassThreshold = 0;
     }
 
-    // Ê©·ÅÂ·¾¶ = Ãªµãº¯ÊıÄÚ¹Ì¶¨Æ«ÒÆ + Ê××Ö½ÚĞ£Ñé£¨È«²¿Îª DoActiveSkill ÄÚ²¿ loc£©
+    // æ–½æ”¾è·¯å¾„ = é”šç‚¹å‡½æ•°å†…å›ºå®šåç§» + é¦–å­—èŠ‚æ ¡éªŒï¼ˆå…¨éƒ¨ä¸º DoActiveSkill å†…éƒ¨ locï¼‰
     auto setupTarget = [&](void** pOut, int off, unsigned char b0, unsigned char b1) {
         void* t = pPatch + off;
         unsigned char* pb = (unsigned char*)t;
@@ -156,11 +171,11 @@ void AttachSkillDispatchFix() {
     setupTarget(&g_pTargetMagic,     0x1961, 0xFF, 0x75);  // loc_96928B MagicAttack
     setupTarget(&g_pTargetBuffSelf,  0x0245, 0x6A, 0x01);  // 0x967B6F statChange flag=1 (push 1)
     setupTarget(&g_pTargetBuffParty, 0x195A, 0x6A, 0x02);  // 0x969284 statChange flag=2 (push 2)
-    setupTarget(&g_pTargetSummon,    0x10B5, 0xFF, 0x75);  // 0x9689DF ÕÙ»½Îï (sub_96B140)
+    setupTarget(&g_pTargetSummon,    0x10B5, 0xFF, 0x75);  // 0x9689DF å¬å”¤ç‰© (sub_96B140)
     setupTarget(&g_pTargetJump,      0x1050, 0xFF, 0x75);  // 0x96897A BoundJump
     setupTarget(&g_pTargetPrepare,   0x18FF, 0xFF, 0x75);  // 0x969229 DoActiveSkill_Prepare
 
-    // Ò»´ÎĞÔ CodeCave£º¸²¸Ç jg Ö¸Áî 6 ×Ö½Ú -> Ìø·ÖÀàÆ÷
+    // ä¸€æ¬¡æ€§ CodeCaveï¼šè¦†ç›– jg æŒ‡ä»¤ 6 å­—èŠ‚ -> è·³åˆ†ç±»å™¨
     CodeCave((uintptr_t)pPatch, &SkillDispatchCave, 6);
 
     LOG_INFO("[SkillDispatch] cave @0x%08X (thr=%08X jg=%08X jz=%08X ft=%08X) "
@@ -177,25 +192,29 @@ void AttachSkillDispatchFix() {
 
 
 // ============================================================
-// Prepare ÊÍ·Å·ÖÅÉ£ºĞîÁ¦¼¼ÄÜĞîÂúºóµÄ¶¯×÷  [2026-09-20]
+// Prepare é‡Šæ”¾åˆ†æ´¾ï¼šè“„åŠ›æŠ€èƒ½è“„æ»¡åçš„åŠ¨ä½œ  [2026-09-20]
 //
-// v83 CUserLocal::TryDoingPreparedSkill µÄÊÍ·Å·ÖÖ§ÊÇÒ»´®Ó²±àÂë ID ±È½Ï£º
+// v83 CUserLocal::TryDoingPreparedSkill çš„é‡Šæ”¾åˆ†æ”¯æ˜¯ä¸€ä¸²ç¡¬ç¼–ç  ID æ¯”è¾ƒï¼š
 //   96D054  cmp ecx, 2111002 ; jz  -> TryDoingMagicAttack(this, pSkill, nSLV, 0, 0)
-//   96D05C  cmp ecx, 4211001 ; jnz -> Âä¿Õ£¨Ö»°ÑĞîÁ¦×´Ì¬Çå¿Õ£¬Ê²Ã´¶¼²»×ö£©
+//   96D05C  cmp ecx, 4211001 ; jnz -> è½ç©ºï¼ˆåªæŠŠè“„åŠ›çŠ¶æ€æ¸…ç©ºï¼Œä»€ä¹ˆéƒ½ä¸åšï¼‰
 //   96D064  push 1 / push nSLV / push pSkill ; call DoActiveSkill_StatChange
-// Ë«µ¶ 4341002 ÖÕ¼«Õ¶ / 4341003 ¹ÖÎïÕ¨µ¯ ×ß Prepare ½øĞîÁ¦£¬µ« ID ²»ÔÚÒÔÉÏÁ½ÌõÀï£¬
-// ĞîÂú¼´±»¶ªÆú£¨ÎŞÉËº¦¡¢ÎŞ·¢°ü£©¡£±¾»úÎŞÍ¶ÖÀ£¨NotPrepare_Bomb£©´¦ÀíÆ÷£¬CGrenade
-// Í¶ÖÀÎïÃüÖĞÒ²ÊÇÓÉ BombAndAttackMob »Øµ÷ TryDoingMeleeAttack ½áËã£¬¹ÊÍ¶ÖÀÀà
-// Í³Ò»×ß TryDoingMeleeAttack ÊÇÕıÈ·µÄ½áËãÈë¿Ú£¨ÉËº¦/ÃüÖĞÓÉ·şÎñ¶ËÅĞ¶¨£©¡£
+// åŒåˆ€ 4341002 ç»ˆææ–© / 4341003 æ€ªç‰©ç‚¸å¼¹ èµ° Prepare è¿›è“„åŠ›ï¼Œä½† ID ä¸åœ¨ä»¥ä¸Šä¸¤æ¡é‡Œï¼Œ
+// è“„æ»¡å³è¢«ä¸¢å¼ƒï¼ˆæ— ä¼¤å®³ã€æ— å‘åŒ…ï¼‰ã€‚æœ¬æœºæ— æŠ•æ·ï¼ˆNotPrepare_Bombï¼‰å¤„ç†å™¨ï¼ŒCGrenade
+// æŠ•æ·ç‰©å‘½ä¸­ä¹Ÿæ˜¯ç”± BombAndAttackMob å›è°ƒ TryDoingMeleeAttack ç»“ç®—ï¼Œæ•…æŠ•æ·ç±»
+// ç»Ÿä¸€èµ° TryDoingMeleeAttack æ˜¯æ­£ç¡®çš„ç»“ç®—å…¥å£ï¼ˆä¼¤å®³/å‘½ä¸­ç”±æœåŠ¡ç«¯åˆ¤å®šï¼‰ã€‚
 //
-// ±¾ cave ¸²¸Ç 96D054 Æğ 0x2C ×Ö½Ú£¬°´±í·ÖÅÉ£º
-//   1 -> Ô­Éú TryDoingMagicAttack Ñ¹Õ»ĞòÁĞ£¨2111002 ĞĞÎª²»±ä£©
-//   2 -> Ô­Éú DoActiveSkill_StatChange Ñ¹Õ»ĞòÁĞ£¨4211001 ĞĞÎª²»±ä£©
-//   3 -> TryDoingMeleeAttack(this, pSkill, nSLV, 0,0,0,0,0)£¬7 Õ»²Î retn 1Ch
-//   0 -> Ö±½Ó»ØÂäÔ­Éú³ö¿Ú 96D080
-// Èı¸öÄ¿±êº¯ÊıµØÖ·£ºStatChange/MagicAttack ´ÓÔ­Éú call Ö¸ÁîÏà¶ÔÎ»ÒÆÌáÈ¡£¬
-// TryDoingMeleeAttack ÓÃÌØÕ÷Âë¶¨Î»£¬È«³ÌÎŞÓ²±àÂë RVA¡£
+// æœ¬ cave è¦†ç›– 96D054 èµ· 0x2C å­—èŠ‚ï¼ŒæŒ‰è¡¨åˆ†æ´¾ï¼š
+//   1 -> åŸç”Ÿ TryDoingMagicAttack å‹æ ˆåºåˆ—ï¼ˆ2111002 è¡Œä¸ºä¸å˜ï¼‰
+//   2 -> åŸç”Ÿ DoActiveSkill_StatChange å‹æ ˆåºåˆ—ï¼ˆ4211001 è¡Œä¸ºä¸å˜ï¼‰
+//   3 -> DoActiveSkill_MeleeAttack(this, pSkill, nSLV)ï¼Œ2 æ ˆå‚ retn 8
+//        (2026-10-09 ç”±è£¸è°ƒ TryDoingMeleeAttack æ”¹ä¸ºåŸç”Ÿå…¥å£, å‚æ•°è¯­ä¹‰ç›¸åŒ)
+//   0 -> ç›´æ¥å›è½åŸç”Ÿå‡ºå£ 96D080
+// ä¸‰ä¸ªç›®æ ‡å‡½æ•°åœ°å€ï¼šStatChange/MagicAttack ä»åŸç”Ÿ call æŒ‡ä»¤ç›¸å¯¹ä½ç§»æå–ï¼Œ
+// TryDoingMeleeAttack ç”¨ç‰¹å¾ç å®šä½ï¼Œå…¨ç¨‹æ— ç¡¬ç¼–ç  RVAã€‚
 // ============================================================
+extern "C" void ActionTableExpand_ArmSkillAction(int nSkillId);
+extern "C" int  ActionTableExpand_ResolveSkillActionCode(int nSkillId);
+
 enum { kPrepMax = 32 };
 struct PrepReleaseEntry { int skillId; int mode; };
 static PrepReleaseEntry g_prepEntries[kPrepMax];
@@ -208,7 +227,10 @@ static DWORD g_dwPrepBack    = 0;
 
 __declspec(noinline) int __cdecl PrepReleaseLookup(int skillId) {
     for (int i = 0; i < g_nPrepCount; i++) {
-        if (g_prepEntries[i].skillId == skillId) return g_prepEntries[i].mode;
+        if (g_prepEntries[i].skillId == skillId) {
+            // [2026-09-29 probe] è“„åŠ›æŠ€èƒ½ç¡®å®èµ°åˆ°äº†"é‡Šæ”¾"è¿™ä¸€æ­¥ï¼ˆæœ‰è¿™è¡Œ = é‡Šæ”¾åˆ†æ”¯è¿›äº†ï¼‰
+            return g_prepEntries[i].mode;
+        }
     }
     return kPrepNone;
 }
@@ -233,16 +255,16 @@ bool RegisterPrepareRelease(int skillId, SkillPrepareRelease mode) {
     return true;
 }
 
-// Èë¿Ú×´Ì¬£¨¸²¸Çµã 96D054£©£ºeax = SKILLENTRY*, ecx = skillId,
+// å…¥å£çŠ¶æ€ï¼ˆè¦†ç›–ç‚¹ 96D054ï¼‰ï¼šeax = SKILLENTRY*, ecx = skillId,
 //                          esi = CUserLocal*, edi = 0, [ebp-8] = nSLV
 __declspec(naked) void PrepReleaseCave() {
     __asm {
         pushad
-        push ecx                        // cdecl ²ÎÊı skillId
+        push ecx                        // cdecl å‚æ•° skillId
         call PrepReleaseLookup
         add esp, 4
-        mov [esp+28], eax               // ·µ»ØÖµĞ´Èë pushad µÄ eax ²Û
-        popad                           // eax = mode£¬ÆäÓà¼Ä´æÆ÷Ô­Ñù»Ö¸´
+        mov [esp+28], eax               // è¿”å›å€¼å†™å…¥ pushad çš„ eax æ§½
+        popad                           // eax = modeï¼Œå…¶ä½™å¯„å­˜å™¨åŸæ ·æ¢å¤
         cmp eax, 3
         je  do_melee
         cmp eax, 2
@@ -268,26 +290,49 @@ __declspec(naked) void PrepReleaseCave() {
         call dword ptr [g_pFnPrepMagic]
         jmp dword ptr [g_dwPrepBack]
     do_melee:
-        mov eax, dword ptr [ebp-4]
-        push edi
-        push edi
-        push edi
-        push edi
-        push edi
-        push dword ptr [ebp-8]
-        push eax
-        mov ecx, esi
-        call dword ptr [g_pFnPrepMelee]
+        // [2026-09-29] è¡¥æ’­åŠ¨ä½œï¼šæœ¬ cave æ›¿æ¢æ‰äº†åŸç”Ÿ"æ–½æ³•->åŠ¨ä½œæ˜ å°„"ï¼Œ
+        //   ç»ˆææ–©/æ€ªç‰©ç‚¸å¼¹è“„æ»¡æ¾æ‰‹ååŸæœ¬åªæœ‰ä¼¤å®³ã€æ²¡æœ‰å‡ºæ‹›åŠ¨ç”»ã€‚
+        //   å…¥å£å¤„ ecx = skillIdï¼ˆpopad å·²æ¢å¤ï¼‰ï¼Œcdecl è°ƒç”¨ä¸ç ´å esi/edi/ebpã€‚
+        // [2026-10-09] ç»“ç®—å…¥å£æ”¹ä¸ºåŸç”Ÿ DoActiveSkill_MeleeAttack(this, pSkill, nSLV)ï¼š
+        //   å®ƒå†…éƒ¨å°±æ˜¯ TryDoingMeleeAttack(this, pSkill, nSLV, 0,0,0,0,0) â€”â€” ä¸æœ¬ cave
+        //   åŸå…ˆè£¸è°ƒçš„ 7 ä¸ªå‚æ•°é€å­—ä¸€è‡´ï¼ˆå³è¡€é›¨è…¥é£èµ°çš„åŒä¸€æ¡åŸç”Ÿ melee åˆ†æ”¯ï¼‰ï¼Œ
+        //   é¢å¤–å¤šäº† IsWeaponDisabled/çŠ¶æ€ ä¸¤é“å‰ç½®åˆ¤æ–­ä¸ *(this+2775)=ç»“æœ å›å†™ã€‚
+        push ecx
+        call ActionTableExpand_ArmSkillAction
+        add esp, 4
+        // [2026-10-09] æŠŠåŠ¨ä½œçœŸæ­£æŒ‚ä¸Šèº«ï¼ˆå¼•æ“è‡ªå·±çš„è°ƒç”¨æ–¹å¼ï¼Œä¸ OnKeyDownSkillEnd /
+        //   DoActiveSkill_Prepare ä¸€è‡´ï¼‰ï¼šCAvatar::vtbl[5](avatar, code, 100, 0)ã€‚
+        //   æ­¤å‰åªæœ‰ ArmSkillActionï¼ˆç™»è®° + ä¸‹ä¸€å¸§ç”± GetCurActionCode é’©å­è¿”å›ï¼‰ï¼Œ
+        //   è¿™ä¸€å¸§å‘åŒ…æ—¶åŠ¨ä½œä»æ˜¯ 0 -> åŒ…é‡Œçš„åŠ¨ä½œå­—èŠ‚ä¸º 0ã€‚
+        mov     eax, dword ptr [ebp-4]      // pSkill
+        push    dword ptr [eax]             // skillId
+        call    ActionTableExpand_ResolveSkillActionCode
+        add     esp, 4
+        test    eax, eax
+        jle     skip_arm_action
+        mov     edx, esi
+        add     edx, 88h                    // CAvatar*
+        push    0
+        push    64h                         // 100ï¼ˆåŸç”ŸåŒæ¬¾ï¼‰
+        push    eax                         // åŠ¨ä½œç 
+        mov     ecx, edx
+        mov     eax, dword ptr [edx]
+        call    dword ptr [eax+14h]         // CAvatar::vtbl[5]
+    skip_arm_action:
+        mov eax, dword ptr [ebp-4]      // pSkill
+        push dword ptr [ebp-8]          // nSLV
+        push eax                        // pSkill
+        mov ecx, esi                    // CUserLocal*
+        call dword ptr [g_pFnPrepMelee] // DoActiveSkill_MeleeAttack
         jmp dword ptr [g_dwPrepBack]
     }
 }
-
 void AttachPrepareReleaseFix() {
-    // ±È½ÏÁ´ÌØÕ÷Âë£¨È«¶ş½øÖÆÎ¨Ò»£¬ÃüÖĞ 0x96D054£©£º
+    // æ¯”è¾ƒé“¾ç‰¹å¾ç ï¼ˆå…¨äºŒè¿›åˆ¶å”¯ä¸€ï¼Œå‘½ä¸­ 0x96D054ï¼‰ï¼š
     //   cmp ecx, 20361Ah / jz +17h / cmp ecx, 404139h / jnz +1Ch
     static const char* kChainPattern =
         "81 F9 1A 36 20 00 74 17 81 F9 39 41 40 00 75 1C";
-    // TryDoingMeleeAttack ÌØÕ÷Âë£¨Î¨Ò»£¬ÃüÖĞ 0x95092B = º¯ÊıÈë¿Ú +10£©£º
+    // TryDoingMeleeAttack ç‰¹å¾ç ï¼ˆå”¯ä¸€ï¼Œå‘½ä¸­ 0x95092B = å‡½æ•°å…¥å£ +10ï¼‰ï¼š
     //   sub esp, 0C14h / push ebx / push esi / xor esi, esi
     static const char* kMeleePattern =
         "81 EC 14 0C 00 00 53 56 33 F6";
@@ -312,13 +357,29 @@ void AttachPrepareReleaseFix() {
         LOG_WARN("[SkillDispatch] TryDoingMeleeAttack pattern not found, skip");
         return;
     }
-    g_pFnPrepMelee = pMelee - 10;           // »ØÍËµ½º¯ÊıÈë¿Ú
+    // [2026-10-09] mode 3 çš„ç›®æ ‡ = CUserLocal::DoActiveSkill_MeleeAttack @0x00969465
+    //   (this, pSkill, nSLV) â€”â€” è¡€é›¨è…¥é£é‚£æ¡åŸç”Ÿ melee åˆ†æ”¯ç”¨çš„åŒä¸€å±‚å…¥å£ã€‚
+    //   ç”¨å‡½æ•°å‰ç¼€å­—èŠ‚åšè¿è¡Œæ—¶æ ¡éªŒï¼ˆB8 ?? ?? ?? ?? E8 = EH prolog å½¢å¼ï¼‰ï¼Œ
+    //   å¯¹ä¸ä¸Šå°±æ•´ä½“ä¸è£… caveï¼Œé¿å…é‡è·³ã€‚
+    static const unsigned char kMeleeEntryPrefix[6] = { 0xB8, 0xB0, 0xF8, 0xAD, 0x00, 0xE8 };
+    unsigned char* pEntry = (unsigned char*)0x00969465;
+    bool bEntryOk = true;
+    for (int i = 0; i < 6; ++i) {
+        if (pEntry[i] != kMeleeEntryPrefix[i]) { bEntryOk = false; break; }
+    }
+    if (!bEntryOk) {
+        LOG_WARN("[SkillDispatch] DoActiveSkill_MeleeAttack prefix mismatch @0x969465 (%02X %02X %02X), skip",
+                 pEntry[0], pEntry[1], pEntry[2]);
+        return;
+    }
+    g_pFnPrepMelee = pEntry;                // åŸç”Ÿ melee å…¥å£
+    (void)pMelee;                           // raw TryDoingMeleeAttack ä»…ç•™ä½œäº¤å‰å‚ç…§
 
-    // Ô­ÉúÁ½Ìõ·ÖÖ§±ØĞëÏÔÊ½×¢²á£¬·ñÔò 2111002/4211001 »áÍË»¯³ÉÎŞ¶¯×÷
+    // åŸç”Ÿä¸¤æ¡åˆ†æ”¯å¿…é¡»æ˜¾å¼æ³¨å†Œï¼Œå¦åˆ™ 2111002/4211001 ä¼šé€€åŒ–æˆæ— åŠ¨ä½œ
     RegisterPrepareRelease(2111002, kPrepMagic);
     RegisterPrepareRelease(4211001, kPrepStatChange);
 
-    g_dwPrepBack = (DWORD)(p + 0x2C);       // 96D080 Ô­Éú³ö¿Ú pop edi/pop esi/pop ebx
+    g_dwPrepBack = (DWORD)(p + 0x2C);       // 96D080 åŸç”Ÿå‡ºå£ pop edi/pop esi/pop ebx
     CodeCave((uintptr_t)p, &PrepReleaseCave, 0x2C);
     LOG_INFO("[SkillDispatch] prep-release cave @0x%08X (stat=%08X magic=%08X melee=%08X back=%08X) regs=%d",
              (uintptr_t)p, (uintptr_t)g_pFnPrepStat, (uintptr_t)g_pFnPrepMagic,

@@ -79,6 +79,21 @@ public:
         return *reinterpret_cast<const unsigned short*>(&m_aSendBuff[0]);
     }
 
+    // [2026-09-29] 只读访问器：用来在发包钩子里看攻击包里"命中了几只怪 / 技能 id"。
+    //   只读、不动布局（sizeof 仍是 0x10）。
+    size_t GetLength() const {
+        return m_uOffset;
+    }
+    unsigned char GetByteAt(size_t i) const {
+        return (i < m_uOffset) ? m_aSendBuff[i] : 0;
+    }
+    int GetIntAt(size_t i) const {
+        if (i + 4 > m_uOffset) {
+            return 0;
+        }
+        return *reinterpret_cast<const int*>(&m_aSendBuff[i]);
+    }
+
     explicit COutPacket(int nType) : m_aSendBuff(0x100) {
         Init(nType, 0, 0);
     }

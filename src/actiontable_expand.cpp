@@ -91,6 +91,13 @@ const wchar_t* const kNewActionNames[] = {
     //   下就写着 swingD1 / swingD2 / stabD1（IDA+WZ 双向实证）。
     L"swingD1",             // 18   双刀挥砍1
     L"stabD1",              // 19   双刀突刺1
+    // * 龙卷风族(4321000/4321001) 的动作节点名。引擎是【按名字查码】，
+    //   缺名字会在合成帧时取不到 canvas 而硬崩(无异常记录的闪退)。
+    //   放最后：注册规则是"遇到不合格就停"，放末尾才不会挡掉前面 20 个。
+    //   本地播放和别人看我们放技能，都要用这份名字表。
+    L"tornadoRush",         // 20   龙卷风冲刺
+    L"tornadoDash",         // 21   龙卷风持续
+    L"tornadoDashStop",     // 22   龙卷风收尾
 };
 constexpr int kNewActionCount = _countof(kNewActionNames);
 
@@ -653,7 +660,6 @@ const ExtraWeaponAttack kExtraWeaponAttacks[] = {
     // ** 最终选型：D 系列（swingD1 / swingD2 / stabD1）= 官方双刀三式。
     //    证据：
     //      · 95 皮肤 00002000.img 里 swingD1/swingD2/stabD1 就排在 tripleStab /
-    //        flyingAssaulter / tornadoDash 等【双刀技能动作】旁边 → 它们是双刀专属动作
     //      · 残影槽 10 的内容 = O 系列 8 个名 + D 系列 3 个名；v95 的 type10 行正好是
     //        【3 个码】{22,23,24} → 与 D 系列三项一一对应（O 系列是 8 个名的全集）
     //      · 实测历史：用 swingD2 时"残影是对的"（副手当时没动作是【没有重映射】导致）
@@ -1375,7 +1381,7 @@ static void __fastcall MergeCharacterSprite_hook(void* pThis, void* edx,
     }
     // [2026-09-27 修] 只保护我们注册的扩展动作（code >= kStockCount = 162）。
     // 原生动作（0..161，含选人界面站姿/待机）的帧表本来是完好的：对它们做
-    // 空帧复用前一帧、全空则整块跳过，会把正常部件改坏 —— 实测表现为
+    // 空帧复用前一帧、全空则整块跳过，会把正常部件改坏 ---- 实测表现为
     // 选人界面看不到副手刀（katara 帧数天生与身体不一致，空帧判定必然命中）。
     {
         int nCode = -1;
@@ -1597,10 +1603,6 @@ void MarkPendingAction(int nActionCode) {
              nActionCode, pAvatar, nDelay, nDelay + 200);
 }
 
-// * [2026-09-26] Read-only arm-timeline probe (implementation is further below,
-//   next to SnapActionInfo). Purpose: show, frame by frame, where a skill
-//   animation actually stalls / stops -- the old print was deleted, so the
-//   g_dwArmStart/g_nArmFrameLog statics above were write-only (no evidence).
 static void ArmTimelineProbe(void* pAvatar, int nCode);
 static int  PeekOneTimeAction(void* pAvatar);   // read-only wrap of CAvatar::GetOneTimeAction
 
@@ -2107,6 +2109,109 @@ extern "C" int DualBlade_GetMainWeaponIdPublic(void);   // dualblade.cpp
 
 extern "C" unsigned short GetLocalSubJobFlag(void);   // quest_subjob.cpp
 
+// [2026-09-29] 命中后的"第二段动作"
+//   实证（原版 v95 数据 + 客户端 exe 反查）：4311003 血雨腥风 命中时客户端会补一个翻滚动作，
+//   能对上的只有一直没被使用的 body 动作 slashStorm2(165，7 帧，全是 swingOF/stabO1 旋转帧)；
+//   4341005 地狱锁链 的 specialAction = chainPull(170)，同样是命中后才播。
+//   这两个动作都是"条件触发"（原版在客户端代码里做，加壳了反不出来），所以由插件在
+//   攻击包发出且 numAttacked>0 时补播：延迟 250ms 落到下一段，避免把当前动作切断。
+static int   g_nDelayedExtraCode = 0;
+static DWORD g_dwDelayedExtraAt  = 0;
+
+void ActionTableExpand_TickDelayedExtra() {
+    if (g_nDelayedExtraCode > 0
+        && static_cast<int>(GetTickCount() - g_dwDelayedExtraAt) >= 0) {
+        const int nCode = g_nDelayedExtraCode;
+        g_nDelayedExtraCode = 0;
+        if (nCode > 0 && nCode < kNewTableCount && g_bEntryUsable[nCode - kStockCount]) {
+            LOG_INFO("[ActionTable] extra action after hit -> code %d (\"%ls\")",
+                     nCode, PeekEntryName(&g_newTable[nCode]) ? PeekEntryName(&g_newTable[nCode]) : L"?");
+            MarkPendingAction(nCode);
+        }
+    }
+}
+
+// [2026-09-29] 取"我自己"某个技能的等级。
+//   为什么需要：v95 原版对 4311003 的第二段动作是按等级分档的
+//     （TryDoingMeleeAttack 0x9244xx：level 1-10 用空名 ACTIONDATA = 不换动作；
+//      11-20 才用 s_aCharacterActionData[192] = ACT_SLASH_STORM2 = 翻滚）。
+//   插件不能用 damageskin.cpp 那个 GetSkillLevel hook（那是给套装 +x 用的），
+//   也不能用 CUserLocal::GetSkillLevel（v83 没有这个函数），所以这里直连引擎：
+//     0x00BE78DC  CSkillInfo 单例指针
+//     0x00BE7918  CWvsContext 单例指针
+//     0x7616F6    CSkillInfo::GetSkillLevel(this, const CharacterData*, skillId, SKILLENTRY const**)
+//     0x425D0B    CWvsContext::GetCharacterData(ZRef<CharacterData>* pRet, this)  <- 返回值走隐藏指针
+//     0x428639    ZRef<CharacterData>::~ZRef()
+//   注意 GetCharacterData 每调一次会【加一次引用】，所以必须用它自己的析构函数还回去，
+//   否则每次攻击泄漏一个引用计数。全程 SEH 包住，任何一步读坏了都退化成 0。
+static int GetMySkillLevel(int nSkillId) {
+    // [2026-10-06 修正] 原来走 CWvsContext::GetCharacterData(0x425D0B) 取 ZRef,
+    //   该函数按值返回类对象, 隐藏返回指针 ABI 在本客户端每次调用都崩
+    //   (VEH: addr=0x00425D1F mov [esi+4],eax, esi 野指针) -> 这里以前恒返回 0。
+    //   改成直读 CWvsContext+0x20B8 的 CharacterData 指针(DualBlade_GetCurrentJob
+    //   / cashshopwnd 用的是同一个偏移), 不调那个函数、不涉及引用计数。
+    typedef int(__thiscall* fnGetSkillLevel)(void*, const void*, int, const void**);
+    static fnGetSkillLevel pGetSkillLevel = reinterpret_cast<fnGetSkillLevel>(0x007616F6);
+
+    int nLv = 0;
+    __try {
+        void* pCtx = *reinterpret_cast<void**>(0x00BE7918);
+        void* pSkillInfo = *reinterpret_cast<void**>(0x00BE78DC);
+        void* pCharData = 0;
+        if (pCtx != 0) {
+            pCharData = *reinterpret_cast<void**>(reinterpret_cast<char*>(pCtx) + 0x20B8);
+        }
+        if (pSkillInfo != 0) {
+            if (pCharData != 0) {
+                nLv = pGetSkillLevel(pSkillInfo, pCharData, nSkillId, nullptr);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        nLv = 0;
+    }
+    return nLv;
+}
+
+extern "C" void ActionTableExpand_OnAttackSent(unsigned char numAttacked, int skillId) {
+    if (numAttacked == 0) {
+        return;                       // 没命中 -> 第二段不播
+    }
+    int nExtra = 0;
+    const wchar_t* pWhy = L"";
+    if (g_nPendingCode == kStockCount + 2 || skillId == 4311003) {
+        // ★ [2026-09-29] 等级门槛（按 v95 原版，见文件上方 GetMySkillLevel 注释）：
+        //   等级 1-10 -> 不换动作（只有 Rush 位移，由 skillgate_rushmove.cpp 的表触发）
+        //   等级 11-20 -> 换成 ACT_SLASH_STORM2 = slashStorm2(165)，这才是"翻滚"
+        const int nStormLv = GetMySkillLevel(4311003);
+        static int s_nStormLvLog = 0;
+        if (s_nStormLvLog < 20) {
+            ++s_nStormLvLog;
+            LOG_INFO("[ActionTable] 4311003 hit -> skill level = %d (roll action needs >= 11)", nStormLv);
+        }
+        if (nStormLv >= 11) {
+            nExtra = kStockCount + 3;     // slashStorm2 = 165（翻滚）
+            pWhy = L"bloodyStorm hit (lv>=11) -> slashStorm2";
+        } else {
+            return;                       // 低等级：原版也不换动作，只保留位移
+        }
+    } else if (g_nPendingCode == kStockCount + 9 || skillId == 4341005) {
+        nExtra = kStockCount + 8;     // chainPull = 170（拉链）
+        pWhy = L"chainAttack hit -> chainPull";
+    }
+    if (nExtra <= 0) {
+        return;
+    }
+    g_nDelayedExtraCode = nExtra;
+    g_dwDelayedExtraAt = GetTickCount() + 250;
+    static int s_nLog = 0;
+    if (s_nLog < 20) {
+        ++s_nLog;
+        LOG_INFO("[ActionTable] hit=%d skill=%d -> schedule %ls (code %d, +250ms)",
+                 numAttacked, skillId, pWhy, nExtra);
+    }
+}
+
+
 int __cdecl GetRandomMeleeAction_hook(int a1, int a2, char** a3, int a4, unsigned int a5) {
     // * 总开关关闭时完全走原生：不注入自定义动作码、不 arm pending，
     //   于是 162-179 的加载链根本不会被触发（MCS guard 也不会拦）。
@@ -2184,6 +2289,9 @@ int __cdecl GetRandomMeleeAction_hook(int a1, int a2, char** a3, int a4, unsigne
     //   来自 CAvatar 内部的 delay 数组（v9[1] += *(v9[3] + 4*帧号)），与这些参数无关；
     //   帧延迟/时长一律不做任何修改。保留函数但不调用。
     // TryRefreshRefFrameParams();
+    // [2026-09-29] 命中后补播的第二段动作到点了没有（血雨腥风翻滚 / 地狱锁链拉链）
+    ActionTableExpand_TickDelayedExtra();
+
     if (a3) {
         const int nSkillId = *reinterpret_cast<int*>(a3);
         for (int i = 0; i < kSkillMapCount; ++i) {
@@ -3541,6 +3649,49 @@ int ActionTable_FindNativeSource(int nCode) {
 
 // 供其它模块（dualblade.cpp 的残影名替换）查询：注册过的自定义动作码。
 // 必须先跑过 ActionTableExpand_Prepare（注册完成）才有正确结果，未注册返回 -1。
+// * [2026-09-28] 对外入口：其它模块（bombthrow.cpp 的双刀投掷技能）需要触发一次
+//   "自定义动作码注入"（跟 melee 路由里 MarkPendingAction 的效果一致）。
+void ActionTableExpand_MarkPendingAction(int nActionCode) {
+    MarkPendingAction(nActionCode);
+}
+
+// [2026-09-29] 给"蓄力释放"路径用：按 skillId 查 kSkillMap -> 动作码 -> 开播。
+//   为什么需要：PrepReleaseCave 把原生"施法->映射动作"整段替换掉了（直接从 cave 跳
+//   TryDoingMeleeAttack），于是终极斩 4341002 / 怪物炸弹 4341003 蓄满松手后
+//   **只有伤害、没有出招动画**（日志里从来没有 "skill 4341002 -> action code 175"）。
+//   在这里复用同一套映射逻辑，补回那一步。
+// [2026-10-09] 只读取值：返回该技能对应的扩展动作码（解析不到返回 -1）。
+//   给 prep-release 的 cave 用：调 CAvatar::vtbl[5](avatar, code, 100, 0) 把动作挂上身，
+//   否则 TryDoingMeleeAttack 发包时读到的"当前动作"是 0（正常技能是 164/166/177）。
+extern "C" int ActionTableExpand_ResolveSkillActionCode(int nSkillId) {
+    if (nSkillId <= 0) {
+        return -1;
+    }
+    for (int i = 0; i < kSkillMapCount; ++i) {
+        if (kSkillMap[i].skillId == nSkillId) {
+            return ResolveActionCode(kSkillMap[i].actionIndex);
+        }
+    }
+    return -1;
+}
+
+extern "C" void ActionTableExpand_ArmSkillAction(int nSkillId) {
+    if (nSkillId <= 0) {
+        return;
+    }
+    for (int i = 0; i < kSkillMapCount; ++i) {
+        if (kSkillMap[i].skillId == nSkillId) {
+            const int nAction = ResolveActionCode(kSkillMap[i].actionIndex);
+            if (nAction >= 0) {
+                LOG_INFO("[ActionTable] skill %d -> action code %d (prep-release)", nSkillId, nAction);
+                MarkPendingAction(nAction);
+            }
+            return;
+        }
+    }
+}
+
+
 int ActionTableExpand_FindNewActionCode(const wchar_t* pName) {
     if (!pName || !*pName) {
         return -1;
